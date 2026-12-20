@@ -1,5 +1,5 @@
-//! Cargador de modelos 3D glTF 2.0 binarios (`.glb`) y manifiesto `scene_manifest.json`
-//! generados por `tools/build_assets.py`.
+//! Cargador de modelos 3D glTF 2.0 binarios (`.glb`), texturas PNG embebidas
+//! y manifiesto `scene_manifest.json` generados por `tools/build_assets.py`.
 
 use crate::game::physics::Aabb;
 use glam::{Vec2, Vec3};
@@ -14,24 +14,41 @@ pub struct Vertex {
 }
 
 #[derive(Debug, Clone)]
+pub struct DecodedImage {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>, // RGBA8
+}
+
+#[derive(Debug, Clone)]
 pub struct LoadedPrimitive {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
     pub base_color: [f32; 4],
+    pub base_color_image: Option<usize>,
     pub metallic: f32,
     pub roughness: f32,
     pub emissive_strength: f32,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone)]
+pub struct LoadedModel {
+    pub primitives: Vec<LoadedPrimitive>,
+    pub images: Vec<DecodedImage>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct SceneManifest {
     pub units: String,
     pub up_axis: String,
     pub player: PlayerManifest,
+    pub doors: DoorsManifest,
+    pub props: PropsManifest,
+    pub lights: Vec<LightManifest>,
     pub colliders: Vec<Aabb>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 pub struct PlayerManifest {
     pub spawn: [f32; 3],
     pub eye_height: f32,
@@ -42,10 +59,93 @@ pub struct PlayerManifest {
     pub backstep_distance: f32,
 }
 
-pub fn load_glb_primitives(glb_bytes: &[u8]) -> Result<Vec<LoadedPrimitive>, String> {
-    let (doc, buffers, _images) =
+#[derive(Debug, Clone, Deserialize)]
+pub struct DoorsManifest {
+    pub bedroom: DoorSpec,
+    pub front: DoorSpec,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DoorSpec {
+    pub hinge: [f32; 3],
+    pub closed_yaw_deg: f32,
+    pub open_yaw_deg: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PropsManifest {
+    pub box_porch: PropSpot,
+    pub kitchen_drop_spot: DropSpot,
+    pub spade_reveal: SpadeRevealSpec,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PropSpot {
+    pub position: [f32; 3],
+    pub yaw_deg: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DropSpot {
+    pub position: [f32; 3],
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SpadeRevealSpec {
+    pub position: [f32; 3],
+    pub pitch_deg: f32,
+    pub yaw_deg: f32,
+    pub roll_deg: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct LightManifest {
+    pub pos: [f32; 3],
+    pub color: [f32; 3],
+    pub intensity: f32,
+}
+
+/// Convierte cualquier formato de `gltf::image::Data` a RGBA8 compacto.
+fn to_rgba8(img: &gltf::image::Data) -> DecodedImage {
+    let pixel_count = (img.width as usize) * (img.height as usize);
+    let mut pixels = Vec::with_capacity(pixel_count * 4);
+    match img.format {
+        gltf::image::Format::R8G8B8A8 => {
+            pixels.extend_from_slice(&img.pixels);
+        }
+        gltf::image::Format::R8G8B8 => {
+            for chunk in img.pixels.chunks_exact(3) {
+                pixels.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+            }
+        }
+        gltf::image::Format::R8G8 => {
+            for chunk in img.pixels.chunks_exact(2) {
+                pixels.extend_from_slice(&[chunk[0], chunk[0], chunk[0], chunk[1]]);
+            }
+        }
+        gltf::image::Format::R8 => {
+            for &v in &img.pixels {
+                pixels.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        _ => {
+            // R16/R32 u otros no generados por nuestro pipeline Python: relleno seguro.
+            pixels.resize(pixel_count * 4, 255);
+        }
+    }
+    DecodedImage {
+        width: img.width,
+        height: img.height,
+        pixels,
+    }
+}
+
+/// Carga un archivo `.glb` completo (geometría + materiales + imágenes RGBA8 embebidas).
+pub fn load_glb_model(glb_bytes: &[u8]) -> Result<LoadedModel, String> {
+    let (doc, buffers, raw_images) =
         gltf::import_slice(glb_bytes).map_err(|e| format!("Error leyendo GLB: {e}"))?;
-    let mut out = Vec::new();
+    let images: Vec<DecodedImage> = raw_images.iter().map(to_rgba8).collect();
+    let mut primitives = Vec::new();
 
     for mesh in doc.meshes() {
         for prim in mesh.primitives() {
@@ -79,16 +179,21 @@ pub fn load_glb_primitives(glb_bytes: &[u8]) -> Result<Vec<LoadedPrimitive>, Str
             let pbr = mat.pbr_metallic_roughness();
             let emissive = mat.emissive_factor();
             let emissive_strength = (emissive[0] + emissive[1] + emissive[2]) / 3.0;
+            let base_color_image = pbr
+                .base_color_texture()
+                .map(|info| info.texture().source().index());
 
-            out.push(LoadedPrimitive {
+            primitives.push(LoadedPrimitive {
                 vertices,
                 indices,
                 base_color: pbr.base_color_factor(),
+                base_color_image,
                 metallic: pbr.metallic_factor(),
                 roughness: pbr.roughness_factor(),
                 emissive_strength,
             });
         }
     }
-    Ok(out)
+
+    Ok(LoadedModel { primitives, images })
 }

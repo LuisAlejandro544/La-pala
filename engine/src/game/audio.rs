@@ -5,8 +5,14 @@
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::{Arc, Mutex};
 
+#[derive(Clone, Copy)]
+enum SoundEffect {
+    DoorKnock(f32),
+    SpadeSting(f32),
+}
+
 pub struct AudioEngine {
-    sting_phase: Arc<Mutex<Option<f32>>>,
+    active_fx: Arc<Mutex<Option<SoundEffect>>>,
     _keep_alive: Option<cpal::Stream>,
 }
 
@@ -16,28 +22,52 @@ impl AudioEngine {
         let device = host.default_output_device()?;
         let config = device.default_output_config().ok()?;
         let sr = config.sample_rate() as f32;
-        let sting_phase = Arc::new(Mutex::new(None::<f32>));
-        let phase_clone = Arc::clone(&sting_phase);
+        let channels = config.channels() as usize;
+        let active_fx = Arc::new(Mutex::new(None::<SoundEffect>));
+        let fx_clone = Arc::clone(&active_fx);
 
         let stream = device
             .build_output_stream(
                 config.into(),
                 move |data: &mut [f32], _| {
-                    let mut st = phase_clone.lock().unwrap();
-                    for sample in data.iter_mut() {
-                        if let Some(t) = st.as_mut() {
-                            // Acorde disonante cómico (susto ante la pala) con decaimiento exponencial
-                            let env = (-*t * 2.8).exp();
-                            let tone = ((*t * 110.0 * std::f32::consts::TAU).sin() * 0.45)
-                                + ((*t * 155.56 * std::f32::consts::TAU).sin() * 0.35)
-                                + ((*t * 311.13 * std::f32::consts::TAU).sin() * 0.20);
-                            *sample = tone * env * 0.6;
-                            *t += 1.0 / sr;
-                            if *t > 1.6 {
-                                *st = None;
+                    let mut st = fx_clone.lock().unwrap();
+                    let ch = channels.max(1);
+                    for frame in data.chunks_mut(ch) {
+                        let sample = match st.as_mut() {
+                            Some(SoundEffect::SpadeSting(t)) => {
+                                // Acorde disonante cómico (susto ante la pala) con decaimiento exponencial
+                                let env = (-*t * 2.8).exp();
+                                let tone = ((*t * 110.0 * std::f32::consts::TAU).sin() * 0.45)
+                                    + ((*t * 155.56 * std::f32::consts::TAU).sin() * 0.35)
+                                    + ((*t * 311.13 * std::f32::consts::TAU).sin() * 0.20);
+                                *t += 1.0 / sr;
+                                if *t > 1.6 {
+                                    *st = None;
+                                }
+                                tone * env * 0.55
                             }
-                        } else {
-                            *sample = 0.0;
+                            Some(SoundEffect::DoorKnock(t)) => {
+                                // Tres golpes suaves en madera ("toc, toc, toc")
+                                let mut out = 0.0_f32;
+                                for offset in [0.0_f32, 0.24, 0.48] {
+                                    let lt = *t - offset;
+                                    if (0.0..0.14).contains(&lt) {
+                                        let env = (-lt * 46.0).exp();
+                                        let body = (lt * 135.0 * std::f32::consts::TAU).sin() * 0.72
+                                            + (lt * 290.0 * std::f32::consts::TAU).sin() * 0.28;
+                                        out += body * env * 0.65;
+                                    }
+                                }
+                                *t += 1.0 / sr;
+                                if *t > 0.78 {
+                                    *st = None;
+                                }
+                                out
+                            }
+                            None => 0.0,
+                        };
+                        for out in frame.iter_mut() {
+                            *out = sample;
                         }
                     }
                 },
@@ -47,12 +77,23 @@ impl AudioEngine {
             .ok()?;
 
         stream.play().ok()?;
-        Some(Self { sting_phase, _keep_alive: Some(stream) })
+        Some(Self {
+            active_fx,
+            _keep_alive: Some(stream),
+        })
     }
 
     pub fn play_spade_sting(&self) {
-        if let Ok(mut st) = self.sting_phase.lock() {
-            *st = Some(0.0);
+        if let Ok(mut st) = self.active_fx.lock() {
+            *st = Some(SoundEffect::SpadeSting(0.0));
+        }
+    }
+
+    pub fn play_door_knock(&self) {
+        if let Ok(mut st) = self.active_fx.lock() {
+            if st.is_none() {
+                *st = Some(SoundEffect::DoorKnock(0.0));
+            }
         }
     }
 }

@@ -4,6 +4,8 @@
 //! - Verifica explícitamente que el dispositivo físico soporte `VK_API_VERSION_1_1`.
 
 pub mod device;
+pub mod font;
+pub mod renderer;
 
 use crate::game::GameSimulation;
 use crate::lua_ui::LuaUiRuntime;
@@ -11,26 +13,54 @@ use ash::vk;
 
 pub const REQUIRED_VULKAN_API: u32 = vk::API_VERSION_1_1;
 
+#[cfg(target_os = "android")]
+pub struct VulkanEngine {
+    pub inner: renderer::VulkanRenderer,
+}
+
+#[cfg(not(target_os = "android"))]
 pub struct VulkanEngine {
     pub ctx: device::VulkanContext,
 }
 
+#[cfg(target_os = "android")]
 impl VulkanEngine {
-    /// Inicializa la instancia, selecciona una GPU con soporte nativo de Vulkan 1.1
-    /// y prepara los comandos de presentación en pantalla Android 64 bits.
-    #[cfg(target_os = "android")]
-    pub fn new_strict_vulkan_11(window: &ndk::native_window::NativeWindow) -> Result<Self, String> {
+    /// Inicializa Vulkan 1.1 completo (instancia, superficie, swapchain, pipelines,
+    /// modelos 3D `.glb` con texturas y capa UI Lua 5.5.1 / SVG 2 / `.txt`).
+    pub fn new_strict_vulkan_11(
+        window: &ndk::native_window::NativeWindow,
+        models: &renderer::SceneModels,
+        ui: &LuaUiRuntime,
+    ) -> Result<Self, String> {
         let ctx = device::VulkanContext::create_android(window, REQUIRED_VULKAN_API)?;
-        Ok(Self { ctx })
+        let inner = renderer::VulkanRenderer::new(ctx, models, ui)?;
+        Ok(Self { inner })
     }
 
+    pub fn notify_resized(&mut self, width: u32, height: u32) {
+        self.inner.notify_resized(width, height);
+    }
+
+    pub fn viewport_size(&self) -> (f32, f32) {
+        self.inner.viewport_size()
+    }
+
+    pub fn render_frame(
+        &mut self,
+        sim: &GameSimulation,
+        ui: &LuaUiRuntime,
+    ) -> Result<(), String> {
+        self.inner.render_frame(sim, ui)
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+impl VulkanEngine {
     pub fn render_frame(
         &mut self,
         _sim: &GameSimulation,
         _ui: &LuaUiRuntime,
     ) -> Result<(), String> {
-        // El renderizado envía draw calls PBR de la casa/puertas/caja/pala (mesh.vert/frag)
-        // seguidas de la capa UI vectorizada SVG 2/Lua 5.5.1 (ui.vert/frag).
         self.ctx.verify_alive()
     }
 }

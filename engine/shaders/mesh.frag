@@ -2,6 +2,7 @@
 // Fragment shader PBR ligero optimizado para GPUs móviles Android 64 bits (Vulkan 1.1)
 
 layout(set = 0, binding = 0) uniform SceneLights {
+    mat4 viewProj;
     vec4 camPos;
     vec4 lightPos[4];
     vec4 lightCol[4]; // rgb = color, a = intensidad
@@ -10,10 +11,9 @@ layout(set = 0, binding = 0) uniform SceneLights {
 layout(set = 1, binding = 0) uniform sampler2D uAlbedo;
 
 layout(push_constant) uniform ObjectPush {
-    mat4 mvp;
     mat4 model;
     vec4 baseColor;
-    vec4 params; // x = metallic, y = roughness, z = emissiveStrength
+    vec4 params; // x = metallic, y = roughness, z = emissiveStrength, w = unused
 } pc;
 
 layout(location = 0) in vec3 inWorldPos;
@@ -36,7 +36,7 @@ void main() {
 
     // Iluminación hemisférica cálida de hogar
     float hemi = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
-    vec3 ambient = mix(vec3(0.24, 0.21, 0.18), vec3(0.56, 0.62, 0.72), hemi) * 0.42;
+    vec3 ambient = mix(vec3(0.28, 0.24, 0.21), vec3(0.62, 0.68, 0.78), hemi) * 0.52;
     vec3 color = albedo * ambient * (1.0 - metallic * 0.65);
 
     float shininess = mix(128.0, 6.0, roughness * roughness);

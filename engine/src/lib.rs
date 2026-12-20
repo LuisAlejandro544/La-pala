@@ -1,9 +1,9 @@
 //! Motor propio 3D "El Golpe de la Pala"
 //! Arquitectura modular en Rust 1.100.1 (edición 2024):
-//! - `vulkan`: inicialización y renderizado estricto en Vulkan 1.1 (sin OpenGL).
+//! - `vulkan`: renderizado real y estricto en Vulkan 1.1 (sin OpenGL).
 //! - `lua_ui`: VM de Lua 5.5.1, tablas de texto `.txt` y rasterización SVG 2 (`resvg`).
-//! - `assets`: carga de modelos `.glb` (glTF 2.0) y manifiesto de escena JSON.
-//! - `game`: máquina de estados narrativa, física AABB y audio procedural.
+//! - `assets`: carga de modelos `.glb` (glTF 2.0 + texturas PNG) y manifiesto JSON.
+//! - `game`: máquina de estados narrativa, física AABB, audio procedural y táctil.
 
 pub mod assets;
 pub mod game;
@@ -13,7 +13,49 @@ pub mod vulkan;
 #[cfg(target_os = "android")]
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 #[cfg(target_os = "android")]
+use std::ffi::CString;
+#[cfg(target_os = "android")]
 use std::time::Instant;
+
+#[cfg(target_os = "android")]
+fn read_asset_bytes(app: &AndroidApp, path: &str) -> Result<Vec<u8>, String> {
+    let am = app.asset_manager();
+    let cpath = CString::new(path).map_err(|e| e.to_string())?;
+    let mut asset = am
+        .open(&cpath)
+        .ok_or_else(|| format!("Asset no encontrado: {path}"))?;
+    let bytes = asset.buffer().map_err(|e| e.to_string())?;
+    Ok(bytes.to_vec())
+}
+
+#[cfg(target_os = "android")]
+fn load_scene_models(app: &AndroidApp) -> vulkan::renderer::SceneModels {
+    let load = |path: &str| -> Option<assets::LoadedModel> {
+        match read_asset_bytes(app, path).and_then(|b| assets::load_glb_model(&b)) {
+            Ok(model) => {
+                log::info!(
+                    "Modelo cargado: {path} ({} primitivas, {} texturas)",
+                    model.primitives.len(),
+                    model.images.len()
+                );
+                Some(model)
+            }
+            Err(err) => {
+                log::warn!("No se pudo cargar {path}: {err}");
+                None
+            }
+        }
+    };
+
+    vulkan::renderer::SceneModels {
+        house: load("models/house.glb"),
+        door_bedroom: load("models/door_bedroom.glb"),
+        door_front: load("models/door_front.glb"),
+        box_closed: load("models/box_closed.glb"),
+        box_open: load("models/box_open.glb"),
+        spade: load("models/spade.glb"),
+    }
+}
 
 /// Punto de entrada nativo para Android 64 bits (`arm64-v8a`).
 /// Ejecuta exclusivamente el bucle Vulkan 1.1 + Lua 5.5.1 sin ninguna llamada a OpenGL.
@@ -30,12 +72,23 @@ pub fn android_main(app: AndroidApp) {
     let mut ui_runtime = match lua_ui::LuaUiRuntime::from_android_assets(&app) {
         Ok(rt) => rt,
         Err(err) => {
-            log::error!("Error cargando Lua/SVG/TXT desde assets: {err}");
-            return;
+            log::error!("Error cargando Lua/SVG/TXT desde assets (usando respaldo): {err}");
+            lua_ui::LuaUiRuntime::fallback()
         }
     };
 
     let mut sim = game::GameSimulation::new();
+    match read_asset_bytes(&app, "scene_manifest.json")
+        .and_then(|b| serde_json::from_slice::<assets::SceneManifest>(&b).map_err(|e| e.to_string()))
+    {
+        Ok(manifest) => {
+            log::info!("Manifiesto cargado ({} colisionadores).", manifest.colliders.len());
+            sim.apply_manifest(manifest);
+        }
+        Err(err) => log::warn!("No se pudo cargar scene_manifest.json: {err}"),
+    }
+
+    let models = load_scene_models(&app);
     let mut renderer: Option<vulkan::VulkanEngine> = None;
     let mut last_tick = Instant::now();
     let mut running = true;
@@ -44,9 +97,9 @@ pub fn android_main(app: AndroidApp) {
         app.poll_events(Some(std::time::Duration::from_millis(8)), |event| match event {
             PollEvent::Main(MainEvent::InitWindow { .. }) => {
                 if let Some(window) = app.native_window() {
-                    match vulkan::VulkanEngine::new_strict_vulkan_11(&window) {
+                    match vulkan::VulkanEngine::new_strict_vulkan_11(&window, &models, &ui_runtime) {
                         Ok(eng) => {
-                            log::info!("Vulkan 1.1 inicializado correctamente.");
+                            log::info!("Vulkan 1.1 inicializado y presentando frames correctamente.");
                             renderer = Some(eng);
                         }
                         Err(err) => {
@@ -55,6 +108,11 @@ pub fn android_main(app: AndroidApp) {
                             running = false;
                         }
                     }
+                }
+            }
+            PollEvent::Main(MainEvent::WindowResized { .. }) => {
+                if let (Some(eng), Some(window)) = (renderer.as_mut(), app.native_window()) {
+                    eng.notify_resized(window.width().max(1) as u32, window.height().max(1) as u32);
                 }
             }
             PollEvent::Main(MainEvent::TerminateWindow { .. }) => {
@@ -70,18 +128,22 @@ pub fn android_main(app: AndroidApp) {
         let dt = now.duration_since(last_tick).as_secs_f32().min(0.05);
         last_tick = now;
 
+        // Procesa eventos táctiles (pantallas Lua + joystick virtual + cámara + botón USAR)
+        let (vp_w, vp_h) = renderer
+            .as_ref()
+            .map(|e| e.viewport_size())
+            .unwrap_or((1920.0, 1080.0));
+        if let Ok(mut iter) = app.input_events_iter() {
+            while iter.next(|event| {
+                sim.handle_android_input(event, &ui_runtime, vp_w, vp_h);
+                InputStatus::Handled
+            }) {}
+        }
+
         // Actualiza simulación narrativa y avanza eventos en Lua 5.5.1
         let events = sim.tick(dt);
         for ev in events {
             let _ = ui_runtime.dispatch_story_event(ev);
-        }
-
-        // Procesa eventos táctiles (joystick virtual izquierdo, cámara derecha, botón USAR)
-        if let Ok(mut iter) = app.input_events_iter() {
-            while iter.next(|event| {
-                sim.handle_android_input(event);
-                InputStatus::Handled
-            }) {}
         }
 
         if let Some(eng) = renderer.as_mut() {
