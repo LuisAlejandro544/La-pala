@@ -1,10 +1,9 @@
 // Configuración Gradle del APK Android exclusivamente de 64 bits (arm64-v8a)
 // para distribución directa (Uptodown / APK de terceros, sin dependencias de Google Play).
-// Incluye minSdk = 29 (Android 10) porque garantiza soporte maduro de Vulkan 1.1 en 64 bits.
+// Usa Gradle 9.9.4 + AGP 9.5.0 (Kotlin integrado nativamente) y minSdk = 29 (Vulkan 1.1).
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
@@ -44,9 +43,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
+}
+
+kotlin {
+    jvmToolchain(17)
 }
 
 dependencies {

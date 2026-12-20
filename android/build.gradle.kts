@@ -1,4 +1,4 @@
 plugins {
-    id("com.android.application") version "8.8.0" apply false
-    id("org.jetbrains.kotlin.android") version "2.1.0" apply false
+    // AGP 9.5.0 incluye soporte nativo de Kotlin (ya no se aplica org.jetbrains.kotlin.android)
+    id("com.android.application") version "9.5.0" apply false
 }
