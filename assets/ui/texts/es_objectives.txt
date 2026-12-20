@@ -1,0 +1,8 @@
+# Objetivos mostrados en el HUD según la fase activa
+obj_exit_bedroom=Sal de tu habitación
+obj_open_front_door=Abre la puerta principal
+obj_pickup_box=Recoge la caja del suelo
+obj_go_kitchen=Lleva la caja a la isla de la cocina
+obj_open_box=Abre la caja
+obj_spade_panic=¡¿QUÉ ES ESO?!
+obj_free_roam=Explora la casa libremente

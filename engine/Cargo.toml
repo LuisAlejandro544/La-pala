@@ -1,0 +1,51 @@
+# Motor propio 3D para "El Golpe de la Pala"
+# Toolchain objetivo: Rust 1.100.1 (edición 2024)
+# Arquitectura exclusiva: 64 bits (aarch64-linux-android / x86_64 para tests)
+# API gráfica obligatoria: Vulkan 1.1 (SIN respaldo OpenGL ES)
+# Licencias de dependencias: únicamente MIT / Apache-2.0 (sin GPL, LGPL ni MPL).
+
+[package]
+name = "el_golpe_de_la_pala"
+version = "1.0.0"
+edition = "2024"
+rust-version = "1.100"
+description = "Motor propio 3D en Rust con Vulkan 1.1, Lua 5.5.1 y SVG 2."
+
+[lib]
+name = "el_golpe_de_la_pala"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Bindings Vulkan de bajo nivel (MIT OR Apache-2.0)
+ash = "0.38.0"
+# Álgebra lineal 3D SIMD (MIT OR Apache-2.0)
+glam = "0.33"
+# Lua 5.5.1 embebido y compilado desde fuente vendored (MIT)
+mlua = { version = "0.12.3", features = ["lua55", "vendored", "send"] }
+# Renderizador SVG 2 en CPU hacia texturas RGBA de Vulkan (MIT OR Apache-2.0)
+resvg = "0.51.0"
+tiny-skia = "0.11"
+# Cargador glTF 2.0 binario (.glb) con texturas embebidas (MIT OR Apache-2.0)
+gltf = "1.4"
+# Decodificación de texturas PNG embebidas (MIT OR Apache-2.0)
+image = { version = "0.25", default-features = false, features = ["png"] }
+# Manifiesto de escena JSON (MIT OR Apache-2.0)
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+# Audio procedural multiplataforma (Apache-2.0)
+cpal = "0.18.2"
+# Logging (MIT OR Apache-2.0)
+log = "0.4"
+
+[target.'cfg(target_os = "android")'.dependencies]
+# Integración moderna con GameActivity/NativeActivity en 64 bits (MIT OR Apache-2.0)
+android-activity = { version = "0.6.1", features = ["native-activity"] }
+android_logger = "0.15"
+ndk = "0.9"
+raw-window-handle = "0.6"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

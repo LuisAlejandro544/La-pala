@@ -1,0 +1,17 @@
+# Textos principales de la interfaz (UTF-8, formato clave=valor)
+title_name=El Golpe de la Pala
+title_tagline=Tocan a tu puerta... ¿quién será?
+btn_play=JUGAR
+btn_resume=CONTINUAR
+btn_settings=AJUSTES
+btn_controls=CONTROLES
+btn_interact=USAR
+btn_restart=REINICIAR
+btn_title=MENÚ INICIO
+btn_back=VOLVER
+pause_title=PAUSA
+settings_title=AJUSTES
+controls_title=CONTROLES
+opt_audio=Sonido general
+opt_sensitivity=Sensibilidad de cámara
+opt_vulkan_info=Gráficos: Vulkan 1.1 nativo (64 bits) — sin OpenGL

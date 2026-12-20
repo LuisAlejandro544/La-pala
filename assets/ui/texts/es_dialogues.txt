@@ -1,0 +1,8 @@
+# Subtítulos narrativos de cada momento del juego
+dlg_wake_up=Toc, toc, toc... ¿Quién llama tan temprano?
+dlg_hallway_knock=Mejor abro la puerta principal antes de que tiren la madera.
+dlg_empty_porch=¿No hay nadie? Solo dejaron esta caja en el felpudo...
+dlg_forgot_door=La llevo a la cocina para abrirla. (Se te olvidó cerrar la puerta).
+dlg_open_kitchen_box=A ver qué mandaron...
+dlg_its_a_shovel=¡¡NO!! ¡ES UNA PALA!
+dlg_free_roam=La puerta principal sigue abierta. Puedes caminar libremente por la casa.

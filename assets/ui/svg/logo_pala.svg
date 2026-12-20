@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 256" role="img" aria-label="El Golpe de la Pala">
+  <defs>
+    <linearGradient id="kraftGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#c9935a"/>
+      <stop offset="100%" stop-color="#8c5b32"/>
+    </linearGradient>
+    <linearGradient id="steelGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#353940"/>
+      <stop offset="100%" stop-color="#14161a"/>
+    </linearGradient>
+  </defs>
+  <rect x="18" y="18" width="476" height="220" rx="26" fill="url(#kraftGrad)" stroke="#2b1b10" stroke-width="10"/>
+  <rect x="34" y="34" width="444" height="188" rx="18" fill="none" stroke="#f2cfa0" stroke-opacity="0.55" stroke-width="4" stroke-dasharray="14 8"/>
+  <!-- Silueta diagonal de pala estilizada sin marca -->
+  <g transform="translate(88,128) rotate(-28)">
+    <path d="M-46,0 C-30,-28 -4,-34 18,-30 L18,30 C-4,34 -30,28 -46,0 Z" fill="url(#steelGrad)" stroke="#0d0e11" stroke-width="4"/>
+    <circle cx="-12" cy="-12" r="7" fill="#e6c835" stroke="#181a14" stroke-width="2"/>
+    <rect x="12" y="-6" width="54" height="12" rx="5" fill="url(#steelGrad)"/>
+    <rect x="64" y="-6" width="42" height="12" rx="4" fill="#c98648" stroke="#4a2e16" stroke-width="2"/>
+    <path d="M104,-8 L128,-22 L134,-18 L134,18 L128,22 L104,8 Z" fill="none" stroke="#1c1f24" stroke-width="7" stroke-linejoin="round"/>
+  </g>
+  <text x="308" y="112" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="38" fill="#1b120b">EL GOLPE</text>
+  <text x="308" y="162" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="46" fill="#fff4df" stroke="#1b120b" stroke-width="3" paint-order="stroke">DE LA PALA</text>
+</svg>

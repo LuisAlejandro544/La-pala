@@ -1,0 +1,74 @@
+name: Compilar APK Android 64 bits (Vulkan 1.1)
+
+# Pipeline automático diseñado para compilar desde el teléfono sin PC:
+# - Verifica los modelos 3D, Lua 5.5.1, SVG 2 y archivos .txt.
+# - Instala Rust 1.100.1 + target exclusivo de 64 bits (aarch64-linux-android).
+# - Ejecuta `cargo check`, `cargo test --lib` y `cargo clean` según las reglas del proyecto.
+# - Genera el APK listo para instalar o subir a Uptodown / tiendas de terceros.
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    env:
+      RUST_VERSION: "1.100.1"
+      NDK_VERSION: "28.0.13004108"
+      ANDROID_TARGET: "aarch64-linux-android"
+
+    steps:
+      - name: Obtener código fuente
+        uses: actions/checkout@v4
+
+      - name: Verificar y regenerar assets 3D con Python
+        run: |
+          python3 tools/build_assets.py
+          python3 -m unittest tools/test_assets.py
+
+      - name: Instalar Java 17 y Android SDK/NDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Instalar Android NDK r28 (incluye glslc Vulkan 1.1)
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> $GITHUB_ENV
+          echo "$ANDROID_HOME/ndk/${NDK_VERSION}/shader-tools/linux-x86_64" >> $GITHUB_PATH
+
+      - name: Instalar Rust 1.100.1 (solo 64 bits)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          targets: aarch64-linux-android
+
+      - name: Instalar cargo-ndk
+        run: cargo install cargo-ndk --locked
+
+      - name: Comprobar compilación y tests unitarios en Rust (cargo check / test / clean)
+        working-directory: engine
+        run: |
+          cargo check --all-targets
+          cargo test --lib
+          cargo clean
+
+      - name: Compilar librería nativa Rust 64 bits (Vulkan 1.1 + Lua 5.5.1 + SVG 2)
+        working-directory: engine
+        run: |
+          cargo ndk -t arm64-v8a -o ../android/app/src/main/jniLibs build --release
+
+      - name: Generar APK Android 64 bits (sin Google Play)
+        working-directory: android
+        run: |
+          gradle assembleDebug
+
+      - name: Subir APK descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: ElGolpeDeLaPala-arm64-vulkan11-apk
+          path: android/app/build/outputs/apk/debug/*.apk

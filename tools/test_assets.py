@@ -1,0 +1,100 @@
+"""
+Suite de pruebas unitarias para validar los assets 3D (.glb, .obj, scene_manifest.json),
+scripts Lua 5.5.1, gráficos SVG 2 y archivos de texto .txt de "El Golpe de la Pala".
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import struct
+import unittest
+import xml.etree.ElementTree as ET
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FORBIDDEN_BRANDS = ("tramontina", "stanley", "fiskars", "bosch", "google play")
+
+
+class TestGeneratedAssets(unittest.TestCase):
+    def _read_glb(self, path: str):
+        with open(path, "rb") as f:
+            raw = f.read()
+        self.assertGreater(len(raw), 28, f"GLB demasiado pequeño: {path}")
+        magic, version, total_len = struct.unpack_from("<III", raw, 0)
+        self.assertEqual(magic, 0x46546C67, "Magic glTF inválido")
+        self.assertEqual(version, 2, "Versión glTF distinta de 2")
+        self.assertEqual(total_len, len(raw), "Longitud total GLB inconsistente")
+        jlen, jtype = struct.unpack_from("<II", raw, 12)
+        self.assertEqual(jtype, 0x4E4F534A, "Primer chunk no es JSON")
+        doc = json.loads(raw[20 : 20 + jlen].decode("utf-8"))
+        return doc, raw
+
+    def test_todos_los_glb_son_validos_y_tienen_geometria(self):
+        expected = ["spade.glb", "box_closed.glb", "box_open.glb", "door_bedroom.glb", "door_front.glb", "house.glb"]
+        for name in expected:
+            path = os.path.join(ROOT, "assets", "models", name)
+            self.assertTrue(os.path.exists(path), f"Falta modelo {name}")
+            doc, _ = self._read_glb(path)
+            self.assertGreater(len(doc["meshes"][0]["primitives"]), 0)
+            self.assertIn("images", doc, f"{name} debería embeber texturas PNG")
+
+    def test_manifiesto_y_puerta_principal_no_golpea_caja(self):
+        manifest_path = os.path.join(ROOT, "assets", "scene_manifest.json")
+        with open(manifest_path, "r", encoding="utf-8") as f:
+            m = json.load(f)
+        self.assertEqual(m["units"], "meters")
+        self.assertEqual(m["up_axis"], "Y")
+        # Con rot_y positivo la hoja (+X) gira hacia -Z (adentro del pasillo), lejos de la caja en Z=4.38
+        self.assertGreater(m["doors"]["front"]["open_yaw_deg"], 60.0)
+        self.assertGreater(m["props"]["box_porch"]["position"][2], 4.0)
+        self.assertGreaterEqual(len(m["colliders"]), 10)
+
+    def test_sin_marcas_protegidas_en_assets_ni_nombres(self):
+        check_roots = [
+            os.path.join(ROOT, "assets"),
+            os.path.join(ROOT, "tools"),
+            os.path.join(ROOT, "engine", "src"),
+        ]
+        for base in check_roots:
+            for dp, _, files in os.walk(base):
+                for fn in files:
+                    low_name = fn.lower()
+                    for brand in FORBIDDEN_BRANDS:
+                        self.assertNotIn(brand, low_name, f"Nombre protegido detectado en archivo: {fn}")
+                    if fn.endswith((".lua", ".svg", ".txt", ".json", ".mtl")):
+                        with open(os.path.join(dp, fn), "r", encoding="utf-8", errors="ignore") as f:
+                            txt = f.read().lower()
+                        for brand in FORBIDDEN_BRANDS:
+                            self.assertNotIn(brand, txt, f"Marca '{brand}' detectada en {fn}")
+
+    def test_todos_los_svg_son_xml_validos(self):
+        svg_dir = os.path.join(ROOT, "assets", "ui", "svg")
+        svgs = [f for f in os.listdir(svg_dir) if f.endswith(".svg")]
+        self.assertGreaterEqual(len(svgs), 12)
+        for fn in svgs:
+            tree = ET.parse(os.path.join(svg_dir, fn))
+            root = tree.getroot()
+            self.assertTrue(root.tag.endswith("svg"), f"Raíz no SVG en {fn}")
+
+    def test_tablas_txt_y_scripts_lua_existen_y_estan_completos(self):
+        ui_dir = os.path.join(ROOT, "assets", "ui")
+        for rel in ("theme.lua", "layout.lua", "story_flow.lua", "texts/es_ui.txt", "texts/es_objectives.txt", "texts/es_dialogues.txt", "texts/es_controls.txt"):
+            path = os.path.join(ui_dir, rel)
+            self.assertTrue(os.path.exists(path), f"Falta archivo UI: {rel}")
+            with open(path, "r", encoding="utf-8") as f:
+                self.assertGreater(len(f.read().strip()), 80)
+
+    def test_android_es_solo_64_bits_y_vulkan_11_obligatorio(self):
+        with open(os.path.join(ROOT, "android", "app", "build.gradle.kts"), "r", encoding="utf-8") as f:
+            gradle = f.read()
+        self.assertIn("arm64-v8a", gradle)
+        self.assertNotIn("armeabi-v7a", gradle)
+        with open(os.path.join(ROOT, "android", "app", "src", "main", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
+            manifest = f.read()
+        self.assertIn("android.hardware.vulkan.version", manifest)
+        self.assertIn("0x00401000", manifest)
+        self.assertIn('android:required="true"', manifest)
+
+
+if __name__ == "__main__":
+    unittest.main()

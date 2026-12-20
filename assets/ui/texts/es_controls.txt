@@ -1,0 +1,4 @@
+# Instrucciones de control para pantalla táctil
+ctrl_move=Izquierda: Arrastra el joystick virtual para caminar
+ctrl_look=Derecha: Desliza el dedo para mirar alrededor
+ctrl_interact=Botón USAR: Aparece al acercarte a puertas o a la caja

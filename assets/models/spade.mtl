@@ -1,0 +1,29 @@
+# Materiales generados para pala
+
+newmtl spade_blade_mat
+Kd 1.0000 1.0000 1.0000
+Ks 0.5760 0.5760 0.5760
+Ns 108.0
+d 1.0000
+map_Kd ../textures/spade_blade.png
+
+newmtl forged_steel_mat
+Kd 1.0000 1.0000 1.0000
+Ks 0.6580 0.6580 0.6580
+Ns 118.8
+d 1.0000
+map_Kd ../textures/forged_steel.png
+
+newmtl handle_wood_mat
+Kd 1.0000 1.0000 1.0000
+Ks 0.1860 0.1860 0.1860
+Ns 97.2
+d 1.0000
+map_Kd ../textures/handle_wood.png
+
+newmtl rivet_steel_mat
+Kd 0.7600 0.7800 0.8200
+Ks 0.8500 0.8500 0.8500
+Ns 140.4
+d 1.0000
+

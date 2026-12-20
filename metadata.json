@@ -1,0 +1,6 @@
+{
+  "name": "El Golpe de la Pala",
+  "description": "Juego móvil 3D basado en el meme de agarrar la pala, con motor propio en Rust, Vulkan 1.1, Lua 5.5.1 y SVG 2.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,44 @@
+# Materiales generados para caja_abierta
+
+newmtl cardboard_outer_mat
+Kd 1.0000 1.0000 1.0000
+Ks 0.0740 0.0740 0.0740
+Ns 21.6
+d 1.0000
+map_Kd ../textures/cardboard_outer.png
+
+newmtl cardboard_taped_mat
+Kd 1.0000 1.0000 1.0000
+Ks 0.1200 0.1200 0.1200
+Ns 50.4
+d 1.0000
+map_Kd ../textures/cardboard_taped.png
+
+newmtl cardboard_inner_mat
+Kd 1.0000 1.0000 1.0000
+Ks 0.0660 0.0660 0.0660
+Ns 14.4
+d 1.0000
+map_Kd ../textures/cardboard_inner.png
+
+newmtl cardboard_edge_mat
+Kd 1.0000 1.0000 1.0000
+Ks 0.0620 0.0620 0.0620
+Ns 10.8
+d 1.0000
+map_Kd ../textures/cardboard_edge.png
+
+newmtl box_flyer_mat
+Kd 1.0000 1.0000 1.0000
+Ks 0.1480 0.1480 0.1480
+Ns 75.6
+d 1.0000
+map_Kd ../textures/box_flyer.png
+
+newmtl shipping_label_mat
+Kd 1.0000 1.0000 1.0000
+Ks 0.0940 0.0940 0.0940
+Ns 39.6
+d 1.0000
+map_Kd ../textures/shipping_label.png
+
