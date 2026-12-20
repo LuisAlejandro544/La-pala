@@ -508,6 +508,10 @@ impl VulkanRenderer {
                 if !sim.is_visible(el.visible_if.as_deref()) {
                     continue;
                 }
+                if el.id == "logo" {
+                    needed_texts.push("EL GOLPE".to_string());
+                    needed_texts.push("DE LA PALA".to_string());
+                }
                 if let Some(t) = resolve_element_text(el, sim, ui) {
                     needed_texts.push(t);
                 }
@@ -935,6 +939,29 @@ impl VulkanRenderer {
                             }
                         }
                     }
+                    // resvg no incluye fuentes del sistema; dibujamos el título sobre la tarjeta SVG
+                    if el.id == "logo" {
+                        unsafe {
+                            self.draw_text_centered(
+                                cb,
+                                "EL GOLPE",
+                                el.x + el.w * 0.11,
+                                el.y - el.h * 0.08,
+                                el.h * 0.22,
+                                aspect,
+                                [0.16, 0.10, 0.06, 1.0],
+                            );
+                            self.draw_text_centered(
+                                cb,
+                                "DE LA PALA",
+                                el.x + el.w * 0.11,
+                                el.y + el.h * 0.13,
+                                el.h * 0.25,
+                                aspect,
+                                [1.0, 0.96, 0.87, 1.0],
+                            );
+                        }
+                    }
                 }
                 UiKind::Button => {
                     let w = if el.id == "btn_use" { el.w * pulse } else { el.w };
@@ -956,8 +983,20 @@ impl VulkanRenderer {
                     }
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
                         if el.id != "btn_pause" {
+                            // Los botones con icono a la izquierda desplazan el texto hacia la derecha
+                            let has_left_icon = el.id != "btn_use";
+                            let tx = if has_left_icon {
+                                el.x + el.w * 0.11
+                            } else {
+                                el.x
+                            };
+                            let text_col = if el.id == "btn_play" || el.id == "btn_resume" {
+                                [0.15, 0.09, 0.04, 1.0]
+                            } else {
+                                [0.98, 0.95, 0.89, 1.0]
+                            };
                             unsafe {
-                                self.draw_text_centered(cb, &txt, el.x, el.y, el.h * 0.42, aspect, [0.98, 0.95, 0.89, 1.0]);
+                                self.draw_text_centered(cb, &txt, tx, el.y, el.h * 0.42, aspect, text_col);
                             }
                         }
                     }

@@ -585,7 +585,23 @@ fn create_swapchain_bundle(
     win_h: u32,
     old_swapchain: vk::SwapchainKHR,
 ) -> Result<SwapchainBundle, String> {
-    let extent = if caps.current_extent.width != u32::MAX {
+    // Preferimos IDENTITY en Android para que el compositor rote la imagen a horizontal
+    // automáticamente y evitar que el juego 3D y la UI salgan girados 90°.
+    let pre_transform = if caps
+        .supported_transforms
+        .contains(vk::SurfaceTransformFlagsKHR::IDENTITY)
+    {
+        vk::SurfaceTransformFlagsKHR::IDENTITY
+    } else {
+        caps.current_transform
+    };
+
+    let rotated_90_or_270 = caps.current_transform
+        .intersects(
+            vk::SurfaceTransformFlagsKHR::ROTATE_90 | vk::SurfaceTransformFlagsKHR::ROTATE_270,
+        );
+
+    let mut extent = if caps.current_extent.width != u32::MAX {
         caps.current_extent
     } else {
         vk::Extent2D {
@@ -593,6 +609,24 @@ fn create_swapchain_bundle(
             height: win_h.clamp(caps.min_image_extent.height, caps.max_image_extent.height),
         }
     };
+
+    // Si elegimos IDENTITY sobre una pantalla físicamente vertical en modo horizontal,
+    // invertimos extent a horizontal (respetando min/max del driver Vulkan).
+    if pre_transform == vk::SurfaceTransformFlagsKHR::IDENTITY
+        && rotated_90_or_270
+        && extent.height > extent.width
+    {
+        let swapped_w = extent
+            .height
+            .clamp(caps.min_image_extent.width, caps.max_image_extent.width);
+        let swapped_h = extent
+            .width
+            .clamp(caps.min_image_extent.height, caps.max_image_extent.height);
+        extent = vk::Extent2D {
+            width: swapped_w,
+            height: swapped_h,
+        };
+    }
 
     let mut image_count = caps.min_image_count.saturating_add(1);
     if caps.max_image_count > 0 && image_count > caps.max_image_count {
@@ -628,7 +662,7 @@ fn create_swapchain_bundle(
         .image_array_layers(1)
         .image_usage(vk::ImageUsageFlags::COLOR_ATTACHMENT)
         .image_sharing_mode(vk::SharingMode::EXCLUSIVE)
-        .pre_transform(caps.current_transform)
+        .pre_transform(pre_transform)
         .composite_alpha(composite_alpha)
         .present_mode(present_mode)
         .clipped(true)

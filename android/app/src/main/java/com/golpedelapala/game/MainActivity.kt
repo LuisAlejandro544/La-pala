@@ -32,6 +32,10 @@ class MainActivity : NativeActivity() {
     private fun hideSystemBarsAsync() {
         uiScope.launch {
             runOnUiThread {
+                val attrs = window.attributes
+                attrs.layoutInDisplayCutoutMode =
+                    android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                window.attributes = attrs
                 @Suppress("DEPRECATION")
                 window.decorView.systemUiVisibility = (
                     View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
