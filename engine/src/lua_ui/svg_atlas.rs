@@ -2,7 +2,7 @@
 //! texturas Vulkan 1.1 usando `resvg 0.51.0` + `tiny-skia` (MIT / Apache-2.0).
 
 use resvg::tiny_skia::Pixmap;
-use resvg::usvg::{Options, Transform, Tree};
+use resvg::usvg::{Options, Resolvers, Transform, Tree};
 
 #[derive(Debug, Clone)]
 pub struct RgbaImage {
@@ -13,7 +13,9 @@ pub struct RgbaImage {
 
 pub fn rasterize_svg(svg_bytes: &[u8], target_w: u32, target_h: u32) -> Result<RgbaImage, String> {
     let opt = Options::default();
-    let tree = Tree::from_data(svg_bytes, &opt).map_err(|e| format!("SVG inválido: {e}"))?;
+    let resolvers = Resolvers::default();
+    let tree = Tree::from_data(svg_bytes, &opt, &resolvers)
+        .map_err(|e| format!("SVG inválido: {e}"))?;
     let mut pixmap = Pixmap::new(target_w, target_h)
         .ok_or_else(|| "Dimensiones SVG fuera de rango".to_string())?;
 

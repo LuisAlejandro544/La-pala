@@ -2,6 +2,7 @@
 //! de API y extensión `VK_KHR_android_surface` exclusivamente en 64 bits.
 
 use ash::{Entry, Instance, vk};
+#[cfg(target_os = "android")]
 use std::ffi::CString;
 
 pub struct VulkanContext {
