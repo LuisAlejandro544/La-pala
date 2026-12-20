@@ -41,11 +41,21 @@ pub struct LoadedModel {
 pub struct SceneManifest {
     pub units: String,
     pub up_axis: String,
+    #[serde(default = "default_floor_height")]
+    pub floor_height: f32,
     pub player: PlayerManifest,
     pub doors: DoorsManifest,
     pub props: PropsManifest,
+    #[serde(default)]
+    pub switches: Vec<SwitchManifest>,
+    #[serde(default)]
+    pub walk_surfaces: Vec<WalkSurface>,
     pub lights: Vec<LightManifest>,
     pub colliders: Vec<Aabb>,
+}
+
+fn default_floor_height() -> f32 {
+    3.0
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -63,6 +73,8 @@ pub struct PlayerManifest {
 pub struct DoorsManifest {
     pub bedroom: DoorSpec,
     pub front: DoorSpec,
+    #[serde(default)]
+    pub patio: Option<DoorSpec>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -70,6 +82,12 @@ pub struct DoorSpec {
     pub hinge: [f32; 3],
     pub closed_yaw_deg: f32,
     pub open_yaw_deg: f32,
+    #[serde(default = "default_door_radius")]
+    pub interact_radius: f32,
+}
+
+fn default_door_radius() -> f32 {
+    1.80
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -77,6 +95,8 @@ pub struct PropsManifest {
     pub box_porch: PropSpot,
     pub kitchen_drop_spot: DropSpot,
     pub spade_reveal: SpadeRevealSpec,
+    #[serde(default)]
+    pub gaming_pc: Option<DropSpot>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -99,10 +119,43 @@ pub struct SpadeRevealSpec {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct SwitchManifest {
+    pub id: String,
+    pub label: String,
+    pub pos: [f32; 3],
+    #[serde(default = "default_switch_radius")]
+    pub radius: f32,
+    #[serde(default)]
+    pub light_indices: Vec<usize>,
+    #[serde(default)]
+    pub default_on: bool,
+}
+
+fn default_switch_radius() -> f32 {
+    1.95
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WalkSurface {
+    pub name: String,
+    pub kind: String, // "flat" | "ramp_z"
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_z: f32,
+    pub max_z: f32,
+    pub y0: f32,
+    pub y1: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct LightManifest {
     pub pos: [f32; 3],
     pub color: [f32; 3],
     pub intensity: f32,
+    #[serde(default)]
+    pub base_intensity: f32,
+    #[serde(default)]
+    pub switch: Option<String>,
 }
 
 /// Convierte cualquier formato de `gltf::image::Data` a RGBA8 compacto.

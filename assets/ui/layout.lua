@@ -1,78 +1,101 @@
 -- Definición declarativa de pantallas y controles táctiles para Lua 5.5.1.
--- El usuario navega entre pantallas independientes (Inicio, Juego/HUD, Pausa,
--- Ajustes y Controles) en lugar de mezclar todo en una sola vista.
+-- El usuario navega entre 6 pantallas independientes: Inicio, Juego/HUD, Pausa,
+-- Ajustes, Filtros Vulkan y Controles.
+-- Nota: el motor Rust corrige automáticamente la proporción de cada SVG para
+-- que los círculos, iconos y botones NUNCA se vean estirados en pantallas anchas.
 
 global Layout = {
     screens = {
-        -- Pantalla 1: Inicio principal
+        -- Pantalla 1: Inicio principal sobre el cuarto gamer a las 3:33 AM
         title = {
             id = "title",
-            backdrop = "dim_warm",
+            backdrop = "dim_horror",
             elements = {
-                { id = "logo",        kind = "svg",    asset = "svg/logo_pala.svg",    x = 0.50, y = 0.28, w = 0.40, h = 0.34 },
-                { id = "subtitle",    kind = "text",   key = "title_tagline",          x = 0.50, y = 0.49, size = 0.034 },
-                { id = "btn_play",    kind = "button", key = "btn_play",               svg = "svg/btn_play.svg",     x = 0.50, y = 0.64, w = 0.32, h = 0.11, action = "start_game" },
-                { id = "btn_opts",    kind = "button", key = "btn_settings",           svg = "svg/btn_settings.svg", x = 0.36, y = 0.80, w = 0.24, h = 0.10, action = "open_settings" },
-                { id = "btn_ctrl",    kind = "button", key = "btn_controls",           svg = "svg/btn_controls.svg", x = 0.64, y = 0.80, w = 0.24, h = 0.10, action = "open_controls" },
+                { id = "logo",        kind = "svg",    asset = "svg/logo_pala.svg",    x = 0.50, y = 0.27, w = 0.42, h = 0.34, keep_aspect = true },
+                { id = "subtitle",    kind = "text",   key = "title_tagline",          x = 0.50, y = 0.49, size = 0.030 },
+                { id = "btn_play",    kind = "button", key = "btn_play",               svg = "svg/btn_play.svg",     x = 0.50, y = 0.64, w = 0.30, h = 0.115, action = "start_game", keep_aspect = true },
+                { id = "btn_opts",    kind = "button", key = "btn_settings",           svg = "svg/btn_settings.svg", x = 0.36, y = 0.81, w = 0.26, h = 0.105, action = "open_settings", keep_aspect = true },
+                { id = "btn_ctrl",    kind = "button", key = "btn_controls",           svg = "svg/btn_controls.svg", x = 0.64, y = 0.81, w = 0.26, h = 0.105, action = "open_controls", keep_aspect = true },
             },
         },
 
-        -- Pantalla 2: HUD durante la partida 3D
+        -- Pantalla 2: HUD durante la partida 3D (con botón de linterna y controles circulares)
         hud = {
             id = "hud",
             backdrop = "none",
             elements = {
-                { id = "obj_panel",   kind = "panel",  x = 0.03, y = 0.04, w = 0.36, h = 0.11 },
-                { id = "obj_icon",    kind = "svg",    asset = "svg/icon_box.svg",     x = 0.065, y = 0.095, w = 0.052, h = 0.072 },
-                { id = "obj_text",    kind = "text",   bind = "objective",             x = 0.105, y = 0.095, size = 0.028, align = "left" },
-                { id = "btn_pause",   kind = "button", svg = "svg/btn_pause.svg",      x = 0.935, y = 0.095, w = 0.075, h = 0.105, action = "open_pause" },
-                { id = "crosshair",   kind = "svg",    asset = "svg/crosshair.svg",    x = 0.50, y = 0.50, w = 0.035, h = 0.048 },
-                { id = "joy_base",    kind = "svg",    asset = "svg/joystick_base.svg",x = 0.14, y = 0.74, w = 0.18, h = 0.25 },
-                { id = "joy_knob",    kind = "svg",    asset = "svg/joystick_knob.svg",x = 0.14, y = 0.74, w = 0.075, h = 0.105 },
-                { id = "btn_use",     kind = "button", key = "btn_interact",           svg = "svg/btn_interact.svg", x = 0.86, y = 0.74, w = 0.13, h = 0.18, action = "interact", visible_if = "can_interact" },
-                { id = "carry_badge", kind = "svg",    asset = "svg/icon_box.svg",     x = 0.86, y = 0.24, w = 0.068, h = 0.095, visible_if = "carrying_box" },
-                { id = "alert_badge", kind = "svg",    asset = "svg/icon_spade_alert.svg", x = 0.50, y = 0.22, w = 0.22, h = 0.16, visible_if = "spade_shock" },
-                { id = "subtitle_box",kind = "panel",  x = 0.26, y = 0.83, w = 0.48, h = 0.12, visible_if = "has_dialogue" },
-                { id = "subtitle_txt",kind = "text",   bind = "dialogue",              x = 0.50, y = 0.89, size = 0.030, visible_if = "has_dialogue" },
+                { id = "obj_panel",   kind = "panel",  x = 0.025, y = 0.035, w = 0.44, h = 0.105 },
+                { id = "obj_icon",    kind = "svg",    asset = "svg/icon_box.svg",     x = 0.055, y = 0.088, w = 0.055, h = 0.072, keep_aspect = true },
+                { id = "obj_text",    kind = "text",   bind = "objective",             x = 0.088, y = 0.088, size = 0.024, align = "left" },
+                { id = "btn_flash",   kind = "button", key = "btn_flashlight",         svg = "svg/btn_settings.svg", x = 0.835, y = 0.088, w = 0.15, h = 0.095, action = "toggle_flashlight", keep_aspect = true },
+                { id = "btn_pause",   kind = "button", svg = "svg/btn_pause.svg",      x = 0.945, y = 0.088, w = 0.075, h = 0.10, action = "open_pause", keep_aspect = true },
+                { id = "crosshair",   kind = "svg",    asset = "svg/crosshair.svg",    x = 0.50, y = 0.50, w = 0.038, h = 0.044, keep_aspect = true },
+                { id = "joy_base",    kind = "svg",    asset = "svg/joystick_base.svg",x = 0.13, y = 0.74, w = 0.22, h = 0.27, keep_aspect = true },
+                { id = "joy_knob",    kind = "svg",    asset = "svg/joystick_knob.svg",x = 0.13, y = 0.74, w = 0.095, h = 0.115, keep_aspect = true },
+                { id = "btn_use",     kind = "button", key = "btn_interact",           svg = "svg/btn_interact.svg", x = 0.87, y = 0.71, w = 0.15, h = 0.19, action = "interact", visible_if = "can_interact", keep_aspect = true },
+                { id = "carry_badge", kind = "svg",    asset = "svg/icon_box.svg",     x = 0.87, y = 0.25, w = 0.07, h = 0.09, visible_if = "carrying_box", keep_aspect = true },
+                { id = "alert_badge", kind = "svg",    asset = "svg/icon_spade_alert.svg", x = 0.50, y = 0.23, w = 0.28, h = 0.18, visible_if = "spade_shock", keep_aspect = true },
+                { id = "subtitle_box",kind = "panel",  x = 0.23, y = 0.825, w = 0.54, h = 0.13, visible_if = "has_dialogue" },
+                { id = "subtitle_txt",kind = "text",   bind = "dialogue",              x = 0.50, y = 0.89, size = 0.025, visible_if = "has_dialogue" },
             },
         },
 
-        -- Pantalla 3: Pausa (ventana dedicada)
+        -- Pantalla 3: Pausa
         pause = {
             id = "pause",
             backdrop = "dim_dark",
             elements = {
-                { id = "heading",     kind = "text",   key = "pause_title",            x = 0.50, y = 0.22, size = 0.048 },
-                { id = "btn_resume",  kind = "button", key = "btn_resume",             svg = "svg/btn_play.svg",     x = 0.50, y = 0.40, w = 0.30, h = 0.10, action = "resume_game" },
-                { id = "btn_opts",    kind = "button", key = "btn_settings",           svg = "svg/btn_settings.svg", x = 0.50, y = 0.54, w = 0.30, h = 0.10, action = "open_settings" },
-                { id = "btn_restart", kind = "button", key = "btn_restart",            svg = "svg/btn_back.svg",     x = 0.50, y = 0.68, w = 0.30, h = 0.10, action = "restart_game" },
-                { id = "btn_home",    kind = "button", key = "btn_title",              svg = "svg/icon_door.svg",    x = 0.50, y = 0.82, w = 0.30, h = 0.10, action = "go_title" },
+                { id = "heading",     kind = "text",   key = "pause_title",            x = 0.50, y = 0.18, size = 0.044 },
+                { id = "btn_resume",  kind = "button", key = "btn_resume",             svg = "svg/btn_play.svg",     x = 0.50, y = 0.35, w = 0.30, h = 0.105, action = "resume_game", keep_aspect = true },
+                { id = "btn_opts",    kind = "button", key = "btn_settings",           svg = "svg/btn_settings.svg", x = 0.50, y = 0.50, w = 0.30, h = 0.105, action = "open_settings", keep_aspect = true },
+                { id = "btn_restart", kind = "button", key = "btn_restart",            svg = "svg/btn_back.svg",     x = 0.50, y = 0.65, w = 0.30, h = 0.105, action = "restart_game", keep_aspect = true },
+                { id = "btn_home",    kind = "button", key = "btn_title",              svg = "svg/btn_back.svg",     x = 0.50, y = 0.80, w = 0.30, h = 0.105, action = "go_title", keep_aspect = true },
             },
         },
 
-        -- Pantalla 4: Ajustes (sensibilidad, audio y gráficos Vulkan)
+        -- Pantalla 4: Ajustes (audio, sensibilidad, calidad gráfica PATATA..MAX y acceso a filtros)
         settings = {
             id = "settings",
-            backdrop = "dim_warm",
+            backdrop = "dim_horror",
             elements = {
-                { id = "heading",     kind = "text",   key = "settings_title",         x = 0.50, y = 0.15, size = 0.044 },
-                { id = "btn_audio",   kind = "toggle", key = "opt_audio",              svg_on = "svg/icon_audio_on.svg", svg_off = "svg/icon_audio_off.svg", x = 0.50, y = 0.32, w = 0.46, h = 0.11, action = "toggle_audio" },
-                { id = "sld_sens",    kind = "slider", key = "opt_sensitivity",        x = 0.50, y = 0.48, w = 0.46, h = 0.10, min = 0.4, max = 2.2, action = "set_sensitivity" },
-                { id = "lbl_vulkan",  kind = "text",   key = "opt_vulkan_info",        x = 0.50, y = 0.64, size = 0.026 },
-                { id = "btn_back",    kind = "button", key = "btn_back",               svg = "svg/btn_back.svg",     x = 0.50, y = 0.81, w = 0.28, h = 0.10, action = "back_screen" },
+                { id = "heading",     kind = "text",   key = "settings_title",         x = 0.50, y = 0.11, size = 0.040 },
+                { id = "btn_audio",   kind = "toggle", key = "opt_audio",              svg_on = "svg/icon_audio_on.svg", svg_off = "svg/icon_audio_off.svg", x = 0.29, y = 0.28, w = 0.40, h = 0.115, action = "toggle_audio" },
+                { id = "sld_sens",    kind = "slider", key = "opt_sensitivity",        x = 0.71, y = 0.28, w = 0.40, h = 0.115, min = 0.4, max = 2.2, action = "set_sensitivity" },
+                { id = "btn_quality", kind = "toggle", key = "opt_quality",            x = 0.50, y = 0.47, w = 0.58, h = 0.125, action = "cycle_quality" },
+                { id = "lbl_qhint",   kind = "text",   key = "opt_quality_hint",       x = 0.50, y = 0.57, size = 0.022 },
+                { id = "btn_filters", kind = "button", key = "btn_filters",            svg = "svg/btn_settings.svg", x = 0.50, y = 0.70, w = 0.34, h = 0.11, action = "open_filters", keep_aspect = true },
+                { id = "lbl_vulkan",  kind = "text",   key = "opt_vulkan_info",        x = 0.50, y = 0.81, size = 0.022 },
+                { id = "btn_back",    kind = "button", key = "btn_back",               svg = "svg/btn_back.svg",     x = 0.50, y = 0.91, w = 0.26, h = 0.10, action = "back_screen", keep_aspect = true },
             },
         },
 
-        -- Pantalla 5: Controles móviles
+        -- Pantalla 5: Filtros Vulkan 1.1 (filtro predeterminado fijo + 4 filtros extra activables)
+        filters = {
+            id = "filters",
+            backdrop = "dim_dark",
+            elements = {
+                { id = "heading",     kind = "text",   key = "filters_title",          x = 0.50, y = 0.11, size = 0.040 },
+                { id = "lbl_fixed",   kind = "toggle", key = "opt_filter_default",     x = 0.50, y = 0.25, w = 0.66, h = 0.105, action = "noop_locked" },
+                { id = "flt_vhs",     kind = "toggle", key = "opt_filter_vhs",         x = 0.29, y = 0.44, w = 0.40, h = 0.115, action = "toggle_filter_vhs" },
+                { id = "flt_bloom",   kind = "toggle", key = "opt_filter_bloom",       x = 0.71, y = 0.44, w = 0.40, h = 0.115, action = "toggle_filter_bloom" },
+                { id = "flt_nv",      kind = "toggle", key = "opt_filter_nv",          x = 0.29, y = 0.62, w = 0.40, h = 0.115, action = "toggle_filter_nv" },
+                { id = "flt_cine",    kind = "toggle", key = "opt_filter_cine",        x = 0.71, y = 0.62, w = 0.40, h = 0.115, action = "toggle_filter_cine" },
+                { id = "lbl_vulkan",  kind = "text",   key = "opt_vulkan_info",        x = 0.50, y = 0.76, size = 0.022 },
+                { id = "btn_back",    kind = "button", key = "btn_back",               svg = "svg/btn_back.svg",     x = 0.50, y = 0.89, w = 0.26, h = 0.10, action = "open_settings", keep_aspect = true },
+            },
+        },
+
+        -- Pantalla 6: Controles móviles
         controls = {
             id = "controls",
-            backdrop = "dim_warm",
+            backdrop = "dim_horror",
             elements = {
-                { id = "heading",     kind = "text",   key = "controls_title",         x = 0.50, y = 0.15, size = 0.044 },
-                { id = "row_move",    kind = "text",   key = "ctrl_move",              x = 0.50, y = 0.34, size = 0.030 },
-                { id = "row_look",    kind = "text",   key = "ctrl_look",              x = 0.50, y = 0.46, size = 0.030 },
-                { id = "row_use",     kind = "text",   key = "ctrl_interact",          x = 0.50, y = 0.58, size = 0.030 },
-                { id = "btn_back",    kind = "button", key = "btn_back",               svg = "svg/btn_back.svg",     x = 0.50, y = 0.80, w = 0.28, h = 0.10, action = "back_screen" },
+                { id = "heading",     kind = "text",   key = "controls_title",         x = 0.50, y = 0.14, size = 0.042 },
+                { id = "row_move",    kind = "text",   key = "ctrl_move",              x = 0.50, y = 0.32, size = 0.026 },
+                { id = "row_look",    kind = "text",   key = "ctrl_look",              x = 0.50, y = 0.44, size = 0.026 },
+                { id = "row_use",     kind = "text",   key = "ctrl_interact",          x = 0.50, y = 0.56, size = 0.026 },
+                { id = "row_flash",   kind = "text",   key = "ctrl_flash",             x = 0.50, y = 0.68, size = 0.026 },
+                { id = "btn_back",    kind = "button", key = "btn_back",               svg = "svg/btn_back.svg",     x = 0.50, y = 0.85, w = 0.26, h = 0.10, action = "back_screen", keep_aspect = true },
             },
         },
     },

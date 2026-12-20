@@ -361,4 +361,287 @@ def generate_all_textures(tex_dir: str) -> Dict[str, str]:
 
     paths["countertop"] = write_png(os.path.join(tex_dir, "countertop.png"), 128, 128, countertop)
 
+    # Helper para dibujar texto pixel 5x7 nítido directamente en texturas procedurales
+    _FONT5X7 = {
+        "A": ["01110","10001","10001","11111","10001","10001","10001"],
+        "B": ["11110","10001","10001","11110","10001","10001","11110"],
+        "C": ["01110","10001","10000","10000","10000","10001","01110"],
+        "D": ["11110","10001","10001","10001","10001","10001","11110"],
+        "E": ["11111","10000","10000","11110","10000","10000","11111"],
+        "F": ["11111","10000","10000","11110","10000","10000","10000"],
+        "G": ["01110","10001","10000","10111","10001","10001","01110"],
+        "H": ["10001","10001","10001","11111","10001","10001","10001"],
+        "I": ["01110","00100","00100","00100","00100","00100","01110"],
+        "J": ["00111","00010","00010","00010","10010","10010","01100"],
+        "K": ["10001","10010","10100","11000","10100","10010","10001"],
+        "L": ["10000","10000","10000","10000","10000","10000","11111"],
+        "M": ["10001","11011","10101","10101","10001","10001","10001"],
+        "N": ["10001","11001","10101","10011","10001","10001","10001"],
+        "O": ["01110","10001","10001","10001","10001","10001","01110"],
+        "P": ["11110","10001","10001","11110","10000","10000","10000"],
+        "Q": ["01110","10001","10001","10001","10101","10010","01101"],
+        "R": ["11110","10001","10001","11110","10100","10010","10001"],
+        "S": ["01111","10000","10000","01110","00001","00001","11110"],
+        "T": ["11111","00100","00100","00100","00100","00100","00100"],
+        "U": ["10001","10001","10001","10001","10001","10001","01110"],
+        "V": ["10001","10001","10001","10001","10001","01010","00100"],
+        "W": ["10001","10001","10001","10101","10101","11011","10001"],
+        "X": ["10001","10001","01010","00100","01010","10001","10001"],
+        "Y": ["10001","10001","01010","00100","00100","00100","00100"],
+        "Z": ["11111","00001","00010","00100","01000","10000","11111"],
+        "0": ["01110","10001","10011","10101","11001","10001","01110"],
+        "1": ["00100","01100","00100","00100","00100","00100","01110"],
+        "2": ["01110","10001","00001","00110","01000","10000","11111"],
+        "3": ["11110","00001","00001","01110","00001","00001","11110"],
+        "4": ["00010","00110","01010","10010","11111","00010","00010"],
+        "5": ["11111","10000","11110","00001","00001","10001","01110"],
+        "6": ["01110","10000","11110","10001","10001","10001","01110"],
+        "7": ["11111","00001","00010","00100","01000","01000","01000"],
+        "8": ["01110","10001","10001","01110","10001","10001","01110"],
+        "9": ["01110","10001","10001","01111","00001","00010","01100"],
+        ":": ["00000","00100","00100","00000","00100","00100","00000"],
+        "!": ["00100","00100","00100","00100","00100","00000","00100"],
+        "?": ["01110","10001","00001","00110","00100","00000","00100"],
+        ">": ["10000","01000","00100","00010","00100","01000","10000"],
+        "@": ["01110","10001","10111","10101","10111","10000","01110"],
+        "_": ["00000","00000","00000","00000","00000","00000","11111"],
+        "-": ["00000","00000","00000","11111","00000","00000","00000"],
+        " ": ["00000","00000","00000","00000","00000","00000","00000"],
+    }
+
+    def blit_text(buf: list, w: int, h: int, text: str, x0: int, y0: int, color: RGBA, scale: int = 1) -> None:
+        cx = x0
+        for ch in text.upper():
+            glyph = _FONT5X7.get(ch, _FONT5X7[" "])
+            for ry, row in enumerate(glyph):
+                for rx, bit in enumerate(row):
+                    if bit == "1":
+                        for sy in range(scale):
+                            for sx in range(scale):
+                                px, py = cx + rx * scale + sx, y0 + ry * scale + sy
+                                if 0 <= px < w and 0 <= py < h:
+                                    buf[py * w + px] = color
+            cx += 6 * scale
+
+    # 18. Reloj digital de mesa de noche marcando 3:33 AM en rojo brillante
+    def clock_333(x: int, y: int) -> RGBA:
+        return (10, 6, 8, 255)
+
+    def make_clock_333() -> str:
+        w, h = 256, 128
+        buf = [(10, 5, 7, 255)] * (w * h)
+        # Borde interior sutil
+        for x in range(w):
+            for yy in (0, 1, 2, h - 3, h - 2, h - 1):
+                buf[yy * w + x] = (28, 12, 16, 255)
+        for y in range(h):
+            for xx in (0, 1, 2, w - 3, w - 2, w - 1):
+                buf[y * w + xx] = (28, 12, 16, 255)
+
+        def draw_seg(x0: int, y0: int, x1: int, y1: int) -> None:
+            for py in range(max(0, y0 - 4), min(h, y1 + 5)):
+                for px in range(max(0, x0 - 4), min(w, x1 + 5)):
+                    in_core = x0 <= px <= x1 and y0 <= py <= y1
+                    if in_core:
+                        buf[py * w + px] = (255, 42, 36, 255)
+                    else:
+                        # Halo rojo suave
+                        dx = max(x0 - px, 0, px - x1)
+                        dy = max(y0 - py, 0, py - y1)
+                        d = math.sqrt(dx * dx + dy * dy)
+                        if d < 4.5:
+                            g = (1.0 - d / 4.5) * 0.65
+                            pr, pg, pb, _ = buf[py * w + px]
+                            buf[py * w + px] = (clamp8(pr + 255 * g), clamp8(pg + 22 * g), clamp8(pb + 18 * g), 255)
+
+        def draw_digit_3(ox: int, oy: int) -> None:
+            draw_seg(ox + 6, oy + 0, ox + 36, oy + 6)    # top
+            draw_seg(ox + 32, oy + 6, ox + 38, oy + 32)  # top-right
+            draw_seg(ox + 8, oy + 32, ox + 36, oy + 38)  # mid
+            draw_seg(ox + 32, oy + 38, ox + 38, oy + 64) # bot-right
+            draw_seg(ox + 6, oy + 64, ox + 36, oy + 70)  # bot
+
+        draw_digit_3(32, 28)
+        # Dos puntos ':'
+        draw_seg(86, 44, 94, 52)
+        draw_seg(86, 72, 94, 80)
+        draw_digit_3(110, 28)
+        draw_digit_3(162, 28)
+        # Indicador "AM" pequeño en rojo
+        blit_text(buf, w, h, "AM", 214, 34, (255, 68, 52, 255), scale=2)
+        # Indicador alarma encendida
+        draw_seg(16, 26, 22, 32)
+        return write_png(os.path.join(tex_dir, "clock_333.png"), w, h, lambda x, y: buf[y * w + x])
+
+    paths["clock_333"] = make_clock_333()
+
+    # 19. Pantalla de PC gamer con hilo de comentarios RAGEBAIT (sin marcas registradas)
+    def make_pc_monitor() -> str:
+        w, h = 256, 160
+        buf = [(14, 16, 26, 255)] * (w * h)
+        # Barra superior oscura tipo foro/video genérico
+        for y in range(20):
+            for x in range(w):
+                buf[y * w + x] = (24, 20, 38, 255)
+        blit_text(buf, w, h, "FORO GAMER - 3:33 AM", 10, 6, (255, 92, 168, 255), scale=1)
+        # Tarjeta de post gamer ragebait a la izquierda
+        for y in range(26, 108):
+            for x in range(8, 122):
+                buf[y * w + x] = (26, 30, 44, 255)
+        # Miniatura oscura con silueta de pala amenaza
+        for y in range(34, 86):
+            for x in range(16, 114):
+                buf[y * w + x] = (34, 20, 30, 255)
+        for py in range(44, 78):
+            px = 64
+            buf[py * w + px] = (220, 150, 70, 255)
+            buf[py * w + px + 1] = (220, 150, 70, 255)
+        for py in range(68, 84):
+            for px in range(56, 74):
+                buf[py * w + px] = (255, 224, 72, 255)
+        blit_text(buf, w, h, "MI PC 999 FPS", 18, 92, (110, 240, 255, 255), scale=1)
+        # Comentarios ragebait a la derecha
+        comments = [
+            ("> RTX EN UN I3?!", (255, 110, 110, 255)),
+            ("> AGARRA LA PALA", (255, 224, 84, 255)),
+            ("> NINI DETECTADO", (255, 140, 210, 255)),
+            ("> TOCASTE PASTO?", (140, 240, 160, 255)),
+            ("> MAMA TRAE PAN", (190, 210, 255, 255)),
+            ("> SALE LABURO?", (255, 120, 96, 255)),
+            ("> ALERGICO A PALA", (255, 206, 92, 255)),
+        ]
+        for idx, (txt, col) in enumerate(comments):
+            ry = 28 + idx * 17
+            for y in range(ry - 2, min(h, ry + 11)):
+                for x in range(128, w - 6):
+                    buf[y * w + x] = (22, 24, 38, 255)
+            blit_text(buf, w, h, txt, 132, ry, col, scale=1)
+        # Barra de escribir comentario ragebait abajo
+        for y in range(118, 152):
+            for x in range(8, 122):
+                buf[y * w + x] = (28, 34, 52, 255)
+        blit_text(buf, w, h, "ESCRIBIR BAIT:", 14, 124, (140, 160, 195, 255), scale=1)
+        blit_text(buf, w, h, "NO LABURO NI...", 14, 138, (240, 246, 255, 255), scale=1)
+        return write_png(os.path.join(tex_dir, "pc_monitor.png"), w, h, lambda x, y: buf[y * w + x])
+
+    paths["pc_monitor"] = make_pc_monitor()
+
+    # 20. Teclado mecánico RGB
+    def pc_keyboard(x: int, y: int) -> RGBA:
+        u, v = x / 128.0, y / 64.0
+        # Hue arcoíris RGB a lo ancho
+        phase = u * math.tau
+        rr = clamp8(120 + 135 * (0.5 + 0.5 * math.sin(phase)))
+        gg = clamp8(120 + 135 * (0.5 + 0.5 * math.sin(phase + 2.09)))
+        bb = clamp8(120 + 135 * (0.5 + 0.5 * math.sin(phase + 4.18)))
+        # Rejilla de teclas oscuras con borde luminoso RGB
+        kx = (u * 14.0) % 1.0
+        ky = (v * 5.0) % 1.0
+        if kx < 0.14 or kx > 0.86 or ky < 0.16 or ky > 0.84:
+            return (rr, gg, bb, 255)
+        return (18, 20, 28, 255)
+
+    paths["pc_keyboard"] = write_png(os.path.join(tex_dir, "pc_keyboard.png"), 128, 64, pc_keyboard)
+
+    # 21. Panel lateral de torre PC gamer con ventiladores RGB
+    def rgb_panel(x: int, y: int) -> RGBA:
+        u, v = x / 128.0, y / 128.0
+        r, g, b = 16.0, 18.0, 26.0
+        # Dos ventiladores circulares RGB (magenta y cian)
+        for cy, col in ((0.30, (255, 60, 190)), (0.72, (40, 235, 255))):
+            d = math.sqrt((u - 0.5) ** 2 + (v - cy) ** 2)
+            ring = math.exp(-((d - 0.16) / 0.035) ** 2)
+            core = math.exp(-((d) / 0.06) ** 2) * 0.65
+            r += col[0] * (ring + core)
+            g += col[1] * (ring + core)
+            b += col[2] * (ring + core)
+        # Borde LED lateral
+        if u < 0.05 or u > 0.95:
+            r += 160 * v
+            g += 80 + 140 * (1.0 - v)
+            b += 240
+        return (clamp8(r), clamp8(g), clamp8(b), 255)
+
+    paths["rgb_panel"] = write_png(os.path.join(tex_dir, "rgb_panel.png"), 128, 128, rgb_panel)
+
+    # 22. Estática de televisor de madrugada en la sala
+    def tv_static(x: int, y: int) -> RGBA:
+        n = hash2(x, y, 333)
+        band = 0.72 + 0.28 * math.sin(y * 0.45)
+        scan = 0.78 if (y % 3 == 0) else 1.0
+        v = (48 + n * 195) * band * scan
+        return (clamp8(v * 0.90), clamp8(v * 0.96), clamp8(v * 1.05), 255)
+
+    paths["tv_static"] = write_png(os.path.join(tex_dir, "tv_static.png"), 128, 128, tv_static)
+
+    # 23. Concreto oscuro desgastado para el patio trasero
+    def patio_concrete(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 256.0
+        n = (fbm(u * 12.0, v * 12.0, 3, seed=211) - 0.5) * 32.0
+        gx, gy = (u * 2.0) % 1.0, (v * 2.0) % 1.0
+        seam = gx < 0.025 or gy < 0.025
+        if seam:
+            return (48, 54, 46, 255)
+        base = 96 + n
+        return (clamp8(base - 4), clamp8(base), clamp8(base - 6), 255)
+
+    paths["patio_concrete"] = write_png(os.path.join(tex_dir, "patio_concrete.png"), 256, 256, patio_concrete)
+
+    # 24. Cerca de madera envejecida para el patio
+    def fence_wood(x: int, y: int) -> RGBA:
+        u, v = x / 128.0, y / 128.0
+        plank = int(u * 6.0)
+        lu = (u * 6.0) % 1.0
+        if lu < 0.05 or lu > 0.95:
+            return (30, 22, 16, 255)
+        tint = (hash2(plank, 1, 223) - 0.5) * 20.0
+        g = (fbm(u * 24.0, v * 8.0, 2, seed=227) - 0.5) * 18.0
+        return (clamp8(76 + tint + g), clamp8(56 + tint * 0.8 + g * 0.8), clamp8(40 + tint * 0.6 + g * 0.6), 255)
+
+    paths["fence_wood"] = write_png(os.path.join(tex_dir, "fence_wood.png"), 128, 128, fence_wood)
+
+    # 25. Póster gamer retro genérico en la pared del cuarto (sin marcas)
+    def make_poster_gamer() -> str:
+        w, h = 128, 160
+        buf = [(22, 16, 36, 255)] * (w * h)
+        for y in range(h):
+            for x in range(w):
+                if x < 5 or x >= w - 5 or y < 5 or y >= h - 5:
+                    buf[y * w + x] = (90, 48, 128, 255)
+                elif y > 105:
+                    buf[y * w + x] = (34, 20, 52, 255)
+                else:
+                    # Luna llena sombría + rejilla retro
+                    d = math.sqrt((x - 64) ** 2 + (y - 58) ** 2)
+                    if d < 26:
+                        buf[y * w + x] = (255, 86, 130, 255) if y % 4 < 3 else (22, 16, 36, 255)
+        blit_text(buf, w, h, "LEVEL 99", 18, 114, (110, 240, 255, 255), scale=2)
+        blit_text(buf, w, h, "NO SLEEP", 18, 136, (255, 224, 96, 255), scale=2)
+        return write_png(os.path.join(tex_dir, "poster_gamer.png"), w, h, lambda x, y: buf[y * w + x])
+
+    paths["poster_gamer"] = make_poster_gamer()
+
+    # 26. Ventana de madrugada (cielo azul muy oscuro con luna llena y árboles)
+    def night_sky_window(x: int, y: int) -> RGBA:
+        u, v = x / 128.0, y / 128.0
+        r = 10 + (1.0 - v) * 8
+        g = 14 + (1.0 - v) * 14
+        b = 30 + (1.0 - v) * 28
+        # Luna
+        d = math.sqrt((u - 0.72) ** 2 + (v - 0.28) ** 2)
+        if d < 0.11:
+            return (220, 232, 255, 255)
+        elif d < 0.24:
+            glow = (1.0 - (d - 0.11) / 0.13) * 0.45
+            r += 160 * glow
+            g += 180 * glow
+            b += 240 * glow
+        # Siluetas de árboles sombríos abajo
+        tree = 0.74 - 0.12 * math.sin(u * 14.0) - 0.08 * math.cos(u * 31.0)
+        if v > tree:
+            return (6, 8, 12, 255)
+        return (clamp8(r), clamp8(g), clamp8(b), 255)
+
+    paths["night_sky_window"] = write_png(os.path.join(tex_dir, "night_sky_window.png"), 128, 128, night_sky_window)
+
     return paths

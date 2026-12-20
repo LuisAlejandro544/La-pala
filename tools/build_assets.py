@@ -46,7 +46,7 @@ def main() -> None:
     box_open.export_obj(models_dir, "box_open")
     print("      box_open:", box_open.stats(), "bounds:", box_open.bounds())
 
-    print("[4/5] Generando puertas móviles (dormitorio y principal)...")
+    print("[4/5] Generando puertas móviles (dormitorio, principal y patio)...")
     door_bed = build_door(tex, "puerta_dormitorio", width=0.92, height=2.12, dark=False)
     door_bed.export_glb(models_dir, "door_bedroom")
     door_bed.export_obj(models_dir, "door_bedroom")
@@ -54,6 +54,10 @@ def main() -> None:
     door_front = build_door(tex, "puerta_principal", width=0.92, height=2.12, dark=True)
     door_front.export_glb(models_dir, "door_front")
     door_front.export_obj(models_dir, "door_front")
+
+    door_patio = build_door(tex, "puerta_patio", width=0.92, height=2.12, dark=True)
+    door_patio.export_glb(models_dir, "door_patio")
+    door_patio.export_obj(models_dir, "door_patio")
 
     print("[5/5] Generando casa completa y manifiesto de escena...")
     house_full, manifest = build_house(tex, include_ceiling=True)

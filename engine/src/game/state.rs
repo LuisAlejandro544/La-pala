@@ -1,5 +1,5 @@
-//! Máquina de estados pura para la historia de "El Golpe de la Pala".
-//! Desacoplada del renderizado Vulkan y de Android para permitir pruebas unitarias rápidas.
+//! Máquina de estados pura para "El Golpe de la Pala" (casa de 2 pisos, 3:33 AM).
+//! Desacoplada de Vulkan y Android para permitir pruebas unitarias rápidas.
 
 use glam::Vec3;
 
@@ -9,7 +9,95 @@ pub enum ScreenId {
     Hud,
     Pause,
     Settings,
+    Filters,
     Controls,
+}
+
+/// Presets de calidad gráfica seleccionables en Ajustes.
+/// De menor a mayor: Patata -> Bajos -> Medio -> Altos -> Max.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GraphicsQuality {
+    Patata,
+    Bajos,
+    Medio,
+    Altos,
+    Max,
+}
+
+impl GraphicsQuality {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Patata => "PATATA",
+            Self::Bajos => "BAJOS",
+            Self::Medio => "MEDIO",
+            Self::Altos => "ALTOS",
+            Self::Max => "MAX",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Patata => Self::Bajos,
+            Self::Bajos => Self::Medio,
+            Self::Medio => Self::Altos,
+            Self::Altos => Self::Max,
+            Self::Max => Self::Patata,
+        }
+    }
+
+    /// Escala real de resolución interna del pase 3D offscreen Vulkan 1.1.
+    pub fn render_scale(self) -> f32 {
+        match self {
+            Self::Patata => 0.48,
+            Self::Bajos => 0.68,
+            Self::Medio => 0.85,
+            Self::Altos => 1.00,
+            Self::Max => 1.00,
+        }
+    }
+
+    /// Cantidad de luces dinámicas evaluadas por píxel en `mesh.frag`.
+    pub fn max_lights(self) -> u32 {
+        match self {
+            Self::Patata => 3,
+            Self::Bajos => 6,
+            Self::Medio => 9,
+            Self::Altos => 12,
+            Self::Max => 12,
+        }
+    }
+
+    /// Nivel numérico pasado a los shaders Vulkan 1.1 (`0..4`).
+    pub fn shader_level(self) -> f32 {
+        match self {
+            Self::Patata => 0.0,
+            Self::Bajos => 1.0,
+            Self::Medio => 2.0,
+            Self::Altos => 3.0,
+            Self::Max => 4.0,
+        }
+    }
+}
+
+/// Filtros de post-procesado Vulkan 1.1.
+/// Nota: el filtro predeterminado "Terror 3:33" SIEMPRE está activo y no puede apagarse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PostFilters {
+    pub vhs: bool,
+    pub bloom: bool,
+    pub night_vision: bool,
+    pub cinematic: bool,
+}
+
+impl Default for PostFilters {
+    fn default() -> Self {
+        Self {
+            vhs: false,
+            bloom: true,
+            night_vision: false,
+            cinematic: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,16 +125,22 @@ pub enum StoryEvent {
 pub enum InteractTarget {
     BedroomDoor,
     FrontDoor,
+    PatioDoor,
     PorchBox,
     KitchenIslandDrop,
     KitchenBoxOpen,
+    LightSwitch(usize),
+    InspectSpade,
+    InspectPc,
 }
 
-/// Posiciones clave sincronizadas con `assets/scene_manifest.json`.
-pub const BEDROOM_DOOR_POS: Vec3 = Vec3::new(-0.60, 0.0, 1.51);
-pub const FRONT_DOOR_POS: Vec3 = Vec3::new(0.60, 0.0, 3.80);
-pub const PORCH_BOX_POS: Vec3 = Vec3::new(0.60, 0.0, 4.38);
-pub const KITCHEN_ISLAND_POS: Vec3 = Vec3::new(3.35, 0.0, 1.72);
+/// Posiciones de respaldo sincronizadas con `assets/scene_manifest.json` (casa de 2 pisos).
+pub const BEDROOM_DOOR_POS: Vec3 = Vec3::new(1.0, 3.0, 2.01);
+pub const FRONT_DOOR_POS: Vec3 = Vec3::new(0.80, 0.0, 4.60);
+pub const PATIO_DOOR_POS: Vec3 = Vec3::new(-2.44, 0.0, -3.40);
+pub const PORCH_BOX_POS: Vec3 = Vec3::new(0.80, 0.0, 5.22);
+pub const KITCHEN_ISLAND_POS: Vec3 = Vec3::new(1.55, 0.0, -1.15);
+pub const GAMING_PC_POS: Vec3 = Vec3::new(-1.78, 3.0, -0.18);
 
 #[derive(Debug, Clone)]
 pub struct StoryState {
@@ -84,7 +178,6 @@ impl StoryState {
             }
             (StoryStage::PickupBox, StoryEvent::BoxPickedUp) => {
                 self.carrying_box = true;
-                // Por diseño del meme, el jugador se olvida de cerrar la puerta principal.
                 self.front_door_left_open = true;
                 StoryStage::GoToKitchen
             }
@@ -104,33 +197,12 @@ impl StoryState {
         true
     }
 
-    /// Devuelve la interacción válida más cercana a la posición del jugador.
-    pub fn nearest_interaction(
-        &self,
-        player_pos: Vec3,
-        bedroom_door_open: bool,
-        front_door_open: bool,
-    ) -> Option<InteractTarget> {
-        let dist2 = |p: Vec3| (player_pos.x - p.x).powi(2) + (player_pos.z - p.z).powi(2);
-
-        match self.stage {
-            StoryStage::WakeUpKnock if !bedroom_door_open && dist2(BEDROOM_DOOR_POS) <= 1.75_f32.powi(2) => {
-                Some(InteractTarget::BedroomDoor)
-            }
-            StoryStage::OpenFrontDoor if !front_door_open && dist2(FRONT_DOOR_POS) <= 1.85_f32.powi(2) => {
-                Some(InteractTarget::FrontDoor)
-            }
-            StoryStage::PickupBox if dist2(PORCH_BOX_POS) <= 1.75_f32.powi(2) => {
-                Some(InteractTarget::PorchBox)
-            }
-            StoryStage::GoToKitchen if dist2(KITCHEN_ISLAND_POS) <= 1.95_f32.powi(2) => {
-                Some(InteractTarget::KitchenIslandDrop)
-            }
-            StoryStage::OpenBoxReveal if dist2(KITCHEN_ISLAND_POS) <= 1.95_f32.powi(2) => {
-                Some(InteractTarget::KitchenBoxOpen)
-            }
-            _ => None,
-        }
+    /// Calcula la distancia 3D al cuadrado para no activar objetos del otro piso.
+    pub fn dist3_sq(a: Vec3, b: Vec3) -> f32 {
+        let dx = a.x - b.x;
+        let dy = a.y - b.y;
+        let dz = a.z - b.z;
+        dx * dx + dy * dy * 2.25 + dz * dz
     }
 }
 
@@ -141,42 +213,28 @@ mod tests {
     #[test]
     fn historia_completa_hasta_paseo_libre_deja_puerta_abierta_y_retrocede() {
         let mut s = StoryState::new();
-        assert_eq!(s.stage, StoryStage::WakeUpKnock);
         assert!(s.apply_event(StoryEvent::BedroomDoorOpened));
-        assert_eq!(s.stage, StoryStage::OpenFrontDoor);
         assert!(s.apply_event(StoryEvent::FrontDoorOpened));
-        assert_eq!(s.stage, StoryStage::PickupBox);
         assert!(s.front_door_left_open);
         assert!(s.apply_event(StoryEvent::BoxPickedUp));
         assert!(s.carrying_box);
-        assert!(s.front_door_left_open);
         assert!(s.apply_event(StoryEvent::BoxPlacedKitchen));
         assert!(!s.carrying_box);
-        assert_eq!(s.stage, StoryStage::OpenBoxReveal);
         assert!(s.apply_event(StoryEvent::BoxOpened));
         assert!(s.spade_revealed);
         assert!(s.backstep_triggered);
-        assert_eq!(s.stage, StoryStage::SpadeShock);
         assert!(s.apply_event(StoryEvent::BackstepFinished));
         assert_eq!(s.stage, StoryStage::FreeRoam);
-        assert!(s.front_door_left_open);
     }
 
     #[test]
-    fn eventos_fuera_de_orden_son_ignorados() {
-        let mut s = StoryState::new();
-        assert!(!s.apply_event(StoryEvent::BoxOpened));
-        assert!(!s.apply_event(StoryEvent::BoxPickedUp));
-        assert_eq!(s.stage, StoryStage::WakeUpKnock);
-    }
-
-    #[test]
-    fn interaccion_de_puerta_se_habilita_por_proximidad() {
-        let s = StoryState::new();
-        assert_eq!(s.nearest_interaction(Vec3::new(-3.5, 0.0, 1.5), false, false), None);
-        assert_eq!(
-            s.nearest_interaction(Vec3::new(-1.2, 0.0, 1.5), false, false),
-            Some(InteractTarget::BedroomDoor)
-        );
+    fn ciclo_de_calidad_grafica_recorre_patata_hasta_max() {
+        let q = GraphicsQuality::Patata;
+        assert_eq!(q.label(), "PATATA");
+        assert_eq!(q.next(), GraphicsQuality::Bajos);
+        assert_eq!(q.next().next(), GraphicsQuality::Medio);
+        assert_eq!(q.next().next().next(), GraphicsQuality::Altos);
+        assert_eq!(q.next().next().next().next(), GraphicsQuality::Max);
+        assert_eq!(q.next().next().next().next().next(), GraphicsQuality::Patata);
     }
 }

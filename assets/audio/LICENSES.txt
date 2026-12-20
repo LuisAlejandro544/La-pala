@@ -1,0 +1,17 @@
+# Origen y licencias de los efectos de sonido (PCM WAV 22050 Hz mono)
+
+Todos los archivos de audio incluidos en esta carpeta son de Dominio Público o
+licencia CC0 (sin obligación de abrir el código del proyecto):
+
+- door_knock.wav: Derivado de "Knocking on wood or door.ogg" (Dominio Público,
+  Wikimedia Commons), recortado y normalizado.
+- scream.wav: Derivado de "Cri Wilhelm (Joseph SARDIN).wav" (CC0, Wikimedia
+  Commons), mezclado con golpe grave sutil y normalizado.
+- door_creak.wav: Derivado de "Door handle creaking.ogg" (Dominio Público,
+  Wikimedia Commons), recortado y normalizado.
+- light_switch.wav: Derivado de "Clickick switch.ogg" (Dominio Público,
+  Wikimedia Commons), recortado y normalizado.
+- footstep.wav: Derivado de golpe suave sobre madera de "Knocking on wood or
+  door.ogg" (Dominio Público, Wikimedia Commons).
+- ambient_horror.wav: Bucle de atmósfera nocturna grave (zumbido y ruido rosa
+  filtrado) generado localmente para el juego.

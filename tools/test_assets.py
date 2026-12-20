@@ -30,7 +30,15 @@ class TestGeneratedAssets(unittest.TestCase):
         return doc, raw
 
     def test_todos_los_glb_son_validos_y_tienen_geometria(self):
-        expected = ["spade.glb", "box_closed.glb", "box_open.glb", "door_bedroom.glb", "door_front.glb", "house.glb"]
+        expected = [
+            "spade.glb",
+            "box_closed.glb",
+            "box_open.glb",
+            "door_bedroom.glb",
+            "door_front.glb",
+            "door_patio.glb",
+            "house.glb",
+        ]
         for name in expected:
             path = os.path.join(ROOT, "assets", "models", name)
             self.assertTrue(os.path.exists(path), f"Falta modelo {name}")
@@ -44,10 +52,36 @@ class TestGeneratedAssets(unittest.TestCase):
             m = json.load(f)
         self.assertEqual(m["units"], "meters")
         self.assertEqual(m["up_axis"], "Y")
-        # Con rot_y positivo la hoja (+X) gira hacia -Z (adentro del pasillo), lejos de la caja en Z=4.38
+        # Con rot_y positivo la hoja (+X) gira hacia -Z (adentro del pasillo), lejos de la caja en el porche
         self.assertGreater(m["doors"]["front"]["open_yaw_deg"], 60.0)
-        self.assertGreater(m["props"]["box_porch"]["position"][2], 4.0)
-        self.assertGreaterEqual(len(m["colliders"]), 10)
+        self.assertIn("patio", m["doors"])
+        self.assertGreater(m["props"]["box_porch"]["position"][2], 4.8)
+        self.assertIn("clock_333", m["props"])
+        self.assertEqual(m["props"]["clock_333"]["time_text"], "3:33 AM")
+        self.assertGreaterEqual(len(m["switches"]), 6)
+        self.assertGreaterEqual(len(m["lights"]), 10)
+        self.assertGreaterEqual(len(m["walk_surfaces"]), 3)
+        self.assertGreaterEqual(len(m["colliders"]), 15)
+
+    def test_audios_reales_wav_validos(self):
+        audio_dir = os.path.join(ROOT, "assets", "audio")
+        expected = [
+            "door_knock.wav",
+            "scream.wav",
+            "door_creak.wav",
+            "light_switch.wav",
+            "footstep.wav",
+            "ambient_horror.wav",
+        ]
+        for name in expected:
+            path = os.path.join(audio_dir, name)
+            self.assertTrue(os.path.exists(path), f"Falta audio real {name}")
+            size = os.path.getsize(path)
+            self.assertGreater(size, 4096, f"Audio demasiado pequeño: {name}")
+            with open(path, "rb") as f:
+                hdr = f.read(12)
+            self.assertEqual(hdr[:4], b"RIFF", f"{name} no es RIFF válido")
+            self.assertEqual(hdr[8:12], b"WAVE", f"{name} no es WAVE válido")
 
     def test_sin_marcas_protegidas_en_assets_ni_nombres(self):
         check_roots = [
@@ -78,13 +112,31 @@ class TestGeneratedAssets(unittest.TestCase):
 
     def test_tablas_txt_y_scripts_lua_existen_y_estan_completos(self):
         ui_dir = os.path.join(ROOT, "assets", "ui")
-        for rel in ("theme.lua", "layout.lua", "story_flow.lua", "texts/es_ui.txt", "texts/es_objectives.txt", "texts/es_dialogues.txt", "texts/es_controls.txt"):
+        for rel in (
+            "theme.lua",
+            "layout.lua",
+            "story_flow.lua",
+            "texts/es_ui.txt",
+            "texts/es_objectives.txt",
+            "texts/es_dialogues.txt",
+            "texts/es_controls.txt",
+        ):
             path = os.path.join(ui_dir, rel)
             self.assertTrue(os.path.exists(path), f"Falta archivo UI: {rel}")
             with open(path, "r", encoding="utf-8") as f:
                 self.assertGreater(len(f.read().strip()), 80)
 
-    def test_android_es_solo_64_bits_y_vulkan_11_obligatorio(self):
+        with open(os.path.join(ui_dir, "layout.lua"), "r", encoding="utf-8") as f:
+            layout = f.read()
+        self.assertIn("filters", layout)
+        self.assertIn("btn_quality", layout)
+        self.assertIn("keep_aspect", layout)
+
+    def test_shaders_vulkan_y_android_64_bits(self):
+        shader_dir = os.path.join(ROOT, "engine", "shaders")
+        for sh in ("mesh.vert", "mesh.frag", "post.vert", "post.frag", "ui.vert", "ui.frag"):
+            self.assertTrue(os.path.exists(os.path.join(shader_dir, sh)), f"Falta shader {sh}")
+
         with open(os.path.join(ROOT, "android", "app", "build.gradle.kts"), "r", encoding="utf-8") as f:
             gradle = f.read()
         self.assertIn("arm64-v8a", gradle)

@@ -1,4 +1,5 @@
 # Instrucciones de control para pantalla táctil
-ctrl_move=Izquierda: Arrastra el joystick virtual para caminar
-ctrl_look=Derecha: Desliza el dedo para mirar alrededor
-ctrl_interact=Botón USAR: Aparece al acercarte a puertas o a la caja
+ctrl_move=Izquierda: Joystick circular para caminar y subir escaleras
+ctrl_look=Derecha: Desliza el dedo para girar la cámara
+ctrl_interact=USAR: Abre puertas, enciende interruptores e interactúa
+ctrl_flash=LUZ: Activa o apaga la linterna del celular

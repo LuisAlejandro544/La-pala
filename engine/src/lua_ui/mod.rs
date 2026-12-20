@@ -38,6 +38,7 @@ pub struct UiElement {
     pub size: f32,
     pub min: f32,
     pub max: f32,
+    pub keep_aspect: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -273,6 +274,7 @@ fn parse_screens(layout: &Table) -> mlua::Result<HashMap<String, UiScreen>> {
                     size: t.get::<Option<f32>>("size")?.unwrap_or(0.03),
                     min: t.get::<Option<f32>>("min")?.unwrap_or(0.4),
                     max: t.get::<Option<f32>>("max")?.unwrap_or(2.2),
+                    keep_aspect: t.get::<Option<bool>>("keep_aspect")?.unwrap_or(false),
                 });
             }
         }

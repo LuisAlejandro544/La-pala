@@ -200,62 +200,62 @@ def main() -> None:
     b4 = render_view(bo_spade, os.path.join(tmp_dir, "box_reveal.png"), 560, 420, (0.68, 1.08, 0.96), (0.0, 0.44, 0.0), 46.0, studio_lights, (0.92, 0.92, 0.94), (0.80, 0.81, 0.84), 0.36)
     make_grid([b1, b2, b3, b4], os.path.join(out_dir, "boxes_sheet.png"), "2x2", "#20242c")
 
-    # 3. Vista isométrica de la casa sin techo ni pared frontal (layout completo)
-    print("Renderizando vista isométrica de la casa...")
+    # 3. Vista isométrica de la casa de 2 pisos sin techo (layout completo + patio)
+    print("Renderizando vista isométrica de la casa de 2 pisos...")
     house_cut, manifest = build_house(tex, include_ceiling=False, cutaway=True)
-    # Puertas ligeramente abiertas en el corte (puerta principal abre HACIA ADENTRO)
-    house_cut.merge(door_bed, pos=tuple(manifest["doors"]["bedroom"]["hinge"]), ry=math.radians(-18.0))
+    door_patio = build_door(tex, "door_patio", dark=True)
     house_cut.merge(door_front, pos=tuple(manifest["doors"]["front"]["hinge"]), ry=math.radians(96.0))
-    # Caja en el felpudo del porche
+    house_cut.merge(door_patio, pos=tuple(manifest["doors"]["patio"]["hinge"]), ry=math.radians(-70.0))
     house_cut.merge(box_closed, pos=tuple(manifest["props"]["box_porch"]["position"]), ry=math.radians(12.0))
     house_lights = [
-        ((-3.62, 1.5, 1.92), (1.0, 0.86, 0.64), 2.4),
-        ((0.60, 2.35, 1.65), (1.0, 0.92, 0.78), 3.0),
-        ((3.35, 2.25, 1.72), (1.0, 0.95, 0.84), 3.6),
-        ((0.60, 5.5, 8.2), (0.92, 0.96, 1.0), 12.5),
-        ((-2.0, 8.5, 3.0), (1.0, 0.97, 0.92), 11.0),
+        ((0.80, 4.5, 6.2), (0.62, 0.74, 1.0), 8.5),
+        ((-2.0, 6.5, -5.5), (0.58, 0.72, 0.98), 10.5),
+        ((1.55, 2.2, -1.15), (1.0, 0.88, 0.68), 6.2),
+        ((-3.8, 2.2, 1.8), (1.0, 0.82, 0.56), 5.0),
+        ((4.9, 5.5, 2.0), (0.76, 0.84, 1.0), 9.0),
     ]
     render_view(
         house_cut,
         os.path.join(out_dir, "house_cutaway.png"),
         960, 620,
-        (0.5, 8.4, 9.6),
-        (0.5, 0.5, 1.7),
-        46.0,
+        (0.8, 12.2, 12.4),
+        (0.6, 0.6, -1.2),
+        48.0,
         house_lights,
-        (0.42, 0.62, 0.88),
-        (0.76, 0.82, 0.88),
-        0.34,
+        (0.05, 0.08, 0.16),
+        (0.10, 0.14, 0.24),
+        0.26,
     )
 
-    # 4. Cuatro vistas en primera persona siguiendo la historia del juego
-    print("Renderizando 4 vistas en primera persona de la historia...")
+    # 4. Cuatro vistas en primera persona siguiendo el terror de las 3:33 AM
+    print("Renderizando 4 vistas en primera persona de la casa de 2 pisos...")
     def make_story_house(bed_open: bool, front_open: bool, box_state: str) -> SceneModel:
         h, _ = build_house(tex, include_ceiling=True, cutaway=False)
-        h.merge(door_bed, pos=(-0.6, 0.0, 1.05), ry=math.radians(5.0 if bed_open else -90.0))
-        h.merge(door_front, pos=(0.14, 0.0, 3.80), ry=math.radians(102.0 if front_open else 0.0))
+        h.merge(door_bed, pos=(1.0, 3.0, 1.55), ry=math.radians(5.0 if bed_open else -90.0))
+        h.merge(door_front, pos=(0.34, 0.0, 4.6), ry=math.radians(102.0 if front_open else 0.0))
+        h.merge(door_patio, pos=(-2.90, 0.0, -3.4), ry=math.radians(-85.0))
         if box_state == "porch":
-            h.merge(box_closed, pos=(0.60, 0.016, 4.38), ry=math.radians(12.0))
-        elif box_state == "kitchen_closed":
-            h.merge(box_closed, pos=(3.35, 0.885, 1.72), ry=math.radians(14.0))
+            h.merge(box_closed, pos=(0.80, 0.016, 5.22), ry=math.radians(12.0))
         elif box_state == "kitchen_open_spade":
-            h.merge(box_open, pos=(3.35, 0.885, 1.72), ry=math.radians(18.0))
-            h.merge(spade, pos=(3.35, 1.04, 1.72), rx=0.22, ry=-0.82, rz=-0.18)
+            h.merge(box_open, pos=(1.55, 0.885, -1.15), ry=math.radians(18.0))
+            h.merge(spade, pos=(1.55, 1.04, -1.15), rx=0.22, ry=-0.82, rz=-0.18)
         return h
 
-    fp_lights = [
-        ((-3.62, 1.05, 1.92), (1.0, 0.78, 0.52), 2.8),
-        ((-2.2, 2.3, 1.6), (1.0, 0.90, 0.78), 1.8),
-        ((0.60, 2.15, 1.65), (1.0, 0.88, 0.70), 2.8),
-        ((3.35, 1.92, 1.72), (1.0, 0.92, 0.80), 3.6),
-        ((0.60, 4.2, 7.2), (0.88, 0.94, 1.0), 10.5),
+    night_lights = [
+        ((-4.02, 3.72, 2.52), (1.0, 0.14, 0.12), 2.8),    # reloj 3:33 AM rojo
+        ((-1.68, 4.15, 0.18), (0.45, 0.80, 1.0), 4.0),    # monitor/RGB PC gamer
+        ((-1.90, 5.05, 2.00), (1.0, 0.84, 0.62), 2.6),    # luz dormitorio tenue
+        ((1.55, 1.98, -1.15), (1.0, 0.88, 0.68), 4.8),    # isla cocina
+        ((-1.42, 1.02, 1.65), (0.68, 0.78, 1.0), 2.6),    # estática TV
+        ((0.80, 3.4, 7.2), (0.48, 0.62, 0.96), 4.8),      # luna porche
+        ((-1.65, 2.18, -4.0), (1.0, 0.80, 0.52), 4.6),    # farol patio
     ]
 
-    v1 = render_view(make_story_house(False, False, "porch"), os.path.join(tmp_dir, "fp1_bedroom.png"), 560, 380, (-2.85, 1.48, 2.45), (-0.75, 1.18, 1.42), 66.0, fp_lights, (0.35, 0.48, 0.66), (0.22, 0.20, 0.18), 0.26)
-    v2 = render_view(make_story_house(True, True, "porch"), os.path.join(tmp_dir, "fp2_front_door.png"), 560, 380, (0.58, 1.54, 2.48), (0.60, 0.40, 4.38), 64.0, fp_lights, (0.42, 0.64, 0.88), (0.78, 0.82, 0.86), 0.30)
-    v3 = render_view(make_story_house(True, True, "kitchen_closed"), os.path.join(tmp_dir, "fp3_kitchen_box.png"), 560, 380, (1.82, 1.58, 1.72), (3.35, 1.02, 1.72), 64.0, fp_lights, (0.42, 0.60, 0.80), (0.58, 0.56, 0.52), 0.28)
-    v4 = render_view(make_story_house(True, True, "kitchen_open_spade"), os.path.join(tmp_dir, "fp4_spade_reveal.png"), 560, 380, (2.15, 1.84, 2.52), (3.35, 1.38, 1.72), 60.0, fp_lights, (0.42, 0.60, 0.80), (0.58, 0.56, 0.52), 0.28)
-    make_grid([v1, v2, v3, v4], os.path.join(out_dir, "house_gameplay.png"), "2x2", "#181a20")
+    v1 = render_view(make_story_house(False, False, "porch"), os.path.join(tmp_dir, "fp1_bedroom_pc.png"), 560, 380, (-3.15, 4.42, 2.55), (-1.45, 4.05, -0.25), 66.0, night_lights, (0.02, 0.03, 0.06), (0.03, 0.03, 0.05), 0.16)
+    v2 = render_view(make_story_house(False, False, "porch"), os.path.join(tmp_dir, "fp2_clock_333.png"), 560, 380, (-3.25, 3.92, 2.55), (-4.20, 3.63, 2.52), 54.0, night_lights, (0.02, 0.03, 0.06), (0.03, 0.03, 0.05), 0.16)
+    v3 = render_view(make_story_house(True, True, "kitchen_open_spade"), os.path.join(tmp_dir, "fp3_kitchen_spade.png"), 560, 380, (0.45, 1.72, 0.10), (1.55, 1.25, -1.15), 62.0, night_lights, (0.02, 0.03, 0.07), (0.04, 0.04, 0.06), 0.15)
+    v4 = render_view(make_story_house(True, True, "porch"), os.path.join(tmp_dir, "fp4_patio_living.png"), 560, 380, (-2.65, 1.55, -2.10), (1.20, 0.65, -6.40), 66.0, night_lights, (0.03, 0.05, 0.11), (0.05, 0.06, 0.10), 0.18)
+    make_grid([v1, v2, v3, v4], os.path.join(out_dir, "house_gameplay.png"), "2x2", "#0b0d14")
 
     print("Capturas completadas en:", out_dir)
 

@@ -51,9 +51,35 @@ fn load_scene_models(app: &AndroidApp) -> vulkan::renderer::SceneModels {
         house: load("models/house.glb"),
         door_bedroom: load("models/door_bedroom.glb"),
         door_front: load("models/door_front.glb"),
+        door_patio: load("models/door_patio.glb"),
         box_closed: load("models/box_closed.glb"),
         box_open: load("models/box_open.glb"),
         spade: load("models/spade.glb"),
+    }
+}
+
+#[cfg(target_os = "android")]
+fn load_audio_bank(app: &AndroidApp) -> game::audio::AudioBank {
+    let load_clip = |path: &str| -> Option<game::audio::AudioClip> {
+        match read_asset_bytes(app, path).and_then(|b| game::audio::AudioClip::from_wav_bytes(&b)) {
+            Ok(clip) => {
+                log::info!("Audio real cargado: {path} ({} muestras)", clip.samples.len());
+                Some(clip)
+            }
+            Err(err) => {
+                log::warn!("No se pudo cargar audio {path}: {err}");
+                None
+            }
+        }
+    };
+
+    game::audio::AudioBank {
+        door_knock: load_clip("audio/door_knock.wav"),
+        scream: load_clip("audio/scream.wav"),
+        door_creak: load_clip("audio/door_creak.wav"),
+        light_switch: load_clip("audio/light_switch.wav"),
+        footstep: load_clip("audio/footstep.wav"),
+        ambient_horror: load_clip("audio/ambient_horror.wav"),
     }
 }
 
@@ -87,6 +113,7 @@ pub fn android_main(app: AndroidApp) {
         }
         Err(err) => log::warn!("No se pudo cargar scene_manifest.json: {err}"),
     }
+    sim.set_audio_bank(load_audio_bank(&app));
 
     let models = load_scene_models(&app);
     let mut renderer: Option<vulkan::VulkanEngine> = None;

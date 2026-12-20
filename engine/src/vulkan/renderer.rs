@@ -1,7 +1,10 @@
-//! Renderizador completo **Vulkan 1.1** para Android 64 bits (`arm64-v8a`):
-//! - Dibuja la escena 3D real (`house.glb`, puertas animadas, caja cerrada/abierta y pala).
-//! - Superpone las 5 pantallas declaradas en `assets/ui/layout.lua` con gráficos SVG 2
-//!   rasterizados por `resvg` y textos UTF-8 en español desde `assets/ui/texts/*.txt`.
+//! Renderizador modular estricto **Vulkan 1.1** para Android 64 bits (`arm64-v8a`):
+//! - Pase 1 (offscreen, escalado por calidad gráfica PATATA..MAX): dibuja la casa de 2 pisos
+//!   (`house.glb`), 3 puertas animadas (`bedroom`, `front`, `patio`), caja cerrada/abierta y pala
+//!   con hasta 12 luces dinámicas (interruptores reales + linterna focal + ambiente 3:33 AM).
+//! - Pase 2 (swapchain nativo): aplica post-procesado real Vulkan 1.1 (filtro base fijo
+//!   "Terror 3:33" + extras opcionales VHS, Bloom, Visión Nocturna, Contraste cine/nitidez)
+//!   y superpone la interfaz 2D nítida (Lua 5.5.1 + SVG 2 con proporción corregida sin estiramiento).
 
 #[cfg(target_os = "android")]
 use crate::assets::{DecodedImage, LoadedModel, Vertex};
@@ -27,6 +30,10 @@ const MESH_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mesh.vert
 #[cfg(target_os = "android")]
 const MESH_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mesh.frag.spv"));
 #[cfg(target_os = "android")]
+const POST_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/post.vert.spv"));
+#[cfg(target_os = "android")]
+const POST_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/post.frag.spv"));
+#[cfg(target_os = "android")]
 const UI_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui.vert.spv"));
 #[cfg(target_os = "android")]
 const UI_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui.frag.spv"));
@@ -34,16 +41,21 @@ const UI_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui.frag.spv
 #[cfg(target_os = "android")]
 const FRAMES_IN_FLIGHT: usize = 2;
 
+/// Uniforme std140 compartido con `mesh.vert` y `mesh.frag` (512 bytes exactos).
 #[cfg(target_os = "android")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct SceneUniform {
     view_proj: [[f32; 4]; 4],
     cam_pos: [f32; 4],
-    light_pos: [[f32; 4]; 4],
-    light_col: [[f32; 4]; 4],
+    cam_dir: [f32; 4],
+    fog_params: [f32; 4],
+    render_flags: [f32; 4],
+    light_pos: [[f32; 4]; 12],
+    light_col: [[f32; 4]; 12],
 }
 
+/// Push constants 3D (96 bytes <= 128 B garantizados por Vulkan 1.1).
 #[cfg(target_os = "android")]
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -53,6 +65,17 @@ struct ObjectPush {
     params: [f32; 4],
 }
 
+/// Push constants de post-procesado (48 bytes <= 128 B garantizados por Vulkan 1.1).
+#[cfg(target_os = "android")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct PostPush {
+    params0: [f32; 4],
+    flags: [f32; 4],
+    screen_size: [f32; 4],
+}
+
+/// Push constants 2D de interfaz (32 bytes <= 128 B garantizados por Vulkan 1.1).
 #[cfg(target_os = "android")]
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -100,11 +123,24 @@ struct GpuModel {
 }
 
 #[cfg(target_os = "android")]
+struct OffscreenTarget {
+    color_image: vk::Image,
+    color_memory: vk::DeviceMemory,
+    color_view: vk::ImageView,
+    depth_image: vk::Image,
+    depth_memory: vk::DeviceMemory,
+    depth_view: vk::ImageView,
+    framebuffer: vk::Framebuffer,
+    extent: vk::Extent2D,
+}
+
+#[cfg(target_os = "android")]
 #[derive(Default)]
 pub struct SceneModels {
     pub house: Option<LoadedModel>,
     pub door_bedroom: Option<LoadedModel>,
     pub door_front: Option<LoadedModel>,
+    pub door_patio: Option<LoadedModel>,
     pub box_closed: Option<LoadedModel>,
     pub box_open: Option<LoadedModel>,
     pub spade: Option<LoadedModel>,
@@ -116,8 +152,14 @@ pub struct VulkanRenderer {
     descriptor_pool: vk::DescriptorPool,
     scene_set_layout: vk::DescriptorSetLayout,
     tex_set_layout: vk::DescriptorSetLayout,
+    offscreen_render_pass: vk::RenderPass,
+    offscreen: OffscreenTarget,
+    offscreen_color_set: vk::DescriptorSet,
+    last_render_scale: f32,
     mesh_pipeline_layout: vk::PipelineLayout,
     mesh_pipeline: vk::Pipeline,
+    post_pipeline_layout: vk::PipelineLayout,
+    post_pipeline: vk::Pipeline,
     ui_pipeline_layout: vk::PipelineLayout,
     ui_pipeline: vk::Pipeline,
     sampler_repeat: vk::Sampler,
@@ -133,6 +175,7 @@ pub struct VulkanRenderer {
     house: Option<GpuModel>,
     door_bedroom: Option<GpuModel>,
     door_front: Option<GpuModel>,
+    door_patio: Option<GpuModel>,
     box_closed: Option<GpuModel>,
     box_open: Option<GpuModel>,
     spade: Option<GpuModel>,
@@ -156,6 +199,8 @@ impl VulkanRenderer {
     ) -> Result<Self, String> {
         if MESH_VERT_SPV.is_empty()
             || MESH_FRAG_SPV.is_empty()
+            || POST_VERT_SPV.is_empty()
+            || POST_FRAG_SPV.is_empty()
             || UI_VERT_SPV.is_empty()
             || UI_FRAG_SPV.is_empty()
         {
@@ -193,7 +238,7 @@ impl VulkanRenderer {
         }
         .map_err(|e| format!("Error creando tex_set_layout: {e}"))?;
 
-        // Descriptor pool
+        // Descriptor pool ampliado para texturas de casa de 2 pisos, 3 puertas, SVG, texto y render offscreen
         let pool_sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::UNIFORM_BUFFER,
@@ -201,24 +246,39 @@ impl VulkanRenderer {
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-                descriptor_count: 320,
+                descriptor_count: 384,
             },
         ];
         let descriptor_pool = unsafe {
             dev.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
                     .pool_sizes(&pool_sizes)
-                    .max_sets(328),
+                    .max_sets(392),
                 None,
             )
         }
         .map_err(|e| format!("Error creando descriptor pool: {e}"))?;
 
-        // Samplers
         let sampler_repeat = create_sampler(dev, vk::SamplerAddressMode::REPEAT)?;
         let sampler_clamp = create_sampler(dev, vk::SamplerAddressMode::CLAMP_TO_EDGE)?;
 
-        // Pipeline layouts (96B para 3D, 32B para 2D — ambos <= 128B mínimos de Vulkan 1.1)
+        // Render pass y target offscreen para el pase 3D con resolución escalable y post-procesado
+        let offscreen_render_pass = create_offscreen_render_pass(dev, ctx.swapchain.depth_format)?;
+        let initial_scale = 0.85_f32; // Preset MEDIO por defecto
+        let off_extent = calc_offscreen_extent(ctx.swapchain.extent, initial_scale);
+        let offscreen = create_offscreen_target(&ctx, offscreen_render_pass, off_extent)?;
+
+        let offscreen_color_set = unsafe {
+            dev.allocate_descriptor_sets(
+                &vk::DescriptorSetAllocateInfo::default()
+                    .descriptor_pool(descriptor_pool)
+                    .set_layouts(std::slice::from_ref(&tex_set_layout)),
+            )
+        }
+        .map_err(|e| format!("Error asignando descriptor offscreen: {e}"))?[0];
+        update_texture_descriptor(dev, offscreen_color_set, sampler_clamp, offscreen.color_view);
+
+        // Pipeline layouts (96B 3D, 48B Post, 32B UI — todos <= 128B garantizados por Vulkan 1.1)
         let mesh_push_range = vk::PushConstantRange {
             stage_flags: vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
             offset: 0,
@@ -235,6 +295,21 @@ impl VulkanRenderer {
         }
         .map_err(|e| format!("Error creando mesh_pipeline_layout: {e}"))?;
 
+        let post_push_range = vk::PushConstantRange {
+            stage_flags: vk::ShaderStageFlags::FRAGMENT,
+            offset: 0,
+            size: std::mem::size_of::<PostPush>() as u32,
+        };
+        let post_pipeline_layout = unsafe {
+            dev.create_pipeline_layout(
+                &vk::PipelineLayoutCreateInfo::default()
+                    .set_layouts(std::slice::from_ref(&tex_set_layout))
+                    .push_constant_ranges(std::slice::from_ref(&post_push_range)),
+                None,
+            )
+        }
+        .map_err(|e| format!("Error creando post_pipeline_layout: {e}"))?;
+
         let ui_push_range = vk::PushConstantRange {
             stage_flags: vk::ShaderStageFlags::VERTEX,
             offset: 0,
@@ -250,11 +325,12 @@ impl VulkanRenderer {
         }
         .map_err(|e| format!("Error creando ui_pipeline_layout: {e}"))?;
 
-        // Pipelines
-        let mesh_pipeline = create_mesh_pipeline(dev, ctx.render_pass, mesh_pipeline_layout)?;
+        // Pipelines (3D -> offscreen, Post + UI -> swapchain)
+        let mesh_pipeline = create_mesh_pipeline(dev, offscreen_render_pass, mesh_pipeline_layout)?;
+        let post_pipeline = create_post_pipeline(dev, ctx.render_pass, post_pipeline_layout)?;
         let ui_pipeline = create_ui_pipeline(dev, ctx.render_pass, ui_pipeline_layout)?;
 
-        // Scene UBOs
+        // Scene UBOs (512 bytes cada uno)
         let ubo_size = std::mem::size_of::<SceneUniform>() as vk::DeviceSize;
         let (sb0, sm0) = ctx.create_buffer(
             ubo_size,
@@ -315,7 +391,6 @@ impl VulkanRenderer {
             vk::BufferUsageFlags::INDEX_BUFFER,
         )?;
 
-        // Textura blanca 1x1 de respaldo para paneles y materiales sin textura
         let white_img = DecodedImage {
             width: 1,
             height: 1,
@@ -323,7 +398,7 @@ impl VulkanRenderer {
         };
         let white_tex = upload_texture(&ctx, descriptor_pool, tex_set_layout, sampler_clamp, &white_img)?;
 
-        // Sube los 6 modelos .glb reales con sus texturas PNG embebidas
+        // Sube los 7 modelos .glb reales (incluyendo puerta al patio trasero)
         let house = models
             .house
             .as_ref()
@@ -334,6 +409,10 @@ impl VulkanRenderer {
             .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
         let door_front = models
             .door_front
+            .as_ref()
+            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
+        let door_patio = models
+            .door_patio
             .as_ref()
             .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
         let box_closed = models
@@ -349,7 +428,7 @@ impl VulkanRenderer {
             .as_ref()
             .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
 
-        // Sube todas las texturas SVG 2 rasterizadas por resvg
+        // Sube texturas SVG 2 rasterizadas por resvg
         let mut svg_textures = HashMap::new();
         for (k, img) in &ui.svg_textures {
             let decoded = DecodedImage {
@@ -367,7 +446,6 @@ impl VulkanRenderer {
             }
         }
 
-        // Command buffers & sincronización
         let cb_vec = unsafe {
             dev.allocate_command_buffers(
                 &vk::CommandBufferAllocateInfo::default()
@@ -408,8 +486,14 @@ impl VulkanRenderer {
             descriptor_pool,
             scene_set_layout,
             tex_set_layout,
+            offscreen_render_pass,
+            offscreen,
+            offscreen_color_set,
+            last_render_scale: initial_scale,
             mesh_pipeline_layout,
             mesh_pipeline,
+            post_pipeline_layout,
+            post_pipeline,
             ui_pipeline_layout,
             ui_pipeline,
             sampler_repeat,
@@ -425,6 +509,7 @@ impl VulkanRenderer {
             house,
             door_bedroom,
             door_front,
+            door_patio,
             box_closed,
             box_open,
             spade,
@@ -452,7 +537,27 @@ impl VulkanRenderer {
         )
     }
 
-    fn recreate_swapchain_and_sync(&mut self) -> Result<(), String> {
+    fn recreate_offscreen(&mut self, scale: f32) -> Result<(), String> {
+        unsafe {
+            let _ = self.ctx.device.device_wait_idle();
+        }
+        let next_extent = calc_offscreen_extent(self.ctx.swapchain.extent, scale);
+        let new_target = create_offscreen_target(&self.ctx, self.offscreen_render_pass, next_extent)?;
+        let old = std::mem::replace(&mut self.offscreen, new_target);
+        unsafe {
+            destroy_offscreen_target(&self.ctx.device, &old);
+        }
+        update_texture_descriptor(
+            &self.ctx.device,
+            self.offscreen_color_set,
+            self.sampler_clamp,
+            self.offscreen.color_view,
+        );
+        self.last_render_scale = scale;
+        Ok(())
+    }
+
+    fn recreate_swapchain_and_sync(&mut self, scale: f32) -> Result<(), String> {
         let (w, h) = self.pending_extent;
         self.ctx.recreate_swapchain(w, h)?;
         unsafe {
@@ -466,6 +571,7 @@ impl VulkanRenderer {
                 .map_err(|e| format!("Error recreando semáforo present: {e}"))?;
             self.render_finished.push(sem);
         }
+        self.recreate_offscreen(scale)?;
         self.needs_recreate = false;
         Ok(())
     }
@@ -474,7 +580,7 @@ impl VulkanRenderer {
         if text.is_empty() || self.text_cache.contains_key(text) {
             return;
         }
-        if self.text_cache.len() >= 64 {
+        if self.text_cache.len() >= 96 {
             return;
         }
         let img = rasterize_text(text, 2);
@@ -496,11 +602,14 @@ impl VulkanRenderer {
 
     pub fn render_frame(&mut self, sim: &GameSimulation, ui: &LuaUiRuntime) -> Result<(), String> {
         self.ctx.verify_alive()?;
+        let target_scale = sim.quality.render_scale();
         if self.needs_recreate {
-            self.recreate_swapchain_and_sync()?;
+            self.recreate_swapchain_and_sync(target_scale)?;
+        } else if (target_scale - self.last_render_scale).abs() > 0.01 {
+            self.recreate_offscreen(target_scale)?;
         }
 
-        // Pre-genera texturas de texto necesarias antes de abrir el render pass
+        // Pre-genera texturas de texto necesarias antes de abrir los render passes
         let scr_name = screen_lua_name(sim.screen);
         let mut needed_texts = Vec::new();
         if let Some(scr) = ui.screens.get(scr_name) {
@@ -557,35 +666,29 @@ impl VulkanRenderer {
                 .map_err(|e| format!("Error reseteando fence: {e}"))?;
         }
 
-        // Actualiza uniform buffer de cámara y 4 luces del manifiesto
         let extent = self.ctx.swapchain.extent;
+        let off_extent = self.offscreen.extent;
         let aspect = (extent.width.max(1) as f32) / (extent.height.max(1) as f32);
         let (eye, target, cam_yaw_rad, cam_pitch_rad) = compute_camera(sim);
+        let cam_forward = (target - eye).normalize_or_zero();
+        let fov_deg = 64.0 + sim.camera_fov_boost;
         let view = look_at_rh(eye, target, Vec3::Y);
-        let proj = perspective_vk(62.0_f32.to_radians(), aspect, 0.08, 45.0);
+        let proj = perspective_vk(fov_deg.to_radians(), aspect, 0.08, 48.0);
         let view_proj = proj * view;
 
-        let mut light_pos = [
-            [-3.62, 0.88, 1.92, 1.0],
-            [0.60, 2.15, 1.65, 1.0],
-            [3.35, 1.94, 1.72, 1.0],
-            [0.60, 4.20, 7.50, 1.0],
-        ];
-        let mut light_col = [
-            [1.00, 0.82, 0.56, 3.2],
-            [1.00, 0.90, 0.74, 4.2],
-            [1.00, 0.95, 0.84, 6.5],
-            [0.92, 0.95, 1.00, 5.5],
-        ];
-        if let Some(m) = &sim.manifest {
-            for (i, l) in m.lights.iter().take(4).enumerate() {
-                light_pos[i] = [l.pos[0], l.pos[1], l.pos[2], 1.0];
-                light_col[i] = [l.color[0], l.color[1], l.color[2], l.intensity];
-            }
-        }
+        let (light_pos, light_col) = pack_scene_lights(sim, eye);
+
         let ubo = SceneUniform {
             view_proj: view_proj.to_cols_array_2d(),
             cam_pos: [eye.x, eye.y, eye.z, 1.0],
+            cam_dir: [cam_forward.x, cam_forward.y, cam_forward.z, 0.0],
+            fog_params: [0.015, 0.020, 0.036, 0.068],
+            render_flags: [
+                sim.quality.max_lights() as f32,
+                sim.quality.shader_level(),
+                sim.time_sec,
+                if sim.flashlight_on { 1.0 } else { 0.0 },
+            ],
             light_pos,
             light_col,
         };
@@ -602,7 +705,6 @@ impl VulkanRenderer {
             dev.unmap_memory(self.scene_memories[frame]);
         }
 
-        // Graba comandos 3D + 2D
         let cb = self.command_buffers[frame];
         unsafe {
             dev.reset_command_buffer(cb, vk::CommandBufferResetFlags::empty())
@@ -610,10 +712,10 @@ impl VulkanRenderer {
             dev.begin_command_buffer(cb, &vk::CommandBufferBeginInfo::default())
                 .map_err(|e| format!("Error iniciando command buffer: {e}"))?;
 
-            let clear_values = [
+            let clear_3d = [
                 vk::ClearValue {
                     color: vk::ClearColorValue {
-                        float32: [0.10, 0.12, 0.15, 1.0],
+                        float32: [0.012, 0.016, 0.030, 1.0],
                     },
                 },
                 vk::ClearValue {
@@ -623,32 +725,33 @@ impl VulkanRenderer {
                     },
                 },
             ];
-            let rp_begin = vk::RenderPassBeginInfo::default()
-                .render_pass(self.ctx.render_pass)
-                .framebuffer(self.ctx.swapchain.framebuffers[image_index as usize])
+
+            // === PASE 1: ESCENA 3D OFFSCREEN (escalada por PATATA..MAX) ===
+            let rp_off = vk::RenderPassBeginInfo::default()
+                .render_pass(self.offscreen_render_pass)
+                .framebuffer(self.offscreen.framebuffer)
                 .render_area(vk::Rect2D {
                     offset: vk::Offset2D { x: 0, y: 0 },
-                    extent,
+                    extent: off_extent,
                 })
-                .clear_values(&clear_values);
-            dev.cmd_begin_render_pass(cb, &rp_begin, vk::SubpassContents::INLINE);
+                .clear_values(&clear_3d);
+            dev.cmd_begin_render_pass(cb, &rp_off, vk::SubpassContents::INLINE);
 
-            let viewport = vk::Viewport {
+            let vp_off = vk::Viewport {
                 x: 0.0,
                 y: 0.0,
-                width: extent.width as f32,
-                height: extent.height as f32,
+                width: off_extent.width as f32,
+                height: off_extent.height as f32,
                 min_depth: 0.0,
                 max_depth: 1.0,
             };
-            let scissor = vk::Rect2D {
+            let sc_off = vk::Rect2D {
                 offset: vk::Offset2D { x: 0, y: 0 },
-                extent,
+                extent: off_extent,
             };
-            dev.cmd_set_viewport(cb, 0, &[viewport]);
-            dev.cmd_set_scissor(cb, 0, &[scissor]);
+            dev.cmd_set_viewport(cb, 0, &[vp_off]);
+            dev.cmd_set_scissor(cb, 0, &[sc_off]);
 
-            // === PASE 1: ESCENA 3D PBR ===
             dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.mesh_pipeline);
             dev.cmd_bind_descriptor_sets(
                 cb,
@@ -663,11 +766,18 @@ impl VulkanRenderer {
                 self.draw_model(cb, house, Mat4::IDENTITY);
             }
 
-            let (bed_hinge, front_hinge, porch_pos, porch_yaw, drop_pos, spade_spec) =
+            let (bed_hinge, front_hinge, patio_hinge, porch_pos, porch_yaw, drop_pos, spade_spec) =
                 if let Some(m) = &sim.manifest {
+                    let p_hinge = m
+                        .doors
+                        .patio
+                        .as_ref()
+                        .map(|d| Vec3::from_array(d.hinge))
+                        .unwrap_or(Vec3::new(-2.90, 0.0, -3.40));
                     (
                         Vec3::from_array(m.doors.bedroom.hinge),
                         Vec3::from_array(m.doors.front.hinge),
+                        p_hinge,
                         Vec3::from_array(m.props.box_porch.position),
                         m.props.box_porch.yaw_deg,
                         Vec3::from_array(m.props.kitchen_drop_spot.position),
@@ -680,12 +790,13 @@ impl VulkanRenderer {
                     )
                 } else {
                     (
-                        Vec3::new(-0.60, 0.0, 1.05),
-                        Vec3::new(0.14, 0.0, 3.80),
-                        Vec3::new(0.60, 0.016, 4.38),
+                        Vec3::new(1.0, 3.0, 1.55),
+                        Vec3::new(0.34, 0.0, 4.60),
+                        Vec3::new(-2.90, 0.0, -3.40),
+                        Vec3::new(0.80, 0.016, 5.22),
                         12.0,
-                        Vec3::new(3.35, 0.885, 1.72),
-                        (Vec3::new(3.35, 1.00, 1.72), -38.0, -135.0, -14.0),
+                        Vec3::new(1.55, 0.885, -1.15),
+                        (Vec3::new(1.55, 1.00, -1.15), -38.0, -135.0, -14.0),
                     )
                 };
 
@@ -699,8 +810,13 @@ impl VulkanRenderer {
                     * Mat4::from_rotation_y(sim.front_door_yaw_deg.to_radians());
                 self.draw_model(cb, d_front, m);
             }
+            if let Some(d_patio) = &self.door_patio {
+                let m = Mat4::from_translation(patio_hinge)
+                    * Mat4::from_rotation_y(sim.patio_door_yaw_deg.to_radians());
+                self.draw_model(cb, d_patio, m);
+            }
 
-            // Caja cerrada / abierta + pala
+            // Caja cerrada / abierta + pala en la isla de la cocina
             match sim.story.stage {
                 StoryStage::WakeUpKnock | StoryStage::OpenFrontDoor | StoryStage::PickupBox => {
                     if let Some(bc) = &self.box_closed {
@@ -749,11 +865,85 @@ impl VulkanRenderer {
                 }
             }
 
-            // === PASE 2: UI 2D (LUA 5.5.1 + SVG 2 + TEXTOS .TXT) ===
+            dev.cmd_end_render_pass(cb);
+
+            // === PASE 2: POST-PROCESADO VULKAN 1.1 + UI 2D NÍTIDA EN RESOLUCIÓN NATIVA ===
+            let clear_swap = [
+                vk::ClearValue {
+                    color: vk::ClearColorValue {
+                        float32: [0.0, 0.0, 0.0, 1.0],
+                    },
+                },
+                vk::ClearValue {
+                    depth_stencil: vk::ClearDepthStencilValue {
+                        depth: 1.0,
+                        stencil: 0,
+                    },
+                },
+            ];
+            let rp_swap = vk::RenderPassBeginInfo::default()
+                .render_pass(self.ctx.render_pass)
+                .framebuffer(self.ctx.swapchain.framebuffers[image_index as usize])
+                .render_area(vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent,
+                })
+                .clear_values(&clear_swap);
+            dev.cmd_begin_render_pass(cb, &rp_swap, vk::SubpassContents::INLINE);
+
+            let vp_swap = vk::Viewport {
+                x: 0.0,
+                y: 0.0,
+                width: extent.width as f32,
+                height: extent.height as f32,
+                min_depth: 0.0,
+                max_depth: 1.0,
+            };
+            let sc_swap = vk::Rect2D {
+                offset: vk::Offset2D { x: 0, y: 0 },
+                extent,
+            };
+            dev.cmd_set_viewport(cb, 0, &[vp_swap]);
+            dev.cmd_set_scissor(cb, 0, &[sc_swap]);
+
+            // Post-procesado (Terror 3:33 fijo + filtros opcionales VHS / Bloom / Visión Nocturna / Cine)
+            dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.post_pipeline);
+            dev.cmd_bind_descriptor_sets(
+                cb,
+                vk::PipelineBindPoint::GRAPHICS,
+                self.post_pipeline_layout,
+                0,
+                &[self.offscreen_color_set],
+                &[],
+            );
+            let post_push = PostPush {
+                params0: [sim.time_sec, sim.scare_flash, sim.quality.shader_level(), aspect],
+                flags: [
+                    if sim.filters.vhs { 1.0 } else { 0.0 },
+                    if sim.filters.bloom { 1.0 } else { 0.0 },
+                    if sim.filters.night_vision { 1.0 } else { 0.0 },
+                    if sim.filters.cinematic { 1.0 } else { 0.0 },
+                ],
+                screen_size: [
+                    1.0 / (off_extent.width.max(1) as f32),
+                    1.0 / (off_extent.height.max(1) as f32),
+                    off_extent.width.max(1) as f32,
+                    off_extent.height.max(1) as f32,
+                ],
+            };
+            dev.cmd_push_constants(
+                cb,
+                self.post_pipeline_layout,
+                vk::ShaderStageFlags::FRAGMENT,
+                0,
+                as_bytes(&[post_push]),
+            );
+            dev.cmd_draw(cb, 3, 1, 0, 0);
+
+            // Interfaz 2D nítida (sin deformar en pantallas anchas)
             dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.ui_pipeline);
             dev.cmd_bind_vertex_buffers(cb, 0, &[self.ui_vb], &[0]);
             dev.cmd_bind_index_buffer(cb, self.ui_ib, 0, vk::IndexType::UINT32);
-
             self.draw_ui_screen(cb, sim, ui, aspect);
 
             dev.cmd_end_render_pass(cb);
@@ -849,7 +1039,6 @@ impl VulkanRenderer {
         tint: [f32; 4],
     ) {
         let dev = &self.ctx.device;
-        // Premultiplied tint para coincidir con tiny_skia y font.rs
         let pm_tint = [tint[0] * tint[3], tint[1] * tint[3], tint[2] * tint[3], tint[3]];
         let push = UiPush {
             rect: [cx, cy, w, h],
@@ -875,6 +1064,22 @@ impl VulkanRenderer {
         }
     }
 
+    fn compute_draw_w(
+        &self,
+        keep_aspect: bool,
+        el_w: f32,
+        el_h: f32,
+        tex: &GpuTexture,
+        aspect: f32,
+    ) -> f32 {
+        if keep_aspect {
+            let tex_aspect = (tex.width.max(1) as f32) / (tex.height.max(1) as f32);
+            (el_h * tex_aspect / aspect.max(0.5)).min(el_w.max(0.05) * 1.4)
+        } else {
+            el_w
+        }
+    }
+
     unsafe fn draw_ui_screen(
         &self,
         cb: vk::CommandBuffer,
@@ -884,25 +1089,26 @@ impl VulkanRenderer {
     ) {
         let scr_name = screen_lua_name(sim.screen);
         let Some(scr) = ui.screens.get(scr_name) else {
-            // Respaldo mínimo por si no se cargó layout.lua
             unsafe {
                 self.draw_quad(cb, self.white_tex.desc_set, 0.5, 0.5, 0.4, 0.16, [0.24, 0.18, 0.13, 0.92]);
             }
             return;
         };
 
-        // Backdrop cálido u oscuro
         match scr.backdrop.as_str() {
+            "dim_horror" => unsafe {
+                self.draw_quad(cb, self.white_tex.desc_set, 0.5, 0.5, 1.0, 1.0, [0.025, 0.028, 0.055, 0.56]);
+            },
             "dim_warm" => unsafe {
                 self.draw_quad(cb, self.white_tex.desc_set, 0.5, 0.5, 1.0, 1.0, [0.09, 0.07, 0.05, 0.62]);
             },
             "dim_dark" => unsafe {
-                self.draw_quad(cb, self.white_tex.desc_set, 0.5, 0.5, 1.0, 1.0, [0.04, 0.04, 0.05, 0.72]);
+                self.draw_quad(cb, self.white_tex.desc_set, 0.5, 0.5, 1.0, 1.0, [0.02, 0.02, 0.035, 0.72]);
             },
             _ => {}
         }
 
-        let pulse = 1.0 + (sim.time_sec * 4.5).sin() * 0.05;
+        let pulse = 1.0 + (sim.time_sec * 4.5).sin() * 0.045;
 
         for el in &scr.elements {
             if !sim.is_visible(el.visible_if.as_deref()) {
@@ -910,13 +1116,11 @@ impl VulkanRenderer {
             }
             match el.kind {
                 UiKind::Panel => {
-                    // layout.lua declara (x, y) como esquina superior-izquierda en paneles
                     let cx = el.x + el.w * 0.5;
                     let cy = el.y + el.h * 0.5;
                     unsafe {
-                        // Borde cálido sutil + relleno cartón kraft
-                        self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w + 0.006, el.h + 0.008, [0.78, 0.56, 0.34, 0.92]);
-                        self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w, el.h, [0.19, 0.14, 0.10, 0.92]);
+                        self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w + 0.004, el.h + 0.008, [0.76, 0.52, 0.30, 0.90]);
+                        self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w, el.h, [0.11, 0.09, 0.08, 0.90]);
                     }
                 }
                 UiKind::Svg => {
@@ -932,31 +1136,34 @@ impl VulkanRenderer {
                         cx += sim.joystick_offset.x;
                         cy += sim.joystick_offset.y;
                     }
+                    let mut draw_w = el.w;
                     if let Some(k) = asset_key {
                         if let Some(tex) = self.svg_textures.get(&k) {
+                            draw_w = self.compute_draw_w(el.keep_aspect, el.w, el.h, tex, aspect);
                             unsafe {
-                                self.draw_quad(cb, tex.desc_set, cx, cy, el.w, el.h, [1.0, 1.0, 1.0, 1.0]);
+                                self.draw_quad(cb, tex.desc_set, cx, cy, draw_w, el.h, [1.0, 1.0, 1.0, 1.0]);
                             }
                         }
                     }
-                    // resvg no incluye fuentes del sistema; dibujamos el título sobre la tarjeta SVG
                     if el.id == "logo" {
                         unsafe {
-                            self.draw_text_centered(
+                            self.draw_text_centered_fit(
                                 cb,
                                 "EL GOLPE",
-                                el.x + el.w * 0.11,
-                                el.y - el.h * 0.08,
-                                el.h * 0.22,
+                                el.x + draw_w * 0.14,
+                                el.y - el.h * 0.10,
+                                el.h * 0.21,
+                                draw_w * 0.56,
                                 aspect,
                                 [0.16, 0.10, 0.06, 1.0],
                             );
-                            self.draw_text_centered(
+                            self.draw_text_centered_fit(
                                 cb,
                                 "DE LA PALA",
-                                el.x + el.w * 0.11,
+                                el.x + draw_w * 0.14,
                                 el.y + el.h * 0.13,
-                                el.h * 0.25,
+                                el.h * 0.24,
+                                draw_w * 0.58,
                                 aspect,
                                 [1.0, 0.96, 0.87, 1.0],
                             );
@@ -964,12 +1171,14 @@ impl VulkanRenderer {
                     }
                 }
                 UiKind::Button => {
-                    let w = if el.id == "btn_use" { el.w * pulse } else { el.w };
-                    let h = if el.id == "btn_use" { el.h * pulse } else { el.h };
+                    let mut base_w = el.w;
                     let mut drew_svg = false;
                     if let Some(svg_raw) = el.svg.as_deref() {
                         let k = normalize_asset_key(svg_raw);
                         if let Some(tex) = self.svg_textures.get(&k) {
+                            base_w = self.compute_draw_w(el.keep_aspect, el.w, el.h, tex, aspect);
+                            let w = if el.id == "btn_use" { base_w * pulse } else { base_w };
+                            let h = if el.id == "btn_use" { el.h * pulse } else { el.h };
                             unsafe {
                                 self.draw_quad(cb, tex.desc_set, el.x, el.y, w, h, [1.0, 1.0, 1.0, 1.0]);
                             }
@@ -977,35 +1186,62 @@ impl VulkanRenderer {
                         }
                     }
                     if !drew_svg {
+                        let w = if el.id == "btn_use" { base_w * pulse } else { base_w };
+                        let h = if el.id == "btn_use" { el.h * pulse } else { el.h };
                         unsafe {
                             self.draw_quad(cb, self.white_tex.desc_set, el.x, el.y, w, h, [0.85, 0.58, 0.22, 0.94]);
                         }
                     }
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
-                        if el.id != "btn_pause" {
-                            // Los botones con icono a la izquierda desplazan el texto hacia la derecha
-                            let has_left_icon = el.id != "btn_use";
-                            let tx = if has_left_icon {
-                                el.x + el.w * 0.11
-                            } else {
-                                el.x
-                            };
+                        if el.id == "btn_use" {
+                            // Coloca "USAR" debajo del círculo de la mano para no tapar el icono
+                            let badge_y = el.y + el.h * 0.59;
+                            let badge_h = 0.044;
+                            let badge_w = (base_w * 1.15).max(0.085);
+                            unsafe {
+                                self.draw_quad(cb, self.white_tex.desc_set, el.x, badge_y, badge_w + 0.004, badge_h + 0.006, [0.88, 0.62, 0.24, 0.95]);
+                                self.draw_quad(cb, self.white_tex.desc_set, el.x, badge_y, badge_w, badge_h, [0.11, 0.08, 0.06, 0.94]);
+                                self.draw_text_centered_fit(
+                                    cb,
+                                    &txt,
+                                    el.x,
+                                    badge_y,
+                                    0.032,
+                                    badge_w * 0.88,
+                                    aspect,
+                                    [1.0, 0.95, 0.84, 1.0],
+                                );
+                            }
+                        } else if el.id != "btn_pause" {
+                            let tx = el.x + base_w * 0.13;
+                            let max_w = (base_w * 0.62).max(0.06);
                             let text_col = if el.id == "btn_play" || el.id == "btn_resume" {
                                 [0.15, 0.09, 0.04, 1.0]
                             } else {
                                 [0.98, 0.95, 0.89, 1.0]
                             };
                             unsafe {
-                                self.draw_text_centered(cb, &txt, tx, el.y, el.h * 0.42, aspect, text_col);
+                                self.draw_text_centered_fit(
+                                    cb,
+                                    &txt,
+                                    tx,
+                                    el.y,
+                                    el.h * 0.36,
+                                    max_w,
+                                    aspect,
+                                    text_col,
+                                );
                             }
                         }
                     }
                 }
                 UiKind::Toggle => {
+                    let (border_col, fill_col) = toggle_colors(el.id.as_str(), sim);
                     unsafe {
-                        self.draw_quad(cb, self.white_tex.desc_set, el.x, el.y, el.w + 0.006, el.h + 0.008, [0.78, 0.56, 0.34, 0.95]);
-                        self.draw_quad(cb, self.white_tex.desc_set, el.x, el.y, el.w, el.h, [0.22, 0.17, 0.12, 0.95]);
+                        self.draw_quad(cb, self.white_tex.desc_set, el.x, el.y, el.w + 0.004, el.h + 0.008, border_col);
+                        self.draw_quad(cb, self.white_tex.desc_set, el.x, el.y, el.w, el.h, fill_col);
                     }
+                    let has_icon = el.svg_on.is_some() || el.svg_off.is_some();
                     let svg_raw = if sim.audio_enabled {
                         el.svg_on.as_deref()
                     } else {
@@ -1014,14 +1250,35 @@ impl VulkanRenderer {
                     if let Some(raw) = svg_raw {
                         let k = normalize_asset_key(raw);
                         if let Some(tex) = self.svg_textures.get(&k) {
+                            let icon_h = el.h * 0.64;
+                            let icon_w = self.compute_draw_w(true, el.w * 0.25, icon_h, tex, aspect);
                             unsafe {
-                                self.draw_quad(cb, tex.desc_set, el.x - el.w * 0.36, el.y, el.h * 0.55, el.h * 0.72, [1.0, 1.0, 1.0, 1.0]);
+                                self.draw_quad(
+                                    cb,
+                                    tex.desc_set,
+                                    el.x - el.w * 0.38,
+                                    el.y,
+                                    icon_w,
+                                    icon_h,
+                                    [1.0, 1.0, 1.0, 1.0],
+                                );
                             }
                         }
                     }
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
+                        let tx = if has_icon { el.x + el.w * 0.08 } else { el.x };
+                        let max_w = if has_icon { el.w * 0.72 } else { el.w * 0.90 };
                         unsafe {
-                            self.draw_text_centered(cb, &txt, el.x + 0.04, el.y, 0.042, aspect, [0.97, 0.94, 0.88, 1.0]);
+                            self.draw_text_centered_fit(
+                                cb,
+                                &txt,
+                                tx,
+                                el.y,
+                                0.036,
+                                max_w,
+                                aspect,
+                                [0.97, 0.94, 0.88, 1.0],
+                            );
                         }
                     }
                 }
@@ -1030,27 +1287,47 @@ impl VulkanRenderer {
                     let track_y = el.y + el.h * 0.24;
                     let fill_w = el.w * t;
                     let knob_x = el.x - el.w * 0.5 + fill_w;
+                    let knob_w = (0.052 / aspect.max(0.5)).max(0.018);
                     unsafe {
                         self.draw_quad(cb, self.white_tex.desc_set, el.x, track_y, el.w, 0.022, [0.16, 0.13, 0.10, 0.95]);
                         self.draw_quad(cb, self.white_tex.desc_set, el.x - el.w * 0.5 + fill_w * 0.5, track_y, fill_w.max(0.005), 0.022, [0.92, 0.66, 0.24, 1.0]);
-                        self.draw_quad(cb, self.white_tex.desc_set, knob_x, track_y, 0.032, 0.056, [0.98, 0.94, 0.86, 1.0]);
+                        self.draw_quad(cb, self.white_tex.desc_set, knob_x, track_y, knob_w, 0.054, [0.98, 0.94, 0.86, 1.0]);
                     }
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
                         unsafe {
-                            self.draw_text_centered(cb, &txt, el.x, el.y - el.h * 0.24, 0.038, aspect, [0.97, 0.94, 0.88, 1.0]);
+                            self.draw_text_centered_fit(
+                                cb,
+                                &txt,
+                                el.x,
+                                el.y - el.h * 0.24,
+                                0.034,
+                                el.w * 0.94,
+                                aspect,
+                                [0.97, 0.94, 0.88, 1.0],
+                            );
                         }
                     }
                 }
                 UiKind::Text => {
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
-                        let line_h = (el.size * 1.6).max(0.032);
+                        let line_h = (el.size * 1.55).max(0.030);
                         if el.align == "left" {
                             unsafe {
                                 self.draw_text_left(cb, &txt, el.x, el.y, line_h, aspect, [0.97, 0.94, 0.88, 1.0]);
                             }
                         } else {
+                            let max_w = if el.id == "subtitle_txt" { 0.50 } else { 0.88 };
                             unsafe {
-                                self.draw_text_centered(cb, &txt, el.x, el.y, line_h, aspect, [0.97, 0.94, 0.88, 1.0]);
+                                self.draw_text_centered_fit(
+                                    cb,
+                                    &txt,
+                                    el.x,
+                                    el.y,
+                                    line_h,
+                                    max_w,
+                                    aspect,
+                                    [0.97, 0.94, 0.88, 1.0],
+                                );
                             }
                         }
                     }
@@ -1059,20 +1336,27 @@ impl VulkanRenderer {
         }
     }
 
-    unsafe fn draw_text_centered(
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_text_centered_fit(
         &self,
         cb: vk::CommandBuffer,
         text: &str,
         cx: f32,
         cy: f32,
         height_norm: f32,
+        max_w: f32,
         aspect: f32,
         tint: [f32; 4],
     ) {
         if let Some(tex) = self.text_cache.get(text) {
             let tex_aspect = (tex.width.max(1) as f32) / (tex.height.max(1) as f32);
-            let h = height_norm;
-            let w = (h * tex_aspect / aspect.max(0.5)).min(0.86);
+            let mut h = height_norm;
+            let mut w = h * tex_aspect / aspect.max(0.5);
+            if w > max_w {
+                let s = max_w / w.max(0.001);
+                w = max_w;
+                h *= s;
+            }
             unsafe {
                 self.draw_quad(cb, tex.desc_set, cx, cy, w, h, tint);
             }
@@ -1091,8 +1375,14 @@ impl VulkanRenderer {
     ) {
         if let Some(tex) = self.text_cache.get(text) {
             let tex_aspect = (tex.width.max(1) as f32) / (tex.height.max(1) as f32);
-            let h = height_norm;
-            let w = (h * tex_aspect / aspect.max(0.5)).min(0.28);
+            let mut h = height_norm;
+            let mut w = h * tex_aspect / aspect.max(0.5);
+            let max_w = 0.35;
+            if w > max_w {
+                let s = max_w / w.max(0.001);
+                w = max_w;
+                h *= s;
+            }
             unsafe {
                 self.draw_quad(cb, tex.desc_set, left_x + w * 0.5, cy, w, h, tint);
             }
@@ -1118,6 +1408,7 @@ impl Drop for VulkanRenderer {
                 self.house.take(),
                 self.door_bedroom.take(),
                 self.door_front.take(),
+                self.door_patio.take(),
                 self.box_closed.take(),
                 self.box_open.take(),
                 self.spade.take(),
@@ -1135,6 +1426,9 @@ impl Drop for VulkanRenderer {
                     destroy_texture(dev, &tex);
                 }
             }
+
+            destroy_offscreen_target(dev, &self.offscreen);
+            dev.destroy_render_pass(self.offscreen_render_pass, None);
 
             dev.destroy_buffer(self.ui_vb, None);
             dev.free_memory(self.ui_vb_mem, None);
@@ -1154,6 +1448,8 @@ impl Drop for VulkanRenderer {
             dev.destroy_sampler(self.sampler_clamp, None);
             dev.destroy_pipeline(self.mesh_pipeline, None);
             dev.destroy_pipeline_layout(self.mesh_pipeline_layout, None);
+            dev.destroy_pipeline(self.post_pipeline, None);
+            dev.destroy_pipeline_layout(self.post_pipeline_layout, None);
             dev.destroy_pipeline(self.ui_pipeline, None);
             dev.destroy_pipeline_layout(self.ui_pipeline_layout, None);
             dev.destroy_descriptor_pool(self.descriptor_pool, None);
@@ -1164,16 +1460,44 @@ impl Drop for VulkanRenderer {
 }
 
 #[cfg(target_os = "android")]
+fn toggle_colors(id: &str, sim: &GameSimulation) -> ([f32; 4], [f32; 4]) {
+    let active = match id {
+        "btn_audio" => sim.audio_enabled,
+        "btn_quality" => true,
+        "lbl_fixed" => return ([0.78, 0.24, 0.22, 0.95], [0.22, 0.08, 0.08, 0.94]),
+        "flt_vhs" => sim.filters.vhs,
+        "flt_bloom" => sim.filters.bloom,
+        "flt_nv" => sim.filters.night_vision,
+        "flt_cine" => sim.filters.cinematic,
+        _ => false,
+    };
+    if active {
+        ([0.90, 0.64, 0.24, 0.96], [0.24, 0.16, 0.09, 0.94])
+    } else {
+        ([0.44, 0.36, 0.30, 0.90], [0.12, 0.10, 0.09, 0.90])
+    }
+}
+
+#[cfg(target_os = "android")]
 fn resolve_element_text(
     el: &crate::lua_ui::UiElement,
     sim: &GameSimulation,
     ui: &LuaUiRuntime,
 ) -> Option<String> {
     if let Some(bind) = el.bind.as_deref() {
-        let meta = ui.stage_meta(sim.story.stage)?;
         let raw = match bind {
-            "objective" => ui.text(&meta.objective_key),
-            "dialogue" => ui.text(&meta.dialogue_key),
+            "objective" => {
+                let meta = ui.stage_meta(sim.story.stage)?;
+                ui.text(&meta.objective_key)
+            }
+            "dialogue" => {
+                if let Some(custom_key) = sim.custom_dialogue_key.as_deref() {
+                    ui.text(custom_key)
+                } else {
+                    let meta = ui.stage_meta(sim.story.stage)?;
+                    ui.text(&meta.dialogue_key)
+                }
+            }
             _ => return None,
         };
         if raw.is_empty() {
@@ -1183,12 +1507,46 @@ fn resolve_element_text(
     }
     if let Some(k) = el.key.as_deref() {
         let base = ui.text(k);
-        if el.kind == UiKind::Toggle && k == "opt_audio" {
-            let state_lbl = if sim.audio_enabled { "SI" } else { "NO" };
-            return Some(format!("{base}: {state_lbl}"));
-        }
-        if el.kind == UiKind::Slider && k == "opt_sensitivity" {
-            return Some(format!("{base}: {:.1}x", sim.sensitivity));
+        match k {
+            "opt_audio" if el.kind == UiKind::Toggle => {
+                let st = if sim.audio_enabled { "SI" } else { "NO" };
+                return Some(format!("{base}: {st}"));
+            }
+            "opt_sensitivity" if el.kind == UiKind::Slider => {
+                return Some(format!("{base}: {:.1}x", sim.sensitivity));
+            }
+            "opt_quality" => {
+                return Some(format!("{base}: {}", sim.quality.label()));
+            }
+            "opt_filter_default" => {
+                return Some(format!("{base}: FIJO"));
+            }
+            "opt_filter_vhs" => {
+                return Some(format!("{base}: {}", if sim.filters.vhs { "SI" } else { "NO" }));
+            }
+            "opt_filter_bloom" => {
+                return Some(format!("{base}: {}", if sim.filters.bloom { "SI" } else { "NO" }));
+            }
+            "opt_filter_nv" => {
+                return Some(format!(
+                    "{base}: {}",
+                    if sim.filters.night_vision { "SI" } else { "NO" }
+                ));
+            }
+            "opt_filter_cine" => {
+                return Some(format!(
+                    "{base}: {}",
+                    if sim.filters.cinematic { "SI" } else { "NO" }
+                ));
+            }
+            "btn_flashlight" => {
+                return Some(if sim.flashlight_on {
+                    "LUZ: ON".to_string()
+                } else {
+                    "LUZ: OFF".to_string()
+                });
+            }
+            _ => {}
         }
         if !base.is_empty() {
             return Some(base.to_string());
@@ -1197,22 +1555,104 @@ fn resolve_element_text(
     None
 }
 
+/// Prioriza hasta 12 luces dinámicas (la linterna siempre va primero en slot 0 con `w = 2.0`
+/// para garantizar que incluso en calidad PATATA nunca se apague la linterna del jugador).
+#[cfg(target_os = "android")]
+fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 12], [[f32; 4]; 12]) {
+    let mut out_pos = [[0.0_f32; 4]; 12];
+    let mut out_col = [[0.0_f32; 4]; 12];
+    let mut slot = 0usize;
+    let t = sim.time_sec;
+
+    // 1. Linterna del jugador en primer lugar (si está encendida)
+    if sim.flashlight_on {
+        out_pos[0] = [eye.x, eye.y - 0.08, eye.z, 2.0];
+        out_col[0] = [0.98, 0.94, 0.86, 4.6];
+        slot = 1;
+    }
+
+    if let Some(m) = &sim.manifest {
+        let mut candidates: Vec<(f32, [f32; 4], [f32; 4])> = Vec::with_capacity(m.lights.len());
+        for l in &m.lights {
+            if l.switch == "flashlight" {
+                continue;
+            }
+            let active = l.switch == "always" || sim.is_switch_on(&l.switch);
+            if !active {
+                continue;
+            }
+            let mut color = l.color;
+            let mut intensity = l.base_intensity.max(l.intensity);
+            if l.name == "clock_333_glow" {
+                intensity *= 0.88 + 0.14 * (t * 2.2).sin();
+            } else if l.name == "pc_rgb_glow" {
+                let h = t * 0.7;
+                color = [
+                    0.50 + 0.42 * (h).sin(),
+                    0.48 + 0.36 * (h + 2.1).sin(),
+                    0.62 + 0.36 * (h + 4.2).sin(),
+                ];
+            } else if l.name == "tv_static_glow" {
+                let flicker = 0.72 + 0.28 * (t * 17.0).sin() * (t * 5.3).cos();
+                intensity *= flicker.max(0.42);
+            } else if matches!(
+                l.name.as_str(),
+                "hall_down_lamp" | "hall_up_lamp" | "kitchen_pendant"
+            ) {
+                let flick = (t * 3.1).sin() * (t * 13.7).sin();
+                if flick > 0.92 {
+                    intensity *= 0.55;
+                }
+            }
+            let lp = Vec3::from_array(l.pos);
+            let dist_sq = lp.distance_squared(eye);
+            let score = intensity / (1.0 + dist_sq * 0.08);
+            candidates.push((
+                score,
+                [l.pos[0], l.pos[1], l.pos[2], 1.0],
+                [color[0], color[1], color[2], intensity],
+            ));
+        }
+        candidates.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        for (_, p, c) in candidates {
+            if slot >= 12 {
+                break;
+            }
+            out_pos[slot] = p;
+            out_col[slot] = c;
+            slot += 1;
+        }
+    } else if slot < 12 {
+        // Respaldo mínimo si faltara scene_manifest.json: reloj rojo 3:33 + brillo PC gamer
+        out_pos[slot] = [-4.02, 3.72, 2.52, 1.0];
+        out_col[slot] = [1.0, 0.14, 0.12, 2.2];
+        if slot + 1 < 12 {
+            out_pos[slot + 1] = [-1.68, 4.12, 0.10, 1.0];
+            out_col[slot + 1] = [0.42, 0.78, 1.0, 2.8];
+        }
+    }
+
+    (out_pos, out_col)
+}
+
 #[cfg(target_os = "android")]
 fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32) {
-    if sim.screen == ScreenId::Title
-        || sim.screen == ScreenId::Settings
-        || sim.screen == ScreenId::Controls
-    {
-        let sway = (sim.time_sec * 0.35).sin() * 0.25;
-        let eye = Vec3::new(-2.35, 1.52, 1.35 + sway);
-        let target = Vec3::new(0.85, 1.25, 1.75);
-        return (eye, target, 90.0_f32.to_radians(), -5.0_f32.to_radians());
+    if matches!(
+        sim.screen,
+        ScreenId::Title | ScreenId::Settings | ScreenId::Filters | ScreenId::Controls
+    ) {
+        // Encuadre cinematográfico dentro del cuarto gamer a las 3:33 AM
+        let sway = (sim.time_sec * 0.28).sin() * 0.22;
+        let eye = Vec3::new(-3.80 + sway * 0.35, 4.35, 3.30 + sway * 0.20);
+        let target = Vec3::new(-1.35, 3.92, 0.25);
+        let dir = (target - eye).normalize_or_zero();
+        return (eye, target, dir.x.atan2(dir.z), dir.y.asin());
     }
     let mut eye = sim.player_pos + Vec3::Y * sim.eye_height;
     if sim.story.stage == StoryStage::SpadeShock && sim.backstep_timer > 0.0 {
-        let amp = (sim.backstep_timer / 0.85).min(1.0) * 0.045;
-        eye.x += (sim.time_sec * 42.0).sin() * amp;
-        eye.y += (sim.time_sec * 53.0).cos() * amp * 0.6;
+        let amp = (sim.backstep_timer / 0.95).min(1.0) * 0.055;
+        eye.x += (sim.time_sec * 44.0).sin() * amp;
+        eye.y += (sim.time_sec * 56.0).cos() * amp * 0.65;
     }
     let yaw = sim.player_yaw_deg.to_radians();
     let pitch = sim.player_pitch_deg.to_radians();
@@ -1225,10 +1665,18 @@ fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32) {
 }
 
 #[cfg(target_os = "android")]
+fn calc_offscreen_extent(swap_extent: vk::Extent2D, scale: f32) -> vk::Extent2D {
+    let s = scale.clamp(0.4, 1.0);
+    vk::Extent2D {
+        width: ((swap_extent.width.max(1) as f32) * s).round().max(160.0) as u32,
+        height: ((swap_extent.height.max(1) as f32) * s).round().max(90.0) as u32,
+    }
+}
+
+#[cfg(target_os = "android")]
 fn perspective_vk(fov_y_rad: f32, aspect: f32, z_near: f32, z_far: f32) -> Mat4 {
     let f = 1.0 / (fov_y_rad * 0.5).tan();
     let nf = 1.0 / (z_near - z_far);
-    // Vulkan clip-space: Y invertida (hacia abajo) y profundidad en [0, 1]
     Mat4::from_cols(
         Vec4::new(f / aspect.max(0.1), 0.0, 0.0, 0.0),
         Vec4::new(0.0, -f, 0.0, 0.0),
@@ -1291,6 +1739,209 @@ fn create_sampler(
 }
 
 #[cfg(target_os = "android")]
+fn create_offscreen_render_pass(
+    dev: &ash::Device,
+    depth_format: vk::Format,
+) -> Result<vk::RenderPass, String> {
+    let color_att = vk::AttachmentDescription::default()
+        .format(vk::Format::R8G8B8A8_UNORM)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .load_op(vk::AttachmentLoadOp::CLEAR)
+        .store_op(vk::AttachmentStoreOp::STORE)
+        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+
+    let depth_att = vk::AttachmentDescription::default()
+        .format(depth_format)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .load_op(vk::AttachmentLoadOp::CLEAR)
+        .store_op(vk::AttachmentStoreOp::DONT_CARE)
+        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+
+    let color_ref = vk::AttachmentReference {
+        attachment: 0,
+        layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+    };
+    let depth_ref = vk::AttachmentReference {
+        attachment: 1,
+        layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+    };
+    let subpass = vk::SubpassDescription::default()
+        .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+        .color_attachments(std::slice::from_ref(&color_ref))
+        .depth_stencil_attachment(&depth_ref);
+
+    let deps = [
+        vk::SubpassDependency::default()
+            .src_subpass(vk::SUBPASS_EXTERNAL)
+            .dst_subpass(0)
+            .src_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
+            .dst_stage_mask(
+                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
+                    | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
+            )
+            .src_access_mask(vk::AccessFlags::SHADER_READ)
+            .dst_access_mask(
+                vk::AccessFlags::COLOR_ATTACHMENT_WRITE
+                    | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
+            ),
+        vk::SubpassDependency::default()
+            .src_subpass(0)
+            .dst_subpass(vk::SUBPASS_EXTERNAL)
+            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+            .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
+            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+            .dst_access_mask(vk::AccessFlags::SHADER_READ),
+    ];
+
+    let attachments = [color_att, depth_att];
+    let info = vk::RenderPassCreateInfo::default()
+        .attachments(&attachments)
+        .subpasses(std::slice::from_ref(&subpass))
+        .dependencies(&deps);
+    unsafe { dev.create_render_pass(&info, None) }
+        .map_err(|e| format!("Error creando offscreen render pass: {e}"))
+}
+
+#[cfg(target_os = "android")]
+fn create_offscreen_target(
+    ctx: &VulkanContext,
+    render_pass: vk::RenderPass,
+    extent: vk::Extent2D,
+) -> Result<OffscreenTarget, String> {
+    let dev = &ctx.device;
+    let color_info = vk::ImageCreateInfo::default()
+        .image_type(vk::ImageType::TYPE_2D)
+        .format(vk::Format::R8G8B8A8_UNORM)
+        .extent(vk::Extent3D {
+            width: extent.width.max(1),
+            height: extent.height.max(1),
+            depth: 1,
+        })
+        .mip_levels(1)
+        .array_layers(1)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .tiling(vk::ImageTiling::OPTIMAL)
+        .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE)
+        .initial_layout(vk::ImageLayout::UNDEFINED);
+    let color_image = unsafe { dev.create_image(&color_info, None) }
+        .map_err(|e| format!("Error creando color offscreen: {e}"))?;
+    let c_reqs = unsafe { dev.get_image_memory_requirements(color_image) };
+    let c_mem_idx = ctx.find_memory_type(c_reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+    let color_memory = unsafe {
+        dev.allocate_memory(
+            &vk::MemoryAllocateInfo::default()
+                .allocation_size(c_reqs.size)
+                .memory_type_index(c_mem_idx),
+            None,
+        )
+    }
+    .map_err(|e| format!("Error reservando memoria offscreen color: {e}"))?;
+    unsafe { dev.bind_image_memory(color_image, color_memory, 0) }
+        .map_err(|e| format!("Error enlazando offscreen color: {e}"))?;
+    let color_view = ctx.create_image_view(
+        color_image,
+        vk::Format::R8G8B8A8_UNORM,
+        vk::ImageAspectFlags::COLOR,
+    )?;
+
+    let depth_format = ctx.swapchain.depth_format;
+    let depth_info = vk::ImageCreateInfo::default()
+        .image_type(vk::ImageType::TYPE_2D)
+        .format(depth_format)
+        .extent(vk::Extent3D {
+            width: extent.width.max(1),
+            height: extent.height.max(1),
+            depth: 1,
+        })
+        .mip_levels(1)
+        .array_layers(1)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .tiling(vk::ImageTiling::OPTIMAL)
+        .usage(vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE)
+        .initial_layout(vk::ImageLayout::UNDEFINED);
+    let depth_image = unsafe { dev.create_image(&depth_info, None) }
+        .map_err(|e| format!("Error creando depth offscreen: {e}"))?;
+    let d_reqs = unsafe { dev.get_image_memory_requirements(depth_image) };
+    let d_mem_idx = ctx.find_memory_type(d_reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+    let depth_memory = unsafe {
+        dev.allocate_memory(
+            &vk::MemoryAllocateInfo::default()
+                .allocation_size(d_reqs.size)
+                .memory_type_index(d_mem_idx),
+            None,
+        )
+    }
+    .map_err(|e| format!("Error reservando memoria offscreen depth: {e}"))?;
+    unsafe { dev.bind_image_memory(depth_image, depth_memory, 0) }
+        .map_err(|e| format!("Error enlazando offscreen depth: {e}"))?;
+    let depth_view = ctx.create_image_view(depth_image, depth_format, vk::ImageAspectFlags::DEPTH)?;
+
+    let attachments = [color_view, depth_view];
+    let fb_info = vk::FramebufferCreateInfo::default()
+        .render_pass(render_pass)
+        .attachments(&attachments)
+        .width(extent.width.max(1))
+        .height(extent.height.max(1))
+        .layers(1);
+    let framebuffer = unsafe { dev.create_framebuffer(&fb_info, None) }
+        .map_err(|e| format!("Error creando framebuffer offscreen: {e}"))?;
+
+    Ok(OffscreenTarget {
+        color_image,
+        color_memory,
+        color_view,
+        depth_image,
+        depth_memory,
+        depth_view,
+        framebuffer,
+        extent,
+    })
+}
+
+#[cfg(target_os = "android")]
+unsafe fn destroy_offscreen_target(dev: &ash::Device, t: &OffscreenTarget) {
+    unsafe {
+        dev.destroy_framebuffer(t.framebuffer, None);
+        dev.destroy_image_view(t.depth_view, None);
+        dev.destroy_image(t.depth_image, None);
+        dev.free_memory(t.depth_memory, None);
+        dev.destroy_image_view(t.color_view, None);
+        dev.destroy_image(t.color_image, None);
+        dev.free_memory(t.color_memory, None);
+    }
+}
+
+#[cfg(target_os = "android")]
+fn update_texture_descriptor(
+    dev: &ash::Device,
+    desc_set: vk::DescriptorSet,
+    sampler: vk::Sampler,
+    view: vk::ImageView,
+) {
+    let img_desc = vk::DescriptorImageInfo {
+        sampler,
+        image_view: view,
+        image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+    };
+    let write = vk::WriteDescriptorSet::default()
+        .dst_set(desc_set)
+        .dst_binding(0)
+        .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+        .image_info(std::slice::from_ref(&img_desc));
+    unsafe {
+        dev.update_descriptor_sets(&[write], &[]);
+    }
+}
+
+#[cfg(target_os = "android")]
 fn create_mesh_pipeline(
     dev: &ash::Device,
     render_pass: vk::RenderPass,
@@ -1346,7 +1997,6 @@ fn create_mesh_pipeline(
     let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
         .polygon_mode(vk::PolygonMode::FILL)
         .line_width(1.0)
-        // CULL_MODE_NONE protege solapas delgadas de caja e interiores de la casa
         .cull_mode(vk::CullModeFlags::NONE)
         .front_face(vk::FrontFace::COUNTER_CLOCKWISE);
     let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
@@ -1385,6 +2035,73 @@ fn create_mesh_pipeline(
     }
     res.map(|v| v[0])
         .map_err(|(_, e)| format!("Error creando mesh pipeline Vulkan 1.1: {e}"))
+}
+
+#[cfg(target_os = "android")]
+fn create_post_pipeline(
+    dev: &ash::Device,
+    render_pass: vk::RenderPass,
+    layout: vk::PipelineLayout,
+) -> Result<vk::Pipeline, String> {
+    let vert = create_shader_module(dev, POST_VERT_SPV)?;
+    let frag = create_shader_module(dev, POST_FRAG_SPV)?;
+    let entry = CString::new("main").unwrap();
+    let stages = [
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::VERTEX)
+            .module(vert)
+            .name(&entry),
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::FRAGMENT)
+            .module(frag)
+            .name(&entry),
+    ];
+
+    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
+    let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
+        .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+    let viewport_state = vk::PipelineViewportStateCreateInfo::default()
+        .viewport_count(1)
+        .scissor_count(1);
+    let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .line_width(1.0)
+        .cull_mode(vk::CullModeFlags::NONE);
+    let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
+        .depth_test_enable(false)
+        .depth_write_enable(false);
+    let blend_att = vk::PipelineColorBlendAttachmentState::default()
+        .color_write_mask(vk::ColorComponentFlags::RGBA)
+        .blend_enable(false);
+    let color_blend = vk::PipelineColorBlendStateCreateInfo::default()
+        .attachments(std::slice::from_ref(&blend_att));
+    let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dynamic_state =
+        vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
+
+    let info = vk::GraphicsPipelineCreateInfo::default()
+        .stages(&stages)
+        .vertex_input_state(&vertex_input)
+        .input_assembly_state(&input_assembly)
+        .viewport_state(&viewport_state)
+        .rasterization_state(&rasterizer)
+        .multisample_state(&multisampling)
+        .depth_stencil_state(&depth_stencil)
+        .color_blend_state(&color_blend)
+        .dynamic_state(&dynamic_state)
+        .layout(layout)
+        .render_pass(render_pass)
+        .subpass(0);
+
+    let res = unsafe { dev.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) };
+    unsafe {
+        dev.destroy_shader_module(vert, None);
+        dev.destroy_shader_module(frag, None);
+    }
+    res.map(|v| v[0])
+        .map_err(|(_, e)| format!("Error creando post pipeline Vulkan 1.1: {e}"))
 }
 
 #[cfg(target_os = "android")]
@@ -1443,7 +2160,6 @@ fn create_ui_pipeline(
     let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
         .depth_test_enable(false)
         .depth_write_enable(false);
-    // Alfa premultiplicado (coincide con resvg/tiny_skia y font.rs)
     let blend_att = vk::PipelineColorBlendAttachmentState::default()
         .color_write_mask(vk::ColorComponentFlags::RGBA)
         .blend_enable(true)
@@ -1568,10 +2284,7 @@ fn upload_texture(
     let image = unsafe { ctx.device.create_image(&img_info, None) }
         .map_err(|e| format!("Error creando VkImage de textura: {e}"))?;
     let reqs = unsafe { ctx.device.get_image_memory_requirements(image) };
-    let mem_idx = ctx.find_memory_type(
-        reqs.memory_type_bits,
-        vk::MemoryPropertyFlags::DEVICE_LOCAL,
-    )?;
+    let mem_idx = ctx.find_memory_type(reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
     let alloc = vk::MemoryAllocateInfo::default()
         .allocation_size(reqs.size)
         .memory_type_index(mem_idx);
@@ -1636,19 +2349,7 @@ fn upload_texture(
         )
     }
     .map_err(|e| format!("Error asignando descriptor de textura: {e}"))?[0];
-    let img_desc = vk::DescriptorImageInfo {
-        sampler,
-        image_view: view,
-        image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-    };
-    let write = vk::WriteDescriptorSet::default()
-        .dst_set(desc_set)
-        .dst_binding(0)
-        .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-        .image_info(std::slice::from_ref(&img_desc));
-    unsafe {
-        ctx.device.update_descriptor_sets(&[write], &[]);
-    }
+    update_texture_descriptor(&ctx.device, desc_set, sampler, view);
 
     Ok(GpuTexture {
         image,

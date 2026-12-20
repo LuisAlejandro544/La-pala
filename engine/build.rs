@@ -10,6 +10,8 @@ fn main() {
     let shaders = [
         ("shaders/mesh.vert", "mesh.vert.spv"),
         ("shaders/mesh.frag", "mesh.frag.spv"),
+        ("shaders/post.vert", "post.vert.spv"),
+        ("shaders/post.frag", "post.frag.spv"),
         ("shaders/ui.vert", "ui.vert.spv"),
         ("shaders/ui.frag", "ui.frag.spv"),
     ];
