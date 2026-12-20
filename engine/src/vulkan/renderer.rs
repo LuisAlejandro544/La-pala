@@ -1574,10 +1574,11 @@ fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 12], [[f32;
     if let Some(m) = &sim.manifest {
         let mut candidates: Vec<(f32, [f32; 4], [f32; 4])> = Vec::with_capacity(m.lights.len());
         for l in &m.lights {
-            if l.switch == "flashlight" {
+            let sw = l.switch.as_deref().unwrap_or("always");
+            if sw == "flashlight" {
                 continue;
             }
-            let active = l.switch == "always" || sim.is_switch_on(&l.switch);
+            let active = sw == "always" || sim.is_switch_on(sw);
             if !active {
                 continue;
             }
