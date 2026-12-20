@@ -15,13 +15,13 @@ impl AudioEngine {
         let host = cpal::default_host();
         let device = host.default_output_device()?;
         let config = device.default_output_config().ok()?;
-        let sr = config.sample_rate().0 as f32;
+        let sr = config.sample_rate() as f32;
         let sting_phase = Arc::new(Mutex::new(None::<f32>));
         let phase_clone = Arc::clone(&sting_phase);
 
         let stream = device
             .build_output_stream(
-                &config.into(),
+                config.into(),
                 move |data: &mut [f32], _| {
                     let mut st = phase_clone.lock().unwrap();
                     for sample in data.iter_mut() {

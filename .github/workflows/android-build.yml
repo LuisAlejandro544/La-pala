@@ -28,8 +28,13 @@ jobs:
           python3 tools/build_assets.py
           python3 -m unittest tools/test_assets.py
 
+      - name: Instalar dependencias de sistema para audio Linux (alsa-sys)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+
       - name: Instalar Java 17 y Android SDK/NDK
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"

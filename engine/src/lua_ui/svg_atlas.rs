@@ -1,8 +1,8 @@
 //! Rasterizador de archivos SVG 2 a imágenes RGBA8 listas para subir como
 //! texturas Vulkan 1.1 usando `resvg 0.51.0` + `tiny-skia` (MIT / Apache-2.0).
 
+use resvg::tiny_skia::Pixmap;
 use resvg::usvg::{Options, Transform, Tree};
-use tiny_skia::Pixmap;
 
 #[derive(Debug, Clone)]
 pub struct RgbaImage {
