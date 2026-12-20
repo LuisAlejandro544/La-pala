@@ -34,7 +34,7 @@ android {
     sourceSets {
         getByName("main") {
             // Reutiliza directamente los modelos .glb, texturas, scripts Lua 5.5.1, SVG 2 y .txt
-            assets.srcDirs("../assets")
+            assets.srcDirs("../../assets")
             jniLibs.srcDirs("src/main/jniLibs")
         }
     }

@@ -42,7 +42,8 @@ jobs:
       - name: Instalar Android NDK r28 (incluye glslc Vulkan 1.1)
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
-          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;${NDK_VERSION}"
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;36.0.0" "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/${NDK_VERSION}" >> $GITHUB_ENV
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> $GITHUB_ENV
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/${NDK_VERSION}" >> $GITHUB_ENV
           echo "$ANDROID_HOME/ndk/${NDK_VERSION}/shader-tools/linux-x86_64" >> $GITHUB_PATH
@@ -66,10 +67,10 @@ jobs:
       - name: Compilar librería nativa Rust 64 bits (Vulkan 1.1 + Lua 5.5.1 + SVG 2)
         working-directory: engine
         run: |
-          cargo ndk -t arm64-v8a -p 29 -o ../android/app/src/main/jniLibs build --release
+          cargo ndk -t arm64-v8a --platform 29 -o ../android/app/src/main/jniLibs build --release
 
       - name: Configurar Gradle 9.9.4 (compatible con AGP 9.5.0)
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: "9.9.4"
 
