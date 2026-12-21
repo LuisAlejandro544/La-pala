@@ -159,6 +159,8 @@ class TestGeneratedAssets(unittest.TestCase):
         self.assertIn("keep_aspect", layout)
         self.assertIn("sld_vol", layout)
         self.assertIn("set_volume", layout)
+        self.assertIn("btn_fps", layout)
+        self.assertIn("cycle_fps", layout)
 
     def test_shaders_vulkan_y_android_64_bits(self):
         shader_dir = os.path.join(ROOT, "engine", "shaders")

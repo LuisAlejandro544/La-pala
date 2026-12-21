@@ -21,7 +21,7 @@ use super::ui_text::*;
 #[cfg(target_os = "android")]
 use crate::assets::DecodedImage;
 #[cfg(target_os = "android")]
-use crate::game::{GameSimulation, ScreenId, StoryStage, screen_lua_name};
+use crate::game::{GameSimulation, InteractTarget, ScreenId, StoryStage, screen_lua_name};
 #[cfg(target_os = "android")]
 use crate::lua_ui::{LuaUiRuntime, UiKind, normalize_asset_key};
 #[cfg(target_os = "android")]
@@ -34,21 +34,6 @@ use ash::vk;
 use glam::{Mat4, Vec3};
 #[cfg(target_os = "android")]
 use std::collections::HashMap;
-
-#[cfg(target_os = "android")]
-const MESH_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mesh.vert.spv"));
-#[cfg(target_os = "android")]
-const MESH_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mesh.frag.spv"));
-#[cfg(target_os = "android")]
-const BLOOM_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bloom.frag.spv"));
-#[cfg(target_os = "android")]
-const POST_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/post.vert.spv"));
-#[cfg(target_os = "android")]
-const POST_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/post.frag.spv"));
-#[cfg(target_os = "android")]
-const UI_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui.vert.spv"));
-#[cfg(target_os = "android")]
-const UI_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui.frag.spv"));
 
 
 #[cfg(target_os = "android")]

@@ -127,6 +127,7 @@ pub fn android_main(app: AndroidApp) {
     let mut running = true;
 
     while running {
+        let frame_start = Instant::now();
         let poll_wait = if renderer.is_some() {
             std::time::Duration::ZERO
         } else {
@@ -187,6 +188,12 @@ pub fn android_main(app: AndroidApp) {
         if let Some(eng) = renderer.as_mut() {
             if let Err(err) = eng.render_frame(&sim, &ui_runtime) {
                 log::warn!("Fallo al renderizar frame Vulkan 1.1: {err}");
+            }
+            let target_dt = sim.target_fps.frame_duration();
+            if let Some(remaining) = target_dt.checked_sub(frame_start.elapsed()) {
+                if remaining > std::time::Duration::from_micros(500) {
+                    std::thread::sleep(remaining);
+                }
             }
         }
     }

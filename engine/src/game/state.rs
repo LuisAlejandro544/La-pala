@@ -79,6 +79,51 @@ impl GraphicsQuality {
     }
 }
 
+/// Límite de cuadros por segundo elegible en Ajustes (30 / 45 / 60 FPS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetFps {
+    Fps30,
+    Fps45,
+    Fps60,
+}
+
+impl Default for TargetFps {
+    fn default() -> Self {
+        Self::Fps60
+    }
+}
+
+impl TargetFps {
+    pub fn value(self) -> u32 {
+        match self {
+            Self::Fps30 => 30,
+            Self::Fps45 => 45,
+            Self::Fps60 => 60,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Fps30 => "30 FPS",
+            Self::Fps45 => "45 FPS",
+            Self::Fps60 => "60 FPS",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            Self::Fps30 => Self::Fps45,
+            Self::Fps45 => Self::Fps60,
+            Self::Fps60 => Self::Fps30,
+        }
+    }
+
+    /// Duración objetivo por cuadro para el limitador del bucle principal.
+    pub fn frame_duration(self) -> std::time::Duration {
+        std::time::Duration::from_secs_f64(1.0 / (self.value() as f64))
+    }
+}
+
 /// Filtros de post-procesado Vulkan 1.1.
 /// Nota: el filtro predeterminado "Terror 3:33" SIEMPRE está activo y no puede apagarse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,6 +376,22 @@ mod tests {
         assert_eq!(q.next().next().next(), GraphicsQuality::Altos);
         assert_eq!(q.next().next().next().next(), GraphicsQuality::Max);
         assert_eq!(q.next().next().next().next().next(), GraphicsQuality::Patata);
+    }
+
+    #[test]
+    fn ciclo_de_fps_recorre_30_45_y_60() {
+        let fps = TargetFps::Fps30;
+        assert_eq!(fps.value(), 30);
+        assert_eq!(fps.label(), "30 FPS");
+        let fps45 = fps.next();
+        assert_eq!(fps45.value(), 45);
+        assert_eq!(fps45.label(), "45 FPS");
+        let fps60 = fps45.next();
+        assert_eq!(fps60.value(), 60);
+        assert_eq!(fps60.label(), "60 FPS");
+        assert_eq!(fps60.next(), TargetFps::Fps30);
+        assert!(fps.frame_duration() > fps45.frame_duration());
+        assert!(fps45.frame_duration() > fps60.frame_duration());
     }
 
     #[test]

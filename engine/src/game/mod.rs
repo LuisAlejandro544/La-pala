@@ -16,7 +16,9 @@ pub mod tick;
 
 use crate::assets::{SceneManifest, WalkSurface};
 use glam::{Vec2, Vec3};
-pub use state::{GraphicsQuality, InteractTarget, PostFilters, ScreenId, StoryEvent, StoryStage};
+pub use state::{
+    GraphicsQuality, InteractTarget, PostFilters, ScreenId, StoryEvent, StoryStage, TargetFps,
+};
 
 pub fn screen_lua_name(screen: ScreenId) -> &'static str {
     match screen {
@@ -48,6 +50,7 @@ pub struct GameSimulation {
     pub flashlight_on: bool,
     pub flashlight_available: bool,
     pub quality: GraphicsQuality,
+    pub target_fps: TargetFps,
     pub filters: PostFilters,
     pub bedroom_door_open: bool,
     pub front_door_open: bool,
@@ -137,6 +140,7 @@ impl GameSimulation {
             flashlight_on: true,
             flashlight_available: true,
             quality: GraphicsQuality::Medio,
+            target_fps: TargetFps::Fps60,
             filters: PostFilters::default(),
             bedroom_door_open: false,
             front_door_open: false,
@@ -495,6 +499,9 @@ impl GameSimulation {
             "hold_run" | "set_sensitivity" | "set_volume" => {}
             "cycle_quality" => {
                 self.quality = self.quality.next();
+            }
+            "cycle_fps" => {
+                self.target_fps = self.target_fps.next();
             }
             "toggle_filter_vhs" => self.filters.vhs = !self.filters.vhs,
             "toggle_filter_bloom" => self.filters.bloom = !self.filters.bloom,

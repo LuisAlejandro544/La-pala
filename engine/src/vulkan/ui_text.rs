@@ -29,7 +29,7 @@ pub(crate) fn text_cache_key(text: &str, wrap_chars: usize) -> String {
 pub(crate) fn toggle_colors(id: &str, sim: &GameSimulation) -> ([f32; 4], [f32; 4]) {
     let active = match id {
         "btn_audio" => sim.audio_enabled,
-        "btn_quality" => true,
+        "btn_quality" | "btn_fps" => true,
         "lbl_fixed" => return ([0.78, 0.24, 0.22, 0.95], [0.22, 0.08, 0.08, 0.94]),
         "flt_vhs" => sim.filters.vhs,
         "flt_bloom" => sim.filters.bloom,
@@ -178,6 +178,9 @@ pub(crate) fn resolve_element_text(
             }
             "opt_quality" => {
                 return Some(format!("{base}: {}", sim.quality.label()));
+            }
+            "opt_fps" => {
+                return Some(format!("{base}: {}", sim.target_fps.value()));
             }
             "opt_filter_default" => {
                 return Some(format!("{base}: FIJO"));

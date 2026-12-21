@@ -2,13 +2,28 @@
 //! (malla 3D PBR con COUNTER_CLOCKWISE, bloom 1/4 res, post-procesado y UI 2D).
 
 #[cfg(target_os = "android")]
-use super::types::{BloomPush, ObjectPush, PostPush, UiPush, UiVertex};
+use super::types::UiVertex;
 #[cfg(target_os = "android")]
 use crate::assets::Vertex;
 #[cfg(target_os = "android")]
 use ash::vk;
 #[cfg(target_os = "android")]
 use std::ffi::CString;
+
+#[cfg(target_os = "android")]
+pub(crate) const MESH_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mesh.vert.spv"));
+#[cfg(target_os = "android")]
+pub(crate) const MESH_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mesh.frag.spv"));
+#[cfg(target_os = "android")]
+pub(crate) const BLOOM_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bloom.frag.spv"));
+#[cfg(target_os = "android")]
+pub(crate) const POST_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/post.vert.spv"));
+#[cfg(target_os = "android")]
+pub(crate) const POST_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/post.frag.spv"));
+#[cfg(target_os = "android")]
+pub(crate) const UI_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui.vert.spv"));
+#[cfg(target_os = "android")]
+pub(crate) const UI_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui.frag.spv"));
 
 #[cfg(target_os = "android")]
 pub(crate) fn spv_words(bytes: &[u8]) -> Result<Vec<u32>, String> {
