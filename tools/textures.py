@@ -475,53 +475,106 @@ def generate_all_textures(tex_dir: str) -> Dict[str, str]:
 
     paths["clock_333"] = make_clock_333()
 
-    # 19. Pantalla de PC gamer con hilo de comentarios RAGEBAIT (sin marcas registradas)
+    # 19. Pantalla de PC de YouTuber/streamer en directo con el meme de la pala en el chat
     def make_pc_monitor() -> str:
-        w, h = 256, 160
-        buf = [(14, 16, 26, 255)] * (w * h)
-        # Barra superior oscura tipo foro/video genérico
-        for y in range(20):
-            for x in range(w):
-                buf[y * w + x] = (24, 20, 38, 255)
-        blit_text(buf, w, h, "FORO GAMER - 3:33 AM", 10, 6, (255, 92, 168, 255), scale=1)
-        # Tarjeta de post gamer ragebait a la izquierda
-        for y in range(26, 108):
-            for x in range(8, 122):
-                buf[y * w + x] = (26, 30, 44, 255)
-        # Miniatura oscura con silueta de pala amenaza
-        for y in range(34, 86):
-            for x in range(16, 114):
-                buf[y * w + x] = (34, 20, 30, 255)
-        for py in range(44, 78):
-            px = 64
-            buf[py * w + px] = (220, 150, 70, 255)
-            buf[py * w + px + 1] = (220, 150, 70, 255)
-        for py in range(68, 84):
-            for px in range(56, 74):
-                buf[py * w + px] = (255, 224, 72, 255)
-        blit_text(buf, w, h, "MI PC 999 FPS", 18, 92, (110, 240, 255, 255), scale=1)
-        # Comentarios ragebait a la derecha
-        comments = [
-            ("> RTX EN UN I3?!", (255, 110, 110, 255)),
-            ("> AGARRA LA PALA", (255, 224, 84, 255)),
-            ("> NINI DETECTADO", (255, 140, 210, 255)),
-            ("> TOCASTE PASTO?", (140, 240, 160, 255)),
-            ("> MAMA TRAE PAN", (190, 210, 255, 255)),
-            ("> SALE LABURO?", (255, 120, 96, 255)),
-            ("> ALERGICO A PALA", (255, 206, 92, 255)),
-        ]
-        for idx, (txt, col) in enumerate(comments):
-            ry = 28 + idx * 17
-            for y in range(ry - 2, min(h, ry + 11)):
-                for x in range(128, w - 6):
-                    buf[y * w + x] = (22, 24, 38, 255)
-            blit_text(buf, w, h, txt, 132, ry, col, scale=1)
-        # Barra de escribir comentario ragebait abajo
-        for y in range(118, 152):
-            for x in range(8, 122):
-                buf[y * w + x] = (28, 34, 52, 255)
-        blit_text(buf, w, h, "ESCRIBIR BAIT:", 14, 124, (140, 160, 195, 255), scale=1)
-        blit_text(buf, w, h, "NO LABURO NI...", 14, 138, (240, 246, 255, 255), scale=1)
+        w, h = 512, 288
+        buf = [(12, 14, 24, 255)] * (w * h)
+
+        def fill_rect(x0: int, y0: int, x1: int, y1: int, col: RGBA) -> None:
+            for yy in range(max(0, y0), min(h, y1)):
+                row_off = yy * w
+                for xx in range(max(0, x0), min(w, x1)):
+                    buf[row_off + xx] = col
+
+        def draw_border(x0: int, y0: int, x1: int, y1: int, col: RGBA) -> None:
+            fill_rect(x0, y0, x1, y0 + 1, col)
+            fill_rect(x0, y1 - 1, x1, y1, col)
+            fill_rect(x0, y0, x0 + 1, y1, col)
+            fill_rect(x1 - 1, y0, x1, y1, col)
+
+        # Barra superior de plataforma de directo genérica (sin marcas)
+        fill_rect(0, 0, w, 30, (24, 19, 36, 255))
+        fill_rect(0, 30, w, 32, (72, 48, 118, 255))
+        # Indicador rojo EN VIVO
+        fill_rect(12, 9, 24, 21, (245, 58, 52, 255))
+        blit_text(buf, w, h, "EN VIVO - DIRECTO 3:33 AM", 32, 12, (255, 118, 178, 255), scale=1)
+        blit_text(buf, w, h, "128 VIENDO", 422, 12, (165, 232, 255, 255), scale=1)
+
+        # Panel izquierdo: ventana del video del YouTuber
+        fill_rect(10, 42, 286, 224, (19, 22, 34, 255))
+        draw_border(10, 42, 286, 224, (58, 66, 98, 255))
+        # Vista oscura estilizada del directo (sin marcas)
+        fill_rect(18, 50, 278, 184, (24, 18, 32, 255))
+        # Webcam pequeña del streamer en esquina superior izquierda
+        fill_rect(26, 58, 86, 102, (34, 42, 62, 255))
+        draw_border(26, 58, 86, 102, (235, 172, 72, 255))
+        fill_rect(48, 68, 64, 82, (218, 180, 148, 255))
+        fill_rect(42, 83, 70, 101, (54, 78, 126, 255))
+        # Texto central del video
+        blit_text(buf, w, h, "NOCHE TRANQUILA EN CASA", 96, 80, (242, 246, 255, 255), scale=1)
+        blit_text(buf, w, h, "ESPERANDO MI GRAFICA", 104, 98, (112, 235, 255, 255), scale=1)
+        # Barra de reproducción roja genérica
+        fill_rect(24, 170, 272, 176, (56, 52, 68, 255))
+        fill_rect(24, 170, 238, 176, (238, 52, 56, 255))
+        fill_rect(235, 167, 243, 179, (255, 255, 255, 255))
+        # Título del directo y barra de estado debajo del video
+        blit_text(buf, w, h, "JUGANDO A LAS 3:33 AM - 999 FPS", 18, 194, (255, 224, 98, 255), scale=1)
+        blit_text(buf, w, h, "SUSCRIBETE  LIKE  COMPARTIR", 18, 210, (175, 188, 214, 255), scale=1)
+
+        # Caja inferior izquierda: respuesta del YouTuber
+        fill_rect(10, 232, 286, 278, (24, 28, 44, 255))
+        draw_border(10, 232, 286, 278, (76, 86, 120, 255))
+        blit_text(buf, w, h, "TU - YOUTUBER:", 18, 242, (255, 192, 92, 255), scale=1)
+        blit_text(buf, w, h, "NO LABURO NI LOCO BRO", 18, 258, (238, 244, 255, 255), scale=1)
+
+        # Panel derecho: CHAT EN VIVO del directo con el meme adjunto
+        fill_rect(294, 42, 502, 278, (20, 22, 34, 255))
+        draw_border(294, 42, 502, 278, (78, 86, 122, 255))
+        fill_rect(294, 42, 502, 62, (32, 28, 48, 255))
+        blit_text(buf, w, h, "CHAT EN VIVO", 358, 49, (255, 224, 96, 255), scale=1)
+
+        # Mensaje 1
+        blit_text(buf, w, h, "MOD: MIRA LO QUE", 304, 68, (124, 242, 168, 255), scale=1)
+        blit_text(buf, w, h, "TE MANDARON BRO", 304, 79, (226, 232, 248, 255), scale=1)
+
+        # Burbuja de mensaje con la imagen del meme de la pala enviada al chat
+        bx0, by0, bx1, by1 = 304, 91, 492, 258
+        fill_rect(bx0, by0, bx1, by1, (34, 38, 56, 255))
+        draw_border(bx0, by0, bx1, by1, (240, 184, 68, 255))
+        blit_text(buf, w, h, "EL_PRO: FOTO", 312, 97, (255, 198, 86, 255), scale=1)
+
+        # Carga del meme embebido en tools/chat_meme_rgba.bin (sin dependencias externas)
+        meme_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "chat_meme_rgba.bin")
+        if os.path.exists(meme_path):
+            with open(meme_path, "rb") as mf:
+                raw_bin = mf.read()
+            mw, mh = struct.unpack_from("<II", raw_bin, 0)
+            rgba_bytes = zlib.decompress(raw_bin[8:])
+            # Ajuste limpio dentro del recuadro (max 176x144) preservando relación de aspecto
+            avail_w, avail_h = 176, 144
+            scale_f = min(avail_w / max(1, mw), avail_h / max(1, mh))
+            dw = max(1, int(round(mw * scale_f)))
+            dh = max(1, int(round(mh * scale_f)))
+            ox = (bx0 + bx1 - dw) // 2
+            oy = 110 + (avail_h - dh) // 2
+            fill_rect(ox - 2, oy - 2, ox + dw + 2, oy + dh + 2, (255, 255, 255, 255))
+            for dy in range(dh):
+                sy = min(mh - 1, int(dy * mh / dh))
+                s_row = sy * mw * 4
+                d_row = (oy + dy) * w + ox
+                for dx in range(dw):
+                    sx = min(mw - 1, int(dx * mw / dw))
+                    si = s_row + sx * 4
+                    buf[d_row + dx] = (
+                        rgba_bytes[si],
+                        rgba_bytes[si + 1],
+                        rgba_bytes[si + 2],
+                        255,
+                    )
+
+        # Mensaje final debajo de la imagen
+        blit_text(buf, w, h, "ANON: TE DOMARON JAJA", 304, 264, (255, 118, 118, 255), scale=1)
+
         return write_png(os.path.join(tex_dir, "pc_monitor.png"), w, h, lambda x, y: buf[y * w + x])
 
     paths["pc_monitor"] = make_pc_monitor()
@@ -643,5 +696,115 @@ def generate_all_textures(tex_dir: str) -> Dict[str, str]:
         return (clamp8(r), clamp8(g), clamp8(b), 255)
 
     paths["night_sky_window"] = write_png(os.path.join(tex_dir, "night_sky_window.png"), 128, 128, night_sky_window)
+
+    # 27. Reverso azul metálico del celular 3D (inspirado en referencia, SIN marcas)
+    def phone_back(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 512.0
+        # Gradiente azul cobalto brillante con reflejo vertical metálico
+        sheen = math.exp(-((u - 0.34) / 0.24) ** 2) * 0.45 + math.exp(-((u - 0.78) / 0.14) ** 2) * 0.22
+        edge = max(0.0, 1.0 - min(u, 1.0 - u) * 7.5)
+        r = 12 + sheen * 42 + v * 12 - edge * 10
+        g = 62 + sheen * 110 + (1.0 - v) * 28 - edge * 24
+        b = 158 + sheen * 95 + (1.0 - v) * 32 - edge * 40
+        return (clamp8(r), clamp8(g), clamp8(b), 255)
+
+    paths["phone_back"] = write_png(os.path.join(tex_dir, "phone_back.png"), 256, 512, phone_back)
+
+    # 28. Pantalla frontal del celular con notch de gota + llamada entrante de "La Pala"
+    def make_phone_screen() -> str:
+        w, h = 256, 512
+        buf = [(10, 12, 16, 255)] * (w * h)
+
+        def fill_rect(x0: int, y0: int, x1: int, y1: int, col: RGBA) -> None:
+            for yy in range(max(0, y0), min(h, y1)):
+                row = yy * w
+                for xx in range(max(0, x0), min(w, x1)):
+                    buf[row + xx] = col
+
+        # Marco azul sutil exterior + bisel negro redondeado
+        fill_rect(0, 0, w, h, (10, 58, 152, 255))
+        fill_rect(6, 6, w - 6, h - 6, (8, 9, 12, 255))
+        # Zona activa de pantalla
+        sx0, sy0, sx1, sy1 = 14, 18, w - 14, h - 24
+        fill_rect(sx0, sy0, sx1, sy1, (22, 24, 28, 255))
+
+        # Barra de estado verde superior (3:33 AM)
+        fill_rect(sx0, sy0, sx1, sy0 + 36, (34, 96, 36, 255))
+        blit_text(buf, w, h, "3:33 AM", sx0 + 10, sy0 + 12, (238, 250, 238, 255), scale=1)
+        blit_text(buf, w, h, "4G  9%", sx1 - 54, sy0 + 12, (255, 198, 92, 255), scale=1)
+
+        # Imagen estática de la llamada entrante ("La Pala") cargada desde tools/phone_call_rgba.bin
+        call_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "phone_call_rgba.bin")
+        if os.path.exists(call_path):
+            with open(call_path, "rb") as cf:
+                raw_bin = cf.read()
+            cw, ch = struct.unpack_from("<II", raw_bin, 0)
+            rgba = zlib.decompress(raw_bin[8:])
+            target_w = sx1 - sx0
+            target_h = 340
+            ox = sx0
+            oy = sy0 + 48
+            for dy in range(target_h):
+                sy = min(ch - 1, int(dy * ch / target_h))
+                srow = sy * cw * 4
+                drow = (oy + dy) * w + ox
+                for dx in range(target_w):
+                    sx = min(cw - 1, int(dx * cw / target_w))
+                    si = srow + sx * 4
+                    buf[drow + dx] = (rgba[si], rgba[si + 1], rgba[si + 2], 255)
+
+        # Pie de pantalla oscuro con botones virtuales Android clásicos
+        fill_rect(sx0, sy0 + 388, sx1, sy1, (10, 10, 14, 255))
+        blit_text(buf, w, h, "TOCA USAR - COLGAR", sx0 + 52, sy0 + 408, (255, 118, 104, 255), scale=1)
+        # Barra de navegación clásica inferior
+        fill_rect(sx0, sy1 - 28, sx1, sy1, (6, 6, 8, 255))
+        fill_rect(w // 2 - 48, sy1 - 15, w // 2 - 38, sy1 - 13, (175, 180, 190, 255))
+        fill_rect(w // 2 - 6, sy1 - 19, w // 2 + 6, sy1 - 9, (175, 180, 190, 255))
+        fill_rect(w // 2 + 38, sy1 - 19, w // 2 + 48, sy1 - 9, (175, 180, 190, 255))
+
+        # Notch en forma de gota en el borde superior central
+        nx, ny = w // 2, sy0 + 6
+        for yy in range(sy0 - 2, sy0 + 22):
+            for xx in range(nx - 16, nx + 16):
+                dx = xx - nx
+                dy = yy - ny
+                if dx * dx + dy * dy <= 11 * 11 or (yy < sy0 + 8 and abs(dx) < 14):
+                    buf[yy * w + xx] = (6, 7, 10, 255)
+        # Lente frontal en el notch
+        for yy in range(ny - 4, ny + 5):
+            for xx in range(nx - 4, nx + 5):
+                if (xx - nx) ** 2 + (yy - ny) ** 2 <= 12:
+                    buf[yy * w + xx] = (24, 38, 66, 255)
+
+        return write_png(os.path.join(tex_dir, "phone_screen.png"), w, h, lambda x, y: buf[y * w + x])
+
+    paths["phone_screen"] = make_phone_screen()
+
+    # 29. PNG de la Solicitud de Empleo (sin logos en esquinas) para el enemigo perseguidor
+    def make_job_app() -> str:
+        w, h = 384, 480
+        buf = [(248, 246, 240, 255)] * (w * h)
+        job_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "job_app_rgba.bin")
+        if os.path.exists(job_path):
+            with open(job_path, "rb") as jf:
+                raw_bin = jf.read()
+            jw, jh = struct.unpack_from("<II", raw_bin, 0)
+            rgba = zlib.decompress(raw_bin[8:])
+            for dy in range(h):
+                sy = min(jh - 1, int(dy * jh / h))
+                srow = sy * jw * 4
+                drow = dy * w
+                for dx in range(w):
+                    sx = min(jw - 1, int(dx * jw / w))
+                    si = srow + sx * 4
+                    buf[drow + dx] = (rgba[si], rgba[si + 1], rgba[si + 2], 255)
+        # Borde inquietante oscuro/carmesí para hacerlo visible en el apagón
+        for y in range(h):
+            for x in range(w):
+                if x < 5 or x >= w - 5 or y < 5 or y >= h - 5:
+                    buf[y * w + x] = (176, 36, 32, 255)
+        return write_png(os.path.join(tex_dir, "job_app.png"), w, h, lambda x, y: buf[y * w + x])
+
+    paths["job_app"] = make_job_app()
 
     return paths

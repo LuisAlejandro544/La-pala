@@ -55,6 +55,8 @@ fn load_scene_models(app: &AndroidApp) -> vulkan::renderer::SceneModels {
         box_closed: load("models/box_closed.glb"),
         box_open: load("models/box_open.glb"),
         spade: load("models/spade.glb"),
+        phone: load("models/phone.glb"),
+        job_app: load("models/job_app.glb"),
     }
 }
 
@@ -80,6 +82,8 @@ fn load_audio_bank(app: &AndroidApp) -> game::audio::AudioBank {
         light_switch: load_clip("audio/light_switch.wav"),
         footstep: load_clip("audio/footstep.wav"),
         ambient_horror: load_clip("audio/ambient_horror.wav"),
+        phone_ring: load_clip("audio/phone_ring.wav"),
+        power_out: load_clip("audio/power_out.wav"),
     }
 }
 
@@ -121,7 +125,12 @@ pub fn android_main(app: AndroidApp) {
     let mut running = true;
 
     while running {
-        app.poll_events(Some(std::time::Duration::from_millis(8)), |event| match event {
+        let poll_wait = if renderer.is_some() {
+            std::time::Duration::ZERO
+        } else {
+            std::time::Duration::from_millis(8)
+        };
+        app.poll_events(Some(poll_wait), |event| match event {
             PollEvent::Main(MainEvent::InitWindow { .. }) => {
                 if let Some(window) = app.native_window() {
                     match vulkan::VulkanEngine::new_strict_vulkan_11(&window, &models, &ui_runtime) {

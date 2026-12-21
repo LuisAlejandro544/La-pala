@@ -68,6 +68,8 @@ pub struct AudioBank {
     pub light_switch: Option<AudioClip>,
     pub footstep: Option<AudioClip>,
     pub ambient_horror: Option<AudioClip>,
+    pub phone_ring: Option<AudioClip>,
+    pub power_out: Option<AudioClip>,
 }
 
 struct ActiveVoice {
@@ -224,5 +226,13 @@ impl AudioEngine {
 
     pub fn play_footstep(&self) {
         self.spawn(self.bank.footstep.as_ref(), 0.38);
+    }
+
+    pub fn play_phone_ring(&self, volume: f32) {
+        self.spawn(self.bank.phone_ring.as_ref(), volume);
+    }
+
+    pub fn play_power_out(&self) {
+        self.spawn(self.bank.power_out.as_ref(), 0.95);
     }
 }

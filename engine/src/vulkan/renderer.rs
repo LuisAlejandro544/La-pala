@@ -9,7 +9,7 @@
 #[cfg(target_os = "android")]
 use crate::assets::{DecodedImage, LoadedModel, Vertex};
 #[cfg(target_os = "android")]
-use crate::game::{GameSimulation, ScreenId, StoryStage, screen_lua_name};
+use crate::game::{GameSimulation, InteractTarget, ScreenId, StoryStage, screen_lua_name};
 #[cfg(target_os = "android")]
 use crate::lua_ui::{LuaUiRuntime, UiKind, normalize_asset_key};
 #[cfg(target_os = "android")]
@@ -144,6 +144,8 @@ pub struct SceneModels {
     pub box_closed: Option<LoadedModel>,
     pub box_open: Option<LoadedModel>,
     pub spade: Option<LoadedModel>,
+    pub phone: Option<LoadedModel>,
+    pub job_app: Option<LoadedModel>,
 }
 
 #[cfg(target_os = "android")]
@@ -166,6 +168,7 @@ pub struct VulkanRenderer {
     sampler_clamp: vk::Sampler,
     scene_buffers: [vk::Buffer; FRAMES_IN_FLIGHT],
     scene_memories: [vk::DeviceMemory; FRAMES_IN_FLIGHT],
+    scene_ptrs: [*mut std::ffi::c_void; FRAMES_IN_FLIGHT],
     scene_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
     ui_vb: vk::Buffer,
     ui_vb_mem: vk::DeviceMemory,
@@ -179,6 +182,8 @@ pub struct VulkanRenderer {
     box_closed: Option<GpuModel>,
     box_open: Option<GpuModel>,
     spade: Option<GpuModel>,
+    phone: Option<GpuModel>,
+    job_app: Option<GpuModel>,
     svg_textures: HashMap<String, GpuTexture>,
     text_cache: HashMap<String, GpuTexture>,
     command_buffers: [vk::CommandBuffer; FRAMES_IN_FLIGHT],
@@ -344,6 +349,16 @@ impl VulkanRenderer {
         )?;
         let scene_buffers = [sb0, sb1];
         let scene_memories = [sm0, sm1];
+        let scene_ptrs = [
+            unsafe {
+                dev.map_memory(sm0, 0, ubo_size, vk::MemoryMapFlags::empty())
+                    .map_err(|e| format!("Error mapeando UBO 0: {e}"))?
+            },
+            unsafe {
+                dev.map_memory(sm1, 0, ubo_size, vk::MemoryMapFlags::empty())
+                    .map_err(|e| format!("Error mapeando UBO 1: {e}"))?
+            },
+        ];
 
         let scene_layout_arr = [scene_set_layout, scene_set_layout];
         let scene_set_vec = unsafe {
@@ -427,6 +442,14 @@ impl VulkanRenderer {
             .spade
             .as_ref()
             .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
+        let phone = models
+            .phone
+            .as_ref()
+            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_clamp, m).ok());
+        let job_app = models
+            .job_app
+            .as_ref()
+            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_clamp, m).ok());
 
         // Sube texturas SVG 2 rasterizadas por resvg
         let mut svg_textures = HashMap::new();
@@ -500,6 +523,7 @@ impl VulkanRenderer {
             sampler_clamp,
             scene_buffers,
             scene_memories,
+            scene_ptrs,
             scene_sets,
             ui_vb,
             ui_vb_mem,
@@ -513,6 +537,8 @@ impl VulkanRenderer {
             box_closed,
             box_open,
             spade,
+            phone,
+            job_app,
             svg_textures,
             text_cache: HashMap::new(),
             command_buffers,
@@ -671,7 +697,19 @@ impl VulkanRenderer {
         let aspect = (extent.width.max(1) as f32) / (extent.height.max(1) as f32);
         let (eye, target, cam_yaw_rad, cam_pitch_rad) = compute_camera(sim);
         let cam_forward = (target - eye).normalize_or_zero();
-        let fov_deg = 64.0 + sim.camera_fov_boost;
+        let zoom_in = if sim.story.stage == StoryStage::SpadeShock && sim.spade_zoom_timer > 0.0 {
+            let progress = (1.0 - sim.spade_zoom_timer / 2.4).clamp(0.0, 1.0);
+            let curve = if progress < 0.6 {
+                progress / 0.6
+            } else {
+                1.0 - ((progress - 0.6) / 0.4) * 0.45
+            };
+            curve * 24.0
+        } else {
+            0.0
+        };
+        let sprint_fov = if sim.running { 4.5 } else { 0.0 };
+        let fov_deg = (64.0 + sim.camera_fov_boost + sprint_fov - zoom_in).clamp(36.0, 80.0);
         let view = look_at_rh(eye, target, Vec3::Y);
         let proj = perspective_vk(fov_deg.to_radians(), aspect, 0.08, 48.0);
         let view_proj = proj * view;
@@ -687,22 +725,17 @@ impl VulkanRenderer {
                 sim.quality.max_lights() as f32,
                 sim.quality.shader_level(),
                 sim.time_sec,
-                if sim.flashlight_on { 1.0 } else { 0.0 },
+                if sim.flashlight_on && sim.flashlight_available { 1.0 } else { 0.0 },
             ],
             light_pos,
             light_col,
         };
         unsafe {
-            let ptr = dev
-                .map_memory(
-                    self.scene_memories[frame],
-                    0,
-                    std::mem::size_of::<SceneUniform>() as vk::DeviceSize,
-                    vk::MemoryMapFlags::empty(),
-                )
-                .map_err(|e| format!("Error mapeando UBO: {e}"))?;
-            std::ptr::copy_nonoverlapping(&ubo, ptr as *mut SceneUniform, 1);
-            dev.unmap_memory(self.scene_memories[frame]);
+            std::ptr::copy_nonoverlapping(
+                &ubo,
+                self.scene_ptrs[frame] as *mut SceneUniform,
+                1,
+            );
         }
 
         let cb = self.command_buffers[frame];
@@ -847,7 +880,15 @@ impl VulkanRenderer {
                         self.draw_model(cb, bc, m);
                     }
                 }
-                StoryStage::SpadeShock | StoryStage::FreeRoam => {
+                StoryStage::SpadeShock
+                | StoryStage::PhoneRinging
+                | StoryStage::HangUpCall
+                | StoryStage::CloseFrontDoor
+                | StoryStage::DoorCloseCutscene
+                | StoryStage::EscapeWindow
+                | StoryStage::CaughtByJob
+                | StoryStage::Escaped
+                | StoryStage::FreeRoam => {
                     if let Some(bo) = &self.box_open {
                         let m = Mat4::from_translation(drop_pos)
                             * Mat4::from_rotation_y(-18.0_f32.to_radians());
@@ -862,6 +903,104 @@ impl VulkanRenderer {
                             * Mat4::from_rotation_z(spade_spec.3.to_radians());
                         self.draw_model(cb, sp, m);
                     }
+                }
+            }
+
+            // Celular 3D azul cobalto: vibrando bajo la almohada o en mano con llamada entrante de La Pala
+            if let Some(phone_model) = &self.phone {
+                if sim.story.stage == StoryStage::PhoneRinging {
+                    let base_pos = sim
+                        .manifest
+                        .as_ref()
+                        .and_then(|m| m.props.phone_spot.as_ref())
+                        .map(|p| Vec3::from_array(p.position))
+                        .unwrap_or(crate::game::state::PHONE_SPOT_POS);
+                    let vib = ((sim.time_sec * 42.0).sin() * 0.008)
+                        * if (sim.time_sec * 1.4).sin() > 0.0 { 1.0 } else { 0.0 };
+                    let m = Mat4::from_translation(base_pos + Vec3::new(vib, 0.01, -vib))
+                        * Mat4::from_rotation_y(90.0_f32.to_radians())
+                        * Mat4::from_rotation_x(-84.0_f32.to_radians())
+                        * Mat4::from_scale(Vec3::splat(1.25));
+                    self.draw_model(cb, phone_model, m);
+                } else if sim.story.stage == StoryStage::HangUpCall {
+                    let forward = Vec3::new(
+                        cam_yaw_rad.sin() * cam_pitch_rad.cos(),
+                        cam_pitch_rad.sin(),
+                        cam_yaw_rad.cos() * cam_pitch_rad.cos(),
+                    );
+                    let held_pos = eye + forward * 0.36 - Vec3::Y * 0.03;
+                    let vib = (sim.time_sec * 36.0).sin() * 0.003;
+                    let m = Mat4::from_translation(held_pos + Vec3::new(vib, 0.0, 0.0))
+                        * Mat4::from_rotation_y(cam_yaw_rad + std::f32::consts::PI)
+                        * Mat4::from_rotation_x(-cam_pitch_rad * 0.85)
+                        * Mat4::from_scale(Vec3::splat(1.45));
+                    self.draw_model(cb, phone_model, m);
+                }
+            }
+
+            // Horda de palas acercándose afuera por el jardín frontal
+            if matches!(
+                sim.story.stage,
+                StoryStage::CloseFrontDoor | StoryStage::DoorCloseCutscene | StoryStage::EscapeWindow
+            ) {
+                if let Some(sp) = &self.spade {
+                    let prog = sim.shovel_approach_progress.clamp(0.0, 1.0);
+                    let default_horde: [([f32; 3], [f32; 3], f32); 4] = [
+                        ([-0.25, 0.0, 9.2], [0.15, 0.0, 5.65], 180.0),
+                        ([0.50, 0.0, 9.6], [0.75, 0.0, 5.45], 175.0),
+                        ([1.20, 0.0, 9.1], [1.25, 0.0, 5.68], 185.0),
+                        ([1.90, 0.0, 9.8], [1.75, 0.0, 5.90], 192.0),
+                    ];
+                    if let Some(m) = &sim.manifest {
+                        if !m.props.shovel_horde.is_empty() {
+                            for (i, entry) in m.props.shovel_horde.iter().enumerate() {
+                                let p0 = Vec3::from_array(entry.start);
+                                let p1 = Vec3::from_array(entry.end);
+                                let pos = p0.lerp(p1, prog)
+                                    + Vec3::Y * (0.04 + ((sim.time_sec * 5.2 + i as f32).sin().abs() * 0.14));
+                                let sway = (sim.time_sec * 3.8 + i as f32 * 1.4).sin() * 0.08;
+                                let mat = Mat4::from_translation(pos)
+                                    * Mat4::from_rotation_y(entry.yaw_deg.to_radians())
+                                    * Mat4::from_rotation_z(sway)
+                                    * Mat4::from_scale(Vec3::splat(1.15));
+                                self.draw_model(cb, sp, mat);
+                            }
+                        } else {
+                            for (i, (s, e, yaw)) in default_horde.iter().enumerate() {
+                                let pos = Vec3::from_array(*s).lerp(Vec3::from_array(*e), prog)
+                                    + Vec3::Y * (0.04 + ((sim.time_sec * 5.2 + i as f32).sin().abs() * 0.14));
+                                let mat = Mat4::from_translation(pos)
+                                    * Mat4::from_rotation_y(yaw.to_radians())
+                                    * Mat4::from_scale(Vec3::splat(1.15));
+                                self.draw_model(cb, sp, mat);
+                            }
+                        }
+                    } else {
+                        for (i, (s, e, yaw)) in default_horde.iter().enumerate() {
+                            let pos = Vec3::from_array(*s).lerp(Vec3::from_array(*e), prog)
+                                + Vec3::Y * (0.04 + ((sim.time_sec * 5.2 + i as f32).sin().abs() * 0.14));
+                            let mat = Mat4::from_translation(pos)
+                                * Mat4::from_rotation_y(yaw.to_radians())
+                                * Mat4::from_scale(Vec3::splat(1.15));
+                            self.draw_model(cb, sp, mat);
+                        }
+                    }
+                }
+            }
+
+            // PNG de la solicitud de empleo persiguiéndote en la oscuridad
+            if sim.job_active {
+                if let Some(job_model) = &self.job_app {
+                    let dx = eye.x - sim.job_pos.x;
+                    let dz = eye.z - sim.job_pos.z;
+                    let face_yaw = dx.atan2(dz);
+                    let bob = (sim.time_sec * 6.4).sin() * 0.08;
+                    let tilt = (sim.time_sec * 4.5).cos() * 0.06;
+                    let m = Mat4::from_translation(sim.job_pos + Vec3::Y * (1.10 + bob))
+                        * Mat4::from_rotation_y(face_yaw)
+                        * Mat4::from_rotation_z(tilt)
+                        * Mat4::from_scale(Vec3::splat(1.12));
+                    self.draw_model(cb, job_model, m);
                 }
             }
 
@@ -1116,11 +1255,55 @@ impl VulkanRenderer {
             }
             match el.kind {
                 UiKind::Panel => {
-                    let cx = el.x + el.w * 0.5;
-                    let cy = el.y + el.h * 0.5;
-                    unsafe {
-                        self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w + 0.004, el.h + 0.008, [0.76, 0.52, 0.30, 0.90]);
-                        self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w, el.h, [0.11, 0.09, 0.08, 0.90]);
+                    if el.id == "stamina_bg" {
+                        let cx = el.x + el.w * 0.5;
+                        let cy = el.y + el.h * 0.5;
+                        let border = if sim.exhausted {
+                            [0.92, 0.25, 0.22, 0.95]
+                        } else {
+                            [0.42, 0.68, 0.96, 0.85]
+                        };
+                        unsafe {
+                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w + 0.004, el.h + 0.006, border);
+                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w, el.h, [0.06, 0.08, 0.12, 0.88]);
+                        }
+                    } else if el.id == "stamina_fill" {
+                        let ratio = sim.stamina.clamp(0.0, 1.0);
+                        let fill_w = (el.w * ratio).max(0.002);
+                        let cx = el.x + fill_w * 0.5;
+                        let cy = el.y + el.h * 0.5;
+                        let fill_col = if sim.exhausted {
+                            let blink = 0.65 + 0.35 * (sim.time_sec * 12.0).sin().abs();
+                            [0.95 * blink, 0.22, 0.18, 0.96]
+                        } else if ratio < 0.38 {
+                            [0.96, 0.66, 0.18, 0.95]
+                        } else if sim.running {
+                            [0.38, 0.90, 1.0, 0.98]
+                        } else {
+                            [0.26, 0.72, 0.96, 0.92]
+                        };
+                        unsafe {
+                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, fill_w, el.h, fill_col);
+                        }
+                    } else if el.id == "ending_box" {
+                        let cx = el.x + el.w * 0.5;
+                        let cy = el.y + el.h * 0.5;
+                        let border = if sim.story.stage == StoryStage::CaughtByJob {
+                            [0.94, 0.22, 0.22, 0.98]
+                        } else {
+                            [0.30, 0.88, 0.52, 0.98]
+                        };
+                        unsafe {
+                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w + 0.008, el.h + 0.012, border);
+                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w, el.h, [0.06, 0.05, 0.06, 0.94]);
+                        }
+                    } else {
+                        let cx = el.x + el.w * 0.5;
+                        let cy = el.y + el.h * 0.5;
+                        unsafe {
+                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w + 0.004, el.h + 0.008, [0.76, 0.52, 0.30, 0.90]);
+                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w, el.h, [0.11, 0.09, 0.08, 0.90]);
+                        }
                     }
                 }
                 UiKind::Svg => {
@@ -1173,7 +1356,22 @@ impl VulkanRenderer {
                 UiKind::Button => {
                     let mut base_w = el.w;
                     let mut drew_svg = false;
-                    if let Some(svg_raw) = el.svg.as_deref() {
+                    let chosen_svg = if el.id == "btn_flash" {
+                        if sim.flashlight_on {
+                            el.svg_on.as_deref().or(el.svg.as_deref())
+                        } else {
+                            el.svg_off.as_deref().or(el.svg.as_deref())
+                        }
+                    } else if el.id == "btn_run" {
+                        if sim.running || sim.run_held {
+                            el.svg_on.as_deref().or(el.svg.as_deref())
+                        } else {
+                            el.svg_off.as_deref().or(el.svg.as_deref())
+                        }
+                    } else {
+                        el.svg.as_deref()
+                    };
+                    if let Some(svg_raw) = chosen_svg {
                         let k = normalize_asset_key(svg_raw);
                         if let Some(tex) = self.svg_textures.get(&k) {
                             base_w = self.compute_draw_w(el.keep_aspect, el.w, el.h, tex, aspect);
@@ -1188,25 +1386,51 @@ impl VulkanRenderer {
                     if !drew_svg {
                         let w = if el.id == "btn_use" { base_w * pulse } else { base_w };
                         let h = if el.id == "btn_use" { el.h * pulse } else { el.h };
+                        let fallback_col = if el.id == "btn_flash" && !sim.flashlight_on {
+                            [0.32, 0.34, 0.38, 0.90]
+                        } else if el.id == "btn_run" {
+                            if sim.running {
+                                [0.22, 0.72, 0.96, 0.95]
+                            } else {
+                                [0.16, 0.28, 0.44, 0.90]
+                            }
+                        } else {
+                            [0.85, 0.58, 0.22, 0.94]
+                        };
                         unsafe {
-                            self.draw_quad(cb, self.white_tex.desc_set, el.x, el.y, w, h, [0.85, 0.58, 0.22, 0.94]);
+                            self.draw_quad(cb, self.white_tex.desc_set, el.x, el.y, w, h, fallback_col);
                         }
                     }
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
-                        if el.id == "btn_use" {
-                            // Coloca "USAR" debajo del círculo de la mano para no tapar el icono
-                            let badge_y = el.y + el.h * 0.59;
-                            let badge_h = 0.044;
-                            let badge_w = (base_w * 1.15).max(0.085);
+                        if el.id == "btn_use" || el.id == "btn_flash" || el.id == "btn_run" {
+                            // Coloca la etiqueta debajo del botón circular para no tapar el icono
+                            let badge_y = el.y + el.h * 0.60;
+                            let badge_h = if el.id == "btn_use" { 0.044 } else { 0.038 };
+                            let badge_w = (base_w * 1.15).max(0.082);
+                            let border = if el.id == "btn_flash" && !sim.flashlight_on {
+                                [0.46, 0.44, 0.42, 0.92]
+                            } else if el.id == "btn_run" {
+                                if sim.exhausted {
+                                    [0.92, 0.25, 0.22, 0.95]
+                                } else if sim.running || sim.run_held {
+                                    [0.38, 0.88, 1.0, 0.96]
+                                } else {
+                                    [0.42, 0.68, 0.96, 0.90]
+                                }
+                            } else if el.id == "btn_use" && sim.active_prompt == Some(InteractTarget::HangUpPhone) {
+                                [0.95, 0.26, 0.24, 0.98]
+                            } else {
+                                [0.88, 0.62, 0.24, 0.95]
+                            };
                             unsafe {
-                                self.draw_quad(cb, self.white_tex.desc_set, el.x, badge_y, badge_w + 0.004, badge_h + 0.006, [0.88, 0.62, 0.24, 0.95]);
+                                self.draw_quad(cb, self.white_tex.desc_set, el.x, badge_y, badge_w + 0.004, badge_h + 0.006, border);
                                 self.draw_quad(cb, self.white_tex.desc_set, el.x, badge_y, badge_w, badge_h, [0.11, 0.08, 0.06, 0.94]);
                                 self.draw_text_centered_fit(
                                     cb,
                                     &txt,
                                     el.x,
                                     badge_y,
-                                    0.032,
+                                    if el.id == "btn_use" { 0.032 } else { 0.026 },
                                     badge_w * 0.88,
                                     aspect,
                                     [1.0, 0.95, 0.84, 1.0],
@@ -1215,7 +1439,7 @@ impl VulkanRenderer {
                         } else if el.id != "btn_pause" {
                             let tx = el.x + base_w * 0.13;
                             let max_w = (base_w * 0.62).max(0.06);
-                            let text_col = if el.id == "btn_play" || el.id == "btn_resume" {
+                            let text_col = if el.id == "btn_play" || el.id == "btn_resume" || el.id == "ending_restart" {
                                 [0.15, 0.09, 0.04, 1.0]
                             } else {
                                 [0.98, 0.95, 0.89, 1.0]
@@ -1412,6 +1636,8 @@ impl Drop for VulkanRenderer {
                 self.box_closed.take(),
                 self.box_open.take(),
                 self.spade.take(),
+                self.phone.take(),
+                self.job_app.take(),
             ]
             .into_iter()
             .flatten()
@@ -1436,6 +1662,7 @@ impl Drop for VulkanRenderer {
             dev.free_memory(self.ui_ib_mem, None);
 
             for i in 0..FRAMES_IN_FLIGHT {
+                dev.unmap_memory(self.scene_memories[i]);
                 dev.destroy_buffer(self.scene_buffers[i], None);
                 dev.free_memory(self.scene_memories[i], None);
                 dev.destroy_semaphore(self.image_available[i], None);
@@ -1498,6 +1725,20 @@ fn resolve_element_text(
                     ui.text(&meta.dialogue_key)
                 }
             }
+            "ending_title" => {
+                if sim.story.stage == StoryStage::CaughtByJob {
+                    ui.text("ending_caught_title")
+                } else {
+                    ui.text("ending_escaped_title")
+                }
+            }
+            "ending_desc" => {
+                if sim.story.stage == StoryStage::CaughtByJob {
+                    ui.text("ending_caught_desc")
+                } else {
+                    ui.text("ending_escaped_desc")
+                }
+            }
             _ => return None,
         };
         if raw.is_empty() {
@@ -1546,6 +1787,19 @@ fn resolve_element_text(
                     "LUZ: OFF".to_string()
                 });
             }
+            "btn_interact" => {
+                if sim.active_prompt == Some(InteractTarget::HangUpPhone) {
+                    let hang = ui.text("btn_hangup");
+                    return Some(if hang.is_empty() { "COLGAR".to_string() } else { hang.to_string() });
+                }
+            }
+            "btn_run" => {
+                return Some(if sim.exhausted {
+                    "AGOTADO".to_string()
+                } else {
+                    "CORRER".to_string()
+                });
+            }
             _ => {}
         }
         if !base.is_empty() {
@@ -1564,11 +1818,36 @@ fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 12], [[f32;
     let mut slot = 0usize;
     let t = sim.time_sec;
 
-    // 1. Linterna del jugador en primer lugar (si está encendida)
-    if sim.flashlight_on {
+    // 1. Linterna del jugador en primer lugar (solo si está disponible y encendida)
+    if sim.flashlight_on && sim.flashlight_available {
         out_pos[0] = [eye.x, eye.y - 0.08, eye.z, 2.0];
         out_col[0] = [0.98, 0.94, 0.86, 4.6];
         slot = 1;
+    }
+
+    // 2. Resplandor pulsante del celular llamando bajo la almohada o en mano
+    if sim.story.stage == StoryStage::PhoneRinging && slot < 12 {
+        let ppos = sim
+            .manifest
+            .as_ref()
+            .and_then(|m| m.props.phone_spot.as_ref())
+            .map(|p| p.position)
+            .unwrap_or([-3.98, 3.50, 3.72]);
+        let pulse = 0.7 + 0.6 * (t * 6.0).sin().abs();
+        out_pos[slot] = [ppos[0], ppos[1] + 0.14, ppos[2], 1.0];
+        out_col[slot] = [0.28, 0.92, 0.42, 1.8 * pulse];
+        slot += 1;
+    } else if sim.story.stage == StoryStage::HangUpCall && slot < 12 {
+        out_pos[slot] = [eye.x, eye.y, eye.z, 1.0];
+        out_col[slot] = [0.35, 0.88, 0.52, 1.2];
+        slot += 1;
+    }
+
+    // 3. Aura espeluznante alrededor del PNG de la solicitud de empleo durante el apagón
+    if sim.job_active && slot < 12 {
+        out_pos[slot] = [sim.job_pos.x, sim.job_pos.y + 1.18, sim.job_pos.z, 1.0];
+        out_col[slot] = [1.0, 0.24, 0.20, 3.2];
+        slot += 1;
     }
 
     if let Some(m) = &sim.manifest {
@@ -1578,12 +1857,18 @@ fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 12], [[f32;
             if sw == "flashlight" {
                 continue;
             }
+            if sim.power_out && !matches!(l.name.as_str(), "moon_porch" | "moon_patio") {
+                continue;
+            }
             let active = sw == "always" || sim.is_switch_on(sw);
             if !active {
                 continue;
             }
             let mut color = l.color;
             let mut intensity = l.base_intensity.max(l.intensity);
+            if sim.power_out {
+                intensity *= 0.85;
+            }
             if l.name == "clock_333_glow" {
                 intensity *= 0.88 + 0.14 * (t * 2.2).sin();
             } else if l.name == "pc_rgb_glow" {
@@ -1623,7 +1908,7 @@ fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 12], [[f32;
             out_col[slot] = c;
             slot += 1;
         }
-    } else if slot < 12 {
+    } else if slot < 12 && !sim.power_out {
         // Respaldo mínimo si faltara scene_manifest.json: reloj rojo 3:33 + brillo PC gamer
         out_pos[slot] = [-4.02, 3.72, 2.52, 1.0];
         out_col[slot] = [1.0, 0.14, 0.12, 2.2];
@@ -1650,11 +1935,6 @@ fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32) {
         return (eye, target, dir.x.atan2(dir.z), dir.y.asin());
     }
     let mut eye = sim.player_pos + Vec3::Y * sim.eye_height;
-    if sim.story.stage == StoryStage::SpadeShock && sim.backstep_timer > 0.0 {
-        let amp = (sim.backstep_timer / 0.95).min(1.0) * 0.055;
-        eye.x += (sim.time_sec * 44.0).sin() * amp;
-        eye.y += (sim.time_sec * 56.0).cos() * amp * 0.65;
-    }
     let yaw = sim.player_yaw_deg.to_radians();
     let pitch = sim.player_pitch_deg.to_radians();
     let forward = Vec3::new(
@@ -1662,7 +1942,44 @@ fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32) {
         pitch.sin(),
         yaw.cos() * pitch.cos(),
     );
-    (eye, eye + forward, yaw, pitch)
+    let mut target = eye + forward;
+
+    if sim.story.stage == StoryStage::SpadeShock {
+        let amp = (sim.spade_zoom_timer / 2.4).clamp(0.0, 1.0) * 0.045;
+        eye.x += (sim.time_sec * 44.0).sin() * amp;
+        eye.y += (sim.time_sec * 56.0).cos() * amp * 0.65;
+        let spade_pos = sim
+            .manifest
+            .as_ref()
+            .map(|m| Vec3::from_array(m.props.spade_reveal.position) + Vec3::Y * 0.12)
+            .unwrap_or(Vec3::new(1.55, 1.12, -1.15));
+        let to_spade = (spade_pos - eye).normalize_or_zero();
+        let blend = (sim.spade_zoom_timer / 2.4).clamp(0.0, 1.0);
+        let aim = forward.lerp(to_spade, blend * 0.85).normalize_or_zero();
+        target = eye + aim;
+        return (eye, target, aim.x.atan2(aim.z), aim.y.clamp(-0.98, 0.98).asin());
+    }
+
+    if sim.story.stage == StoryStage::DoorCloseCutscene {
+        let amp = (sim.door_close_timer / 1.9).clamp(0.0, 1.0) * 0.04;
+        eye.x += (sim.time_sec * 38.0).sin() * amp;
+        eye.y += (sim.time_sec * 48.0).cos() * amp * 0.55;
+        let door_pos = sim
+            .manifest
+            .as_ref()
+            .map(|m| Vec3::from_array(m.doors.front.hinge) + Vec3::new(0.46, 1.12, 0.55))
+            .unwrap_or(Vec3::new(0.80, 1.12, 5.15));
+        let aim = (door_pos - eye).normalize_or_zero();
+        target = eye + aim;
+        return (eye, target, aim.x.atan2(aim.z), aim.y.clamp(-0.98, 0.98).asin());
+    }
+
+    if sim.running {
+        eye.y += (sim.time_sec * 12.5).sin().abs() * 0.042;
+        target.y += (sim.time_sec * 12.5).sin().abs() * 0.042;
+    }
+
+    (eye, target, yaw, pitch)
 }
 
 #[cfg(target_os = "android")]

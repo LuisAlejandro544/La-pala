@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <circle cx="64" cy="64" r="56" fill="#2b2416" fill-opacity="0.94" stroke="#f0b643" stroke-width="7"/>
+  <circle cx="64" cy="64" r="46" fill="none" stroke="#ffe89e" stroke-width="2.5" stroke-dasharray="9 6" stroke-opacity="0.85"/>
+  <!-- Haz de luz encendido -->
+  <polygon points="74,48 106,30 106,98 74,80" fill="#ffe27a" fill-opacity="0.42"/>
+  <path d="M88,44 L100,36 M90,64 L104,64 M88,84 L100,92" stroke="#fff3be" stroke-width="4" stroke-linecap="round"/>
+  <!-- Cuerpo de la linterna -->
+  <rect x="26" y="54" width="38" height="20" rx="5" fill="#f7efe0"/>
+  <rect x="38" y="50" width="10" height="5" rx="2" fill="#f0b643"/>
+  <!-- Cabezal reflector -->
+  <path d="M62,54 L76,44 L76,84 L62,74 Z" fill="#f0b643" stroke="#fff6d6" stroke-width="2" stroke-linejoin="round"/>
+</svg>

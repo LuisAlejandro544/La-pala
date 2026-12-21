@@ -13,29 +13,30 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 - **Marcas:** cero nombres, logos o etiquetas comerciales protegidas por derechos de autor.
 
 ## Historia implementada
-1. Despiertas en el dormitorio escuchando golpes en la puerta principal (*toc, toc, toc* procedural).
-2. Abres la puerta del dormitorio y caminas por el pasillo hasta la puerta principal.
-3. Abres la puerta principal: no hay nadie, solo una caja cerrada en el felpudo.
-4. Recoges la caja (**olvidando cerrar la puerta principal**).
-5. Llevas la caja hasta la isla de la cocina y la abres.
-6. **¡Es una pala!** El personaje retrocede automáticamente varios pasos del susto con sonido dramático y vibración de cámara.
-7. Se desbloquea el **paseo libre** por toda la casa (la puerta principal queda abierta).
+1. Despiertas a las **3:33 AM** en el dormitorio gamer (con monitor de directo en vivo y meme de la pala en el chat) escuchando golpes en la puerta principal (*toc, toc, toc* con atenuación 3D).
+2. Abres la puerta del dormitorio, bajas las escaleras y abres la puerta principal: no hay nadie, solo una caja cerrada en el felpudo.
+3. Recoges la caja (**olvidando cerrar la puerta principal**) y la llevas hasta la isla de la cocina.
+4. Abres la caja: **¡es una pala!** Zoom dramático de cámara (~2,4 s), grito, flash y retroceso automático del susto.
+5. **Tu celular 3D azul suena bajo la almohada del dormitorio** y **te quedas sin linterna** (celular apagado, a oscuras).
+6. Al encontrarlo ves la **llamada entrante estática de «La Pala»**; la cuelgas y recuerdas que dejaste la puerta principal abierta.
+7. Al volver a cerrarla ves **4 palas acercándose por el jardín**, se dispara la animación de portazo... **¡y se va la luz en toda la casa!**
+8. Una **hoja PNG de Solicitud de Empleo** se mete por la ventana de la sala y te persigue. Usa el botón **`CORRER`** (con barra de energía) para abrir una ventana y escapar antes de que te atrape.
 
 ## Tecnologías y versiones objetivo
 | Componente | Versión | Rol |
 | --- | --- | --- |
-| Rust | `1.100.1` (edición 2024) | Motor propio, Vulkan 1.1, colisiones AABB, audio, entrada táctil |
+| Rust | `1.100.1` (edición 2024) | Motor propio, Vulkan 1.1, física de 2 pisos/escalera, audio, persecución y multitáctil |
 | `ash` | `0.38.0` | Bindings Vulkan 1.1 de bajo nivel |
 | `glam` | `0.33` | Álgebra lineal 3D |
 | Lua (`mlua`) | `5.5.1` (`mlua 0.12.3`, `vendored`) | Tema, pantallas (`layout.lua`) y máquina narrativa (`story_flow.lua`) |
 | SVG 2 (`resvg`) | `0.51.0` | Rasterización vectorial de iconos y botones a texturas RGBA |
 | `.txt` | UTF-8 (`clave=valor`) | Textos en español editables desde el teléfono |
-| `cpal` | `0.18.2` | Audio procedural sin archivos con copyright |
+| `cpal` + `hound` | `0.18.2` + `3.5` | Audio multicapa WAV PCM (`door_knock`, `scream`, `door_creak`, `light_switch`, `footstep`, `ambient_horror`, `phone_ring`, `power_out`) |
 | `gltf` + `image` | `1.4` + `0.25` | Modelos 3D `.glb` con texturas PNG embebidas |
 | Gradle / `gradlew` | `9.9.4` | Empaquetado Android |
 | Android Gradle Plugin | `9.5.0` | Kotlin integrado nativamente (`jvmToolchain(17)`) |
 | Android NDK | `28.0.13004108` | Compilación `aarch64-linux-android` y `glslc --target-env=vulkan1.1` |
-| Python | `3.11+` (stdlib) | Generación procedural 3D, texturas, capturas de consola y tests |
+| Python | `3.11+` (stdlib) | Generación procedural 3D, 30 texturas PBR, capturas de consola y tests |
 
 ## Instalación y pruebas rápidas (modelos y assets)
 ```bash
@@ -55,12 +56,13 @@ python3 -m unittest tools/test_assets.py -v
 4. Descarga el artefacto `ElGolpeDeLaPala-arm64-vulkan11-apk`.
 
 ## Pantallas del juego
-La interfaz está separada en **5 pantallas declarativas** definidas en `assets/ui/layout.lua`:
-- **Inicio (`title`):** logo de cartón y acero, subtítulo, `JUGAR`, `AJUSTES` y `CONTROLES` sobre la casa 3D en vivo.
-- **Juego (`hud`):** objetivo actual con icono dinámico, pausa, retícula, joystick virtual izquierdo, cámara arrastrando a la derecha, botón `USAR`, insignia de caja cargada, alerta de pala y subtítulos.
-- **Pausa (`pause`):** seguir, ajustes, reiniciar o volver al inicio.
-- **Ajustes (`settings`):** activar/desactivar audio, deslizador de sensibilidad de cámara e info de Vulkan 1.1.
-- **Controles (`controls`):** guía rápida de movimiento, cámara e interacción.
+La interfaz está separada en **6 pantallas declarativas** definidas en `assets/ui/layout.lua`:
+- **Inicio (`title`):** logo de cartón y acero, subtítulo, `JUGAR`, `AJUSTES` y `CONTROLES` sobre el cuarto gamer a las 3:33 AM.
+- **Juego (`hud`):** objetivo con icono dinámico, barra de energía (`stamina`), botón exclusivo de linterna (`btn_flash`, oculto tras el susto de la pala), botón mantener para correr (`btn_run`), pausa, retícula, joystick virtual izquierdo, cámara derecha, botón contextual `USAR` / `COLGAR`, subtítulos y panel de final (`¡CONTRATADO!` / `¡ESCAPASTE!`) con reinicio.
+- **Pausa (`pause`):** continuar, ajustes, reiniciar o volver al inicio.
+- **Ajustes (`settings`):** audio, sensibilidad de cámara, calidad gráfica (`PATATA`..`MAX`), acceso a filtros Vulkan y detalles técnicos.
+- **Filtros (`filters`):** filtro fijo *Terror 3:33* más extras activables (VHS, Bloom, Visión Nocturna, Contraste cine).
+- **Controles (`controls`):** guía rápida de movimiento, cámara, uso, linterna y carrera.
 
 ## Documentación del proyecto
 | Archivo | Propósito |

@@ -47,12 +47,75 @@ global Story = {
             objective_key = "obj_spade_panic",
             dialogue_key  = "dlg_its_a_shovel",
             spade_visible = true,
+            zoom_duration_s = 2.4,
             trigger_auto_backstep = true,
             backstep_distance_m = 1.05,
             backstep_duration_s = 0.85,
             door_front_stays_open = true,
             objective_icon = "svg/icon_spade_alert.svg",
             on_enter = "play_dramatic_sting",
+        },
+        PHONE_RINGING = {
+            objective_key = "obj_find_phone",
+            dialogue_key  = "dlg_phone_ringing",
+            spade_visible = true,
+            flashlight_disabled = true,
+            door_front_stays_open = true,
+            objective_icon = "svg/icon_phone.svg",
+            on_enter = "play_phone_ring_loop",
+        },
+        HANG_UP_CALL = {
+            objective_key = "obj_hang_up",
+            dialogue_key  = "dlg_spade_calling",
+            spade_visible = true,
+            flashlight_disabled = true,
+            holding_phone = true,
+            door_front_stays_open = true,
+            objective_icon = "svg/icon_phone.svg",
+            on_enter = "show_incoming_call",
+        },
+        CLOSE_FRONT_DOOR = {
+            objective_key = "obj_close_front_door",
+            dialogue_key  = "dlg_remember_door",
+            spade_visible = true,
+            flashlight_disabled = true,
+            door_front_stays_open = true,
+            shovels_approaching = true,
+            objective_icon = "svg/icon_door.svg",
+            on_enter = "approach_shovels",
+        },
+        DOOR_CLOSE_CUTSCENE = {
+            objective_key = "obj_shovels_outside",
+            dialogue_key  = "dlg_shovels_closing",
+            spade_visible = true,
+            flashlight_disabled = true,
+            door_close_duration_s = 1.9,
+            objective_icon = "svg/icon_spade_alert.svg",
+            on_enter = "slam_front_door",
+        },
+        ESCAPE_WINDOW = {
+            objective_key = "obj_escape_window",
+            dialogue_key  = "dlg_job_app_blackout",
+            spade_visible = true,
+            flashlight_disabled = true,
+            power_out = true,
+            job_chase = true,
+            objective_icon = "svg/icon_window.svg",
+            on_enter = "trigger_blackout_and_chase",
+        },
+        CAUGHT_BY_JOB = {
+            objective_key = "obj_caught",
+            dialogue_key  = "dlg_caught_job",
+            power_out = true,
+            objective_icon = "svg/icon_spade_alert.svg",
+            on_enter = "play_scream",
+        },
+        ESCAPED = {
+            objective_key = "obj_escaped",
+            dialogue_key  = "dlg_escaped_window",
+            power_out = true,
+            objective_icon = "svg/icon_window.svg",
+            on_enter = "unlock_victory",
         },
         FREE_ROAM = {
             objective_key = "obj_free_roam",
@@ -78,7 +141,19 @@ function Story.next_stage(current, event)
     elseif current == "OPEN_BOX_REVEAL" and event == "box_opened" then
         return "SPADE_SHOCK"
     elseif current == "SPADE_SHOCK" and event == "backstep_finished" then
-        return "FREE_ROAM"
+        return "PHONE_RINGING"
+    elseif current == "PHONE_RINGING" and event == "phone_picked_up" then
+        return "HANG_UP_CALL"
+    elseif current == "HANG_UP_CALL" and event == "call_hung_up" then
+        return "CLOSE_FRONT_DOOR"
+    elseif current == "CLOSE_FRONT_DOOR" and event == "front_door_slam_started" then
+        return "DOOR_CLOSE_CUTSCENE"
+    elseif current == "DOOR_CLOSE_CUTSCENE" and event == "door_cutscene_finished" then
+        return "ESCAPE_WINDOW"
+    elseif current == "ESCAPE_WINDOW" and event == "caught_by_job" then
+        return "CAUGHT_BY_JOB"
+    elseif current == "ESCAPE_WINDOW" and event == "window_escaped" then
+        return "ESCAPED"
     end
     return current
 end

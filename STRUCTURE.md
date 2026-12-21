@@ -20,54 +20,46 @@ Mapa real de carpetas y archivos del repositorio **El Golpe de la Pala**, explic
 │           └── java/com/golpedelapala/game/
 │               └── MainActivity.kt    # Host mínimo en Kotlin con corrutinas, fullscreen inmersivo y cutout shortEdges
 ├── assets/
-│   ├── scene_manifest.json            # Coordenadas en metros, spawn, bisagras, cajas, pala, 4 luces y colisionadores AABB
-│   ├── models/                        # Modelos 3D generados por Python (.glb con PNG embebidos + .obj/.mtl de referencia)
+│   ├── scene_manifest.json            # Coordenadas 2 pisos, interruptores, escalera, phone_spot, escape_windows, shovel_horde y AABBs
+│   ├── audio/                         # 8 efectos WAV PCM reales (LICENSES.txt)
+│   │   ├── ambient_horror.wav
+│   │   ├── door_creak.wav
+│   │   ├── door_knock.wav
+│   │   ├── footstep.wav
+│   │   ├── light_switch.wav
+│   │   ├── phone_ring.wav
+│   │   ├── power_out.wav
+│   │   └── scream.wav
+│   ├── models/                        # Modelos 3D generados por Python (.glb con PNG embebidos + .obj/.mtl)
 │   │   ├── house.glb / .obj / .mtl
-│   │   ├── house_cutaway.obj / .mtl   # Versión con techo cortado solo para inspección cenital
+│   │   ├── house_cutaway.obj / .mtl
 │   │   ├── door_bedroom.glb / .obj / .mtl
 │   │   ├── door_front.glb / .obj / .mtl
+│   │   ├── door_patio.glb / .obj / .mtl
 │   │   ├── box_closed.glb / .obj / .mtl
 │   │   ├── box_open.glb / .obj / .mtl
+│   │   ├── phone.glb / .obj / .mtl    # Celular azul cobalto 3D (sin marcas comerciales)
+│   │   ├── job_app.glb / .obj / .mtl  # Hoja flotante PNG de Solicitud de Empleo
 │   │   └── spade.glb / .obj / .mtl
-│   ├── textures/                      # 18 texturas PNG procedurales (sin marcas registradas)
-│   │   ├── blanket_fabric.png
-│   │   ├── box_flyer.png              # Folleto genérico rojo/crema dentro de la caja abierta
-│   │   ├── cardboard_edge.png
-│   │   ├── cardboard_inner.png
-│   │   ├── cardboard_outer.png
-│   │   ├── cardboard_taped.png
-│   │   ├── countertop.png
-│   │   ├── doormat.png
-│   │   ├── floor_kitchen_tile.png
-│   │   ├── floor_wood.png
-│   │   ├── forged_steel.png
-│   │   ├── handle_wood.png
-│   │   ├── shipping_label.png         # Etiqueta genérica con código de barras (caja cerrada)
-│   │   ├── spade_blade.png            # Hoja metálica oscura con aviso amarillo genérico
-│   │   ├── wall_art.png
-│   │   ├── wall_kitchen.png
-│   │   ├── wall_plaster.png
-│   │   └── walnut_wood.png
+│   ├── textures/                      # 30 texturas PNG procedurales (incl. PC gamer directo, teléfono y solicitud de empleo)
+│   │   ├── phone_back.png             # Espalda azul metálica sin logo
+│   │   ├── phone_screen.png           # Pantalla con notch de gota y llamada entrante de La Pala
+│   │   ├── job_app.png                # Solicitud de empleo recortada con borde carmesí
+│   │   ├── pc_monitor.png             # Directo 3:33 AM con meme de la pala en el chat
+│   │   └── ...                        # Resto de texturas PBR de la casa, muebles, caja y pala
 │   └── ui/
-│       ├── theme.lua                  # Paleta de colores, métricas táctiles y tiempos de animación (Lua 5.5.1)
-│       ├── layout.lua                 # 5 pantallas independientes (title, hud, pause, settings, controls)
-│       ├── story_flow.lua             # Etapas narrativas y función Story.next_stage(current, event)
-│       ├── svg/                       # 15 archivos SVG 2 (logo, botones, joystick, retícula e iconos)
+│       ├── theme.lua                  # Paleta de colores, métricas táctiles y tiempos (Lua 5.5.1)
+│       ├── layout.lua                 # 6 pantallas (title, hud, pause, settings, filters, controls)
+│       ├── story_flow.lua             # Flujo completo hasta llamada, apagón, persecución y finales
+│       ├── svg/                       # 21 archivos SVG 2 (incl. linterna ON/OFF, correr ON/OFF, teléfono, ventana)
 │       │   ├── logo_pala.svg
-│       │   ├── btn_play.svg
-│       │   ├── btn_settings.svg
-│       │   ├── btn_controls.svg
-│       │   ├── btn_pause.svg
-│       │   ├── btn_back.svg
+│       │   ├── btn_play.svg / btn_settings.svg / btn_controls.svg / btn_pause.svg / btn_back.svg
 │       │   ├── btn_interact.svg
-│       │   ├── joystick_base.svg
-│       │   ├── joystick_knob.svg
-│       │   ├── crosshair.svg
-│       │   ├── icon_box.svg
-│       │   ├── icon_door.svg
-│       │   ├── icon_spade_alert.svg
-│       │   ├── icon_audio_on.svg
-│       │   └── icon_audio_off.svg
+│       │   ├── btn_flashlight.svg / btn_flashlight_off.svg
+│       │   ├── btn_run.svg / btn_run_active.svg
+│       │   ├── joystick_base.svg / joystick_knob.svg / crosshair.svg
+│       │   ├── icon_box.svg / icon_door.svg / icon_phone.svg / icon_window.svg
+│       │   └── icon_spade_alert.svg / icon_audio_on.svg / icon_audio_off.svg
 │       └── texts/                     # Tablas editables UTF-8 (clave=valor) en español
 │           ├── es_ui.txt
 │           ├── es_objectives.txt
@@ -77,38 +69,40 @@ Mapa real de carpetas y archivos del repositorio **El Golpe de la Pala**, explic
 │   ├── Cargo.toml                     # Rust 1.100.1 (edición 2024), crates MIT/Apache-2.0 únicamente
 │   ├── build.rs                       # Compila GLSL 450 → SPIR-V Vulkan 1.1 con glslc
 │   ├── shaders/
-│   │   ├── mesh.vert                  # Vertex shader 3D PBR (viewProj en UBO; push constants de 96 B)
-│   │   ├── mesh.frag                  # Fragment shader 3D PBR ligero + tone mapping sRGB
-│   │   ├── ui.vert                    # Vertex shader 2D normalizado [0..1]
-│   │   └── ui.frag                    # Fragment shader 2D con alfa premultiplicado
+│   │   ├── mesh.vert / mesh.frag      # Pipeline 3D PBR con corte por distancia y 12 luces dinámicas
+│   │   ├── post.vert / post.frag      # Post-procesado Terror 3:33 + VHS / Bloom / Visión Nocturna / Cine
+│   │   └── ui.vert / ui.frag          # Pipeline 2D con alfa premultiplicado
 │   └── src/
-│       ├── lib.rs                     # Punto de entrada android_main, carga assets, ciclo de eventos y render loop
-│       ├── assets/
-│       │   └── mod.rs                 # Carga glTF 2.0 (.glb) con imágenes RGBA8 y deserializa scene_manifest.json
+│       ├── lib.rs                     # Entrada android_main, carga GLB/WAV, poll sin bloqueo y bucle Vulkan 1.1
+│       ├── assets/mod.rs              # Carga glTF 2.0 (.glb) y deserializa manifiesto extendido
 │       ├── game/
-│       │   ├── mod.rs                 # Simulación, animaciones de puertas/pala, knocks y entrada multitáctil
-│       │   ├── state.rs               # Máquina de estados pura de la historia (testeable sin GPU)
-│       │   ├── physics.rs             # Colisiones AABB horizontales con deslizamiento suave
-│       │   └── audio.rs               # Audio procedural cpal (golpes en puerta y acorde dramático de susto)
+│       │   ├── mod.rs                 # Simulación, linterna, teléfono, portazo, apagón, persecución, correr y energía
+│       │   ├── state.rs               # Máquina de estados pura + pruebas unitarias
+│       │   ├── physics.rs             # Colisiones AABB y muestreo de escalera/pisos
+│       │   └── audio.rs               # Motor WAV multicapa cpal + hound
 │       ├── lua_ui/
-│       │   ├── mod.rs                 # VM Lua 5.5.1 (mlua), parseo de pantallas/etapas y caché de SVGs
+│       │   ├── mod.rs                 # VM Lua 5.5.1 (mlua), parseo de pantallas/etapas y SVGs
 │       │   ├── svg_atlas.rs           # Rasterización SVG 2 → RGBA8 con resvg 0.51.0
 │       │   └── text_table.rs          # Parser clave=valor para archivos .txt
 │       └── vulkan/
-│           ├── mod.rs                 # Fachada VulkanEngine (completa en Android, mínima en host Linux)
-│           ├── device.rs              # Instancia, superficie, swapchain (IDENTITY en Android), profundidad y render pass
-│           ├── renderer.rs            # Pipelines 3D/2D, UBO de luces, modelos GLB, UI SVG/Lua y presentación
-│           └── font.rs                # Fuente bitmap 5×7 UTF-8 con acentos españoles (sin dependencias)
+│           ├── mod.rs                 # Fachada VulkanEngine
+│           ├── device.rs              # Instancia, swapchain (IDENTITY + FIFO preferente), profundidad y render pass
+│           ├── renderer.rs            # UBO persistente, pase offscreen escalable, cámara zoom, horda de palas, billboard y UI
+│           └── font.rs                # Fuente bitmap 5×7 UTF-8 con acentos españoles
 ├── tools/
 │   ├── mesh_lib.py                    # Geometría procedural + exportadores OBJ/MTL y glTF 2.0 binario (.glb)
-│   ├── textures.py                    # Generador PNG sin dependencias externas (18 texturas)
-│   ├── build_spade.py                 # Modelado 3D de la pala curva con mango de madera y empuñadura en D
-│   ├── build_boxes.py                 # Modelado 3D de caja cerrada y caja abierta con 4 solapas y folleto
-│   ├── build_house.py                 # Modelado 3D de dormitorio, pasillo, puerta principal, cocina y muebles
+│   ├── textures.py                    # Generador PNG sin dependencias externas (30 texturas)
+│   ├── chat_meme_rgba.bin             # Meme del chat empaquetado para el monitor de la PC gamer
+│   ├── phone_call_rgba.bin            # Imagen estática de llamada entrante de La Pala
+│   ├── job_app_rgba.bin               # Hoja de solicitud de empleo sin logos comerciales
+│   ├── build_spade.py                 # Modelado 3D de la pala curva (sin marcas)
+│   ├── build_boxes.py                 # Modelado 3D de caja cerrada y caja abierta
+│   ├── build_phone.py                 # Modelado 3D del celular azul y la hoja de Solicitud de Empleo
+│   ├── build_house.py                 # Casa de 2 pisos, escalera, patio y manifiesto extendido
 │   ├── build_assets.py                # Orquesta generación de modelos y scene_manifest.json
-│   ├── rasterizer.c                   # Rasterizador C11 con Z-buffer y clipping near-plane para capturas locales
+│   ├── rasterizer.c                   # Rasterizador C11 con Z-buffer para capturas locales
 │   ├── render_preview.py              # Genera láminas PNG de inspección en renders/
-│   └── test_assets.py                 # Suite unittest (6 pruebas de GLB, manifiesto, marcas, SVG, Lua/TXT y Android)
+│   └── test_assets.py                 # Suite unittest (7 pruebas de GLB, WAV, manifiesto, marcas, SVG, Lua/TXT y Android)
 ├── renders/                           # Hojas visuales generadas por consola (spade_sheet, boxes_sheet, house_*)
 ├── src/                               # Solo Hello World web para mantener activo el entorno de previsualización
 │   ├── App.tsx

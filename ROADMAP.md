@@ -15,28 +15,31 @@ Este documento describe la evolución planificada del juego. **El juego se inten
 
 ---
 
-## v1.1 — Pulido visual, tipografía y experiencia de inicio (Próximo)
-- **Tipografía de mayor resolución:** reemplazar el mapa de bits `5×7` por una fuente rasterizada más nítida (atlas SDF o TTF embebido con licencia permisiva SIL OFL/Apache-2.0) para que `logo_pala.svg`, subtítulos y botones luzcan profesionales sin escalonado.
-- **Mejor encuadre en pantalla de título:** ajustar cámara y luz cálida del inicio para mostrar mejor la profundidad del pasillo y la puerta.
-- **Resaltado interactivo (outline / brillo suave):** indicar visualmente cuando el jugador mira o se acerca a una puerta, la caja del porche o la isla de cocina.
-- **Icono oficial del APK y splash:** agregar `mipmap-*` y `ic_launcher` vectorizado/PNG sin marcas registradas.
-- **Feedback táctil y vibración:** pulso háptico opcional al tocar la puerta, abrir la caja y en el susto de la pala.
+## v1.1 — Casa de 2 pisos, audio WAV, controles y optimización (Completado)
+- **Casa de 2 pisos + patio trasero:** dormitorio gamer con reloj `3:33 AM`, monitor en directo con el meme de la pala en el chat, escalera, sala con TV estática, cocina con isla y patio cercado.
+- **6 pantallas y filtros Vulkan 1.1:** calidad gráfica (`PATATA`..`MAX`), filtro fijo *Terror 3:33* y extras opcionales (VHS, Bloom, Visión Nocturna, Contraste cine).
+- **Botón exclusivo de linterna:** separado de `USAR` (`btn_flashlight.svg` / `btn_flashlight_off.svg`).
+- **Audio multicapa WAV:** `door_knock`, `scream`, `door_creak`, `light_switch`, `footstep`, `ambient_horror`, `phone_ring` y `power_out`.
+- **Optimización de rendimiento:** `poll_events` sin espera de 8 ms, UBO persistente, corte de luces lejanas en `mesh.frag`, gating de bloom/grano y preferencia `FIFO`.
 
 ---
 
-## v1.2 — Audio inmersivo y animaciones mejoradas
-- **Nuevos efectos procedurales:** pasos sobre madera vs. cerámica de cocina, crujido de puerta, roce de cartón al recoger/apoyar la caja y sonido de apertura de solapas.
-- **Animación de solapas abriéndose:** transición suave entre `box_closed.glb` y `box_open.glb` en lugar de un intercambio instantáneo.
-- **Secuencia de susto mejorada:** pequeño zoom de FOV + leve rotación de cámara hacia la pala antes de retroceder.
-- **Ambiente de hogar:** leve sonido ambiental de mañana (viento suave cuando la puerta principal queda abierta).
+## v1.2 — La llamada de la pala, apagón y persecución (Completado)
+- **Zoom dramático al abrir la caja** (~2,4 s enfocado en la pala antes del retroceso).
+- **Celular 3D azul cobalto (`phone.glb`):** sin marcas registradas, con cámara dual vertical, huella circular y notch en gota; suena bajo la almohada mostrando la llamada entrante estática de «La Pala».
+- **Sin linterna tras el susto:** el celular se queda apagado hasta colgar la llamada, obligando a caminar en la oscuridad.
+- **Horda de palas y portazo:** al recordar cerrar la puerta principal aparecen 4 palas acercándose en el jardín y se ejecuta la animación de portazo.
+- **Apagón total y persecución:** se va la luz y una hoja PNG de **Solicitud de Empleo (`job_app.glb`)** se mete por la ventana para perseguirte.
+- **Correr, barra de energía y finales:** botón mantener para correr (`btn_run`), barra de `stamina` y 2 finales (atrapado / escapado por ventana) con reinicio.
 
 ---
 
-## v1.3 — Más contenido en la casa y guías del meme
-- **Interacciones extra en paseo libre:** cerrar (al fin) la puerta principal con un diálogo cómico, examinar muebles de la cocina/dormitorio, volver a mirar la pala (con reacciones distintas en `es_dialogues.txt`).
-- **Easter eggs del meme:** hoja impresa dentro de la caja (estilo «solicitud de empleo / currículum ficticio» genérico sin marcas), reloj marcando la hora de entrada laboral y nota en el refrigerador.
-- **Localización sencilla:** soporte para alternar variantes de español (rioplatense, neutro, etc.) editando archivos `.txt` adicionales en `assets/ui/texts/`.
-- **Selector de calidad gráfica (Ajustes):** sombras simples / resolución interna dinámica para teléfonos modestos con Vulkan 1.1.
+## v1.3 — Pulido visual, tipografía y feedback táctil (Próximo)
+- **Tipografía de mayor resolución:** reemplazar el mapa de bits `5×7` por una fuente rasterizada más nítida (atlas SDF o TTF embebido con licencia permisiva SIL OFL/Apache-2.0).
+- **Icono oficial del APK y splash:** agregar `mipmap-*` y `ic_launcher` sin marcas registradas.
+- **Feedback táctil y vibración:** pulso háptico opcional al tocar la puerta, abrir la caja, vibración real cuando suena el celular y en el susto final.
+- **Animación de solapas y ventanas:** apertura física animada de las hojas de ventana al escapar y transición suave de solapas en `box_closed` → `box_open`.
+- **Botones de diagnóstico y localización extra:** variantes regionales de `.txt` (rioplatense, neutro, etc.).
 
 ---
 

@@ -637,10 +637,14 @@ fn create_swapchain_bundle(
         surface_loader.get_physical_device_surface_present_modes(physical_device, surface_khr)
     }
     .unwrap_or_else(|_| vec![vk::PresentModeKHR::FIFO]);
-    let present_mode = if present_modes.contains(&vk::PresentModeKHR::MAILBOX) {
+    // FIFO garantiza sincronización suave con el refresco de pantalla móvil sin
+    // sobrecalentar la GPU ni provocar throttling térmico como MAILBOX sin tope.
+    let present_mode = if present_modes.contains(&vk::PresentModeKHR::FIFO) {
+        vk::PresentModeKHR::FIFO
+    } else if present_modes.contains(&vk::PresentModeKHR::MAILBOX) {
         vk::PresentModeKHR::MAILBOX
     } else {
-        vk::PresentModeKHR::FIFO
+        present_modes.first().copied().unwrap_or(vk::PresentModeKHR::FIFO)
     };
 
     let composite_alpha = [

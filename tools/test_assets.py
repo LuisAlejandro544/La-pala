@@ -34,6 +34,8 @@ class TestGeneratedAssets(unittest.TestCase):
             "spade.glb",
             "box_closed.glb",
             "box_open.glb",
+            "phone.glb",
+            "job_app.glb",
             "door_bedroom.glb",
             "door_front.glb",
             "door_patio.glb",
@@ -58,6 +60,12 @@ class TestGeneratedAssets(unittest.TestCase):
         self.assertGreater(m["props"]["box_porch"]["position"][2], 4.8)
         self.assertIn("clock_333", m["props"])
         self.assertEqual(m["props"]["clock_333"]["time_text"], "3:33 AM")
+        self.assertIn("phone_spot", m["props"])
+        self.assertIn("escape_windows", m["props"])
+        self.assertGreaterEqual(len(m["props"]["escape_windows"]), 2)
+        self.assertIn("shovel_horde", m["props"])
+        self.assertGreaterEqual(len(m["props"]["shovel_horde"]), 3)
+        self.assertIn("job_app_spawn", m["props"])
         self.assertGreaterEqual(len(m["switches"]), 6)
         self.assertGreaterEqual(len(m["lights"]), 10)
         self.assertGreaterEqual(len(m["walk_surfaces"]), 3)
@@ -72,6 +80,8 @@ class TestGeneratedAssets(unittest.TestCase):
             "light_switch.wav",
             "footstep.wav",
             "ambient_horror.wav",
+            "phone_ring.wav",
+            "power_out.wav",
         ]
         for name in expected:
             path = os.path.join(audio_dir, name)

@@ -97,6 +97,14 @@ pub struct PropsManifest {
     pub spade_reveal: SpadeRevealSpec,
     #[serde(default)]
     pub gaming_pc: Option<DropSpot>,
+    #[serde(default)]
+    pub phone_spot: Option<PhoneSpot>,
+    #[serde(default)]
+    pub escape_windows: Vec<EscapeWindowSpec>,
+    #[serde(default)]
+    pub shovel_horde: Vec<ShovelHordeEntry>,
+    #[serde(default)]
+    pub job_app_spawn: Option<DropSpot>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -108,6 +116,41 @@ pub struct PropSpot {
 #[derive(Debug, Clone, Deserialize)]
 pub struct DropSpot {
     pub position: [f32; 3],
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PhoneSpot {
+    pub position: [f32; 3],
+    #[serde(default = "default_phone_radius")]
+    pub interact_radius: f32,
+}
+
+fn default_phone_radius() -> f32 {
+    2.05
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct EscapeWindowSpec {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    pub position: [f32; 3],
+    #[serde(default)]
+    pub glass_pos: [f32; 3],
+    #[serde(default = "default_window_radius")]
+    pub radius: f32,
+}
+
+fn default_window_radius() -> f32 {
+    2.05
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ShovelHordeEntry {
+    pub start: [f32; 3],
+    pub end: [f32; 3],
+    #[serde(default)]
+    pub yaw_deg: f32,
 }
 
 #[derive(Debug, Clone, Deserialize)]

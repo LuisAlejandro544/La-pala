@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from build_boxes import build_box_closed, build_box_open
 from build_house import build_door, build_house
+from build_phone import build_job_app, build_phone
 from build_spade import build_spade
 from textures import generate_all_textures
 
@@ -25,17 +26,17 @@ def main() -> None:
     models_dir = os.path.join(ROOT, "assets", "models")
     os.makedirs(models_dir, exist_ok=True)
 
-    print("[1/5] Generando texturas PBR procedurales...")
+    print("[1/6] Generando texturas PBR procedurales...")
     tex = generate_all_textures(tex_dir)
     print(f"      {len(tex)} texturas escritas en {tex_dir}")
 
-    print("[2/5] Generando modelo 3D: Pala (sin marcas comerciales)...")
+    print("[2/6] Generando modelo 3D: Pala (sin marcas comerciales)...")
     spade = build_spade(tex)
     spade.export_glb(models_dir, "spade")
     spade.export_obj(models_dir, "spade")
     print("      spade:", spade.stats(), "bounds:", spade.bounds())
 
-    print("[3/5] Generando modelos 3D: Caja cerrada y Caja abierta...")
+    print("[3/6] Generando modelos 3D: Caja cerrada y Caja abierta...")
     box_closed = build_box_closed(tex)
     box_closed.export_glb(models_dir, "box_closed")
     box_closed.export_obj(models_dir, "box_closed")
@@ -46,7 +47,18 @@ def main() -> None:
     box_open.export_obj(models_dir, "box_open")
     print("      box_open:", box_open.stats(), "bounds:", box_open.bounds())
 
-    print("[4/5] Generando puertas móviles (dormitorio, principal y patio)...")
+    print("[4/6] Generando celular azul 3D y hoja de Solicitud de Empleo...")
+    phone = build_phone(tex)
+    phone.export_glb(models_dir, "phone")
+    phone.export_obj(models_dir, "phone")
+    print("      phone:", phone.stats(), "bounds:", phone.bounds())
+
+    job_app = build_job_app(tex)
+    job_app.export_glb(models_dir, "job_app")
+    job_app.export_obj(models_dir, "job_app")
+    print("      job_app:", job_app.stats(), "bounds:", job_app.bounds())
+
+    print("[5/6] Generando puertas móviles (dormitorio, principal y patio)...")
     door_bed = build_door(tex, "puerta_dormitorio", width=0.92, height=2.12, dark=False)
     door_bed.export_glb(models_dir, "door_bedroom")
     door_bed.export_obj(models_dir, "door_bedroom")
@@ -59,7 +71,7 @@ def main() -> None:
     door_patio.export_glb(models_dir, "door_patio")
     door_patio.export_obj(models_dir, "door_patio")
 
-    print("[5/5] Generando casa completa y manifiesto de escena...")
+    print("[6/6] Generando casa completa y manifiesto de escena...")
     house_full, manifest = build_house(tex, include_ceiling=True)
     house_full.export_glb(models_dir, "house")
     house_full.export_obj(models_dir, "house")

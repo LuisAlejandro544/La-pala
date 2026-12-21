@@ -1,5 +1,6 @@
 # Instrucciones de control para pantalla táctil
 ctrl_move=Izquierda: Joystick circular para caminar y subir escaleras
 ctrl_look=Derecha: Desliza el dedo para girar la cámara
-ctrl_interact=USAR: Abre puertas, enciende interruptores e interactúa
-ctrl_flash=LUZ: Activa o apaga la linterna del celular
+ctrl_interact=USAR: Abre puertas, enciende interruptores, cuelga y abre ventanas
+ctrl_flash=LINTERNA: Botón exclusivo en pantalla (antes de la llamada de la pala)
+ctrl_run=CORRER: Mantén pulsado el botón azul; vigila tu barra de energía

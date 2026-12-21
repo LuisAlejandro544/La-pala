@@ -108,6 +108,13 @@ pub enum StoryStage {
     GoToKitchen,
     OpenBoxReveal,
     SpadeShock,
+    PhoneRinging,
+    HangUpCall,
+    CloseFrontDoor,
+    DoorCloseCutscene,
+    EscapeWindow,
+    CaughtByJob,
+    Escaped,
     FreeRoam,
 }
 
@@ -119,6 +126,12 @@ pub enum StoryEvent {
     BoxPlacedKitchen,
     BoxOpened,
     BackstepFinished,
+    PhonePickedUp,
+    CallHungUp,
+    FrontDoorSlamStarted,
+    DoorCutsceneFinished,
+    CaughtByJob,
+    WindowEscaped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +142,9 @@ pub enum InteractTarget {
     PorchBox,
     KitchenIslandDrop,
     KitchenBoxOpen,
+    BedroomPhone,
+    HangUpPhone,
+    EscapeWindow(usize),
     LightSwitch(usize),
     InspectSpade,
     InspectPc,
@@ -141,6 +157,8 @@ pub const PATIO_DOOR_POS: Vec3 = Vec3::new(-2.44, 0.0, -3.40);
 pub const PORCH_BOX_POS: Vec3 = Vec3::new(0.80, 0.0, 5.22);
 pub const KITCHEN_ISLAND_POS: Vec3 = Vec3::new(1.55, 0.0, -1.15);
 pub const GAMING_PC_POS: Vec3 = Vec3::new(-1.78, 3.0, -0.18);
+pub const PHONE_SPOT_POS: Vec3 = Vec3::new(-3.98, 3.50, 3.72);
+pub const JOB_APP_SPAWN_POS: Vec3 = Vec3::new(-4.25, 0.0, 0.55);
 
 #[derive(Debug, Clone)]
 pub struct StoryState {
@@ -149,6 +167,8 @@ pub struct StoryState {
     pub front_door_left_open: bool,
     pub spade_revealed: bool,
     pub backstep_triggered: bool,
+    pub phone_picked_up: bool,
+    pub power_out: bool,
 }
 
 impl Default for StoryState {
@@ -165,6 +185,8 @@ impl StoryState {
             front_door_left_open: false,
             spade_revealed: false,
             backstep_triggered: false,
+            phone_picked_up: false,
+            power_out: false,
         }
     }
 
@@ -190,7 +212,22 @@ impl StoryState {
                 self.backstep_triggered = true;
                 StoryStage::SpadeShock
             }
-            (StoryStage::SpadeShock, StoryEvent::BackstepFinished) => StoryStage::FreeRoam,
+            (StoryStage::SpadeShock, StoryEvent::BackstepFinished) => StoryStage::PhoneRinging,
+            (StoryStage::PhoneRinging, StoryEvent::PhonePickedUp) => {
+                self.phone_picked_up = true;
+                StoryStage::HangUpCall
+            }
+            (StoryStage::HangUpCall, StoryEvent::CallHungUp) => StoryStage::CloseFrontDoor,
+            (StoryStage::CloseFrontDoor, StoryEvent::FrontDoorSlamStarted) => {
+                self.front_door_left_open = false;
+                StoryStage::DoorCloseCutscene
+            }
+            (StoryStage::DoorCloseCutscene, StoryEvent::DoorCutsceneFinished) => {
+                self.power_out = true;
+                StoryStage::EscapeWindow
+            }
+            (StoryStage::EscapeWindow, StoryEvent::CaughtByJob) => StoryStage::CaughtByJob,
+            (StoryStage::EscapeWindow, StoryEvent::WindowEscaped) => StoryStage::Escaped,
             _ => return false,
         };
         self.stage = next;
@@ -211,7 +248,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn historia_completa_hasta_paseo_libre_deja_puerta_abierta_y_retrocede() {
+    fn historia_completa_con_llamada_apagon_y_escape() {
         let mut s = StoryState::new();
         assert!(s.apply_event(StoryEvent::BedroomDoorOpened));
         assert!(s.apply_event(StoryEvent::FrontDoorOpened));
@@ -224,7 +261,38 @@ mod tests {
         assert!(s.spade_revealed);
         assert!(s.backstep_triggered);
         assert!(s.apply_event(StoryEvent::BackstepFinished));
-        assert_eq!(s.stage, StoryStage::FreeRoam);
+        assert_eq!(s.stage, StoryStage::PhoneRinging);
+        assert!(s.apply_event(StoryEvent::PhonePickedUp));
+        assert!(s.phone_picked_up);
+        assert_eq!(s.stage, StoryStage::HangUpCall);
+        assert!(s.apply_event(StoryEvent::CallHungUp));
+        assert_eq!(s.stage, StoryStage::CloseFrontDoor);
+        assert!(s.apply_event(StoryEvent::FrontDoorSlamStarted));
+        assert!(!s.front_door_left_open);
+        assert_eq!(s.stage, StoryStage::DoorCloseCutscene);
+        assert!(s.apply_event(StoryEvent::DoorCutsceneFinished));
+        assert!(s.power_out);
+        assert_eq!(s.stage, StoryStage::EscapeWindow);
+        assert!(s.apply_event(StoryEvent::WindowEscaped));
+        assert_eq!(s.stage, StoryStage::Escaped);
+    }
+
+    #[test]
+    fn persecucion_puede_terminar_atrapado_por_la_solicitud() {
+        let mut s = StoryState::new();
+        s.apply_event(StoryEvent::BedroomDoorOpened);
+        s.apply_event(StoryEvent::FrontDoorOpened);
+        s.apply_event(StoryEvent::BoxPickedUp);
+        s.apply_event(StoryEvent::BoxPlacedKitchen);
+        s.apply_event(StoryEvent::BoxOpened);
+        s.apply_event(StoryEvent::BackstepFinished);
+        s.apply_event(StoryEvent::PhonePickedUp);
+        s.apply_event(StoryEvent::CallHungUp);
+        s.apply_event(StoryEvent::FrontDoorSlamStarted);
+        s.apply_event(StoryEvent::DoorCutsceneFinished);
+        assert!(s.apply_event(StoryEvent::CaughtByJob));
+        assert_eq!(s.stage, StoryStage::CaughtByJob);
+        assert!(!s.apply_event(StoryEvent::WindowEscaped));
     }
 
     #[test]

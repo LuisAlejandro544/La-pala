@@ -38,6 +38,7 @@ pub struct GameSimulation {
     pub sensitivity: f32,
     pub audio_enabled: bool,
     pub flashlight_on: bool,
+    pub flashlight_available: bool,
     pub quality: GraphicsQuality,
     pub filters: PostFilters,
     pub bedroom_door_open: bool,
@@ -48,6 +49,20 @@ pub struct GameSimulation {
     pub patio_door_yaw_deg: f32,
     pub switch_states: Vec<bool>,
     pub spade_reveal_progress: f32,
+    pub spade_zoom_timer: f32,
+    pub holding_phone: bool,
+    pub call_active: bool,
+    pub phone_ring_timer: f32,
+    pub door_close_timer: f32,
+    pub power_out: bool,
+    pub shovel_approach_progress: f32,
+    pub job_pos: Vec3,
+    pub job_active: bool,
+    pub stamina: f32,
+    pub running: bool,
+    pub exhausted: bool,
+    pub run_held: bool,
+    pub window_open: Option<usize>,
     pub scare_flash: f32,
     pub camera_fov_boost: f32,
     pub time_sec: f32,
@@ -65,6 +80,7 @@ pub struct GameSimulation {
     audio: Option<audio::AudioEngine>,
     joy_pointer: Option<i32>,
     look_pointer: Option<i32>,
+    run_pointer: Option<i32>,
     look_last: Vec2,
     slider_pointer: Option<i32>,
 }
@@ -92,6 +108,7 @@ impl GameSimulation {
             sensitivity: 1.0,
             audio_enabled: true,
             flashlight_on: true,
+            flashlight_available: true,
             quality: GraphicsQuality::Medio,
             filters: PostFilters::default(),
             bedroom_door_open: false,
@@ -102,6 +119,20 @@ impl GameSimulation {
             patio_door_yaw_deg: 0.0,
             switch_states: Vec::new(),
             spade_reveal_progress: 0.0,
+            spade_zoom_timer: 0.0,
+            holding_phone: false,
+            call_active: false,
+            phone_ring_timer: 0.3,
+            door_close_timer: 0.0,
+            power_out: false,
+            shovel_approach_progress: 0.0,
+            job_pos: state::JOB_APP_SPAWN_POS,
+            job_active: false,
+            stamina: 1.0,
+            running: false,
+            exhausted: false,
+            run_held: false,
+            window_open: None,
             scare_flash: 0.0,
             camera_fov_boost: 0.0,
             time_sec: 0.0,
@@ -119,6 +150,7 @@ impl GameSimulation {
             audio: audio::AudioEngine::try_new(),
             joy_pointer: None,
             look_pointer: None,
+            run_pointer: None,
             look_last: Vec2::ZERO,
             slider_pointer: None,
         }
@@ -174,7 +206,27 @@ impl GameSimulation {
         self.front_door_open = false;
         self.patio_door_open = false;
         self.flashlight_on = true;
+        self.flashlight_available = true;
         self.spade_reveal_progress = 0.0;
+        self.spade_zoom_timer = 0.0;
+        self.holding_phone = false;
+        self.call_active = false;
+        self.phone_ring_timer = 0.3;
+        self.door_close_timer = 0.0;
+        self.power_out = false;
+        self.shovel_approach_progress = 0.0;
+        self.job_pos = self
+            .manifest
+            .as_ref()
+            .and_then(|m| m.props.job_app_spawn.as_ref())
+            .map(|j| Vec3::from_array(j.position))
+            .unwrap_or(state::JOB_APP_SPAWN_POS);
+        self.job_active = false;
+        self.stamina = 1.0;
+        self.running = false;
+        self.exhausted = false;
+        self.run_held = false;
+        self.window_open = None;
         self.scare_flash = 0.0;
         self.camera_fov_boost = 0.0;
         self.backstep_timer = 0.0;
@@ -185,11 +237,16 @@ impl GameSimulation {
         self.joystick_offset = Vec2::ZERO;
         self.joy_pointer = None;
         self.look_pointer = None;
+        self.run_pointer = None;
         self.active_prompt = None;
+        self.pending_events.clear();
         self.screen = ScreenId::Hud;
     }
 
     pub fn is_switch_on(&self, id: &str) -> bool {
+        if self.power_out {
+            return false;
+        }
         let Some(m) = &self.manifest else {
             return false;
         };
@@ -201,12 +258,33 @@ impl GameSimulation {
     }
 
     pub fn is_visible(&self, cond: Option<&str>) -> bool {
+        let is_ending = matches!(self.story.stage, StoryStage::CaughtByJob | StoryStage::Escaped);
         match cond {
             None => true,
-            Some("can_interact") => self.active_prompt.is_some(),
+            Some("can_interact") => {
+                self.active_prompt.is_some()
+                    && !is_ending
+                    && self.story.stage != StoryStage::DoorCloseCutscene
+            }
             Some("carrying_box") => self.story.carrying_box,
             Some("spade_shock") => self.story.stage == StoryStage::SpadeShock,
-            Some("has_dialogue") => self.dialogue_timer > 0.0,
+            Some("has_dialogue") => self.dialogue_timer > 0.0 && !is_ending,
+            Some("flashlight_available") => self.flashlight_available && !is_ending,
+            Some("can_run") => {
+                !is_ending
+                    && !matches!(
+                        self.story.stage,
+                        StoryStage::DoorCloseCutscene | StoryStage::HangUpCall | StoryStage::SpadeShock
+                    )
+            }
+            Some("show_stamina") => {
+                !is_ending
+                    && (self.stamina < 0.99
+                        || self.running
+                        || self.story.stage == StoryStage::EscapeWindow)
+            }
+            Some("is_ending") => is_ending,
+            Some("not_ending") => !is_ending,
             _ => true,
         }
     }
@@ -228,6 +306,9 @@ impl GameSimulation {
                 self.joystick_offset = Vec2::ZERO;
                 self.joy_pointer = None;
                 self.look_pointer = None;
+                self.run_pointer = None;
+                self.run_held = false;
+                self.running = false;
             }
             "resume_game" => {
                 self.screen = ScreenId::Hud;
@@ -260,6 +341,9 @@ impl GameSimulation {
                 self.joystick_offset = Vec2::ZERO;
                 self.joy_pointer = None;
                 self.look_pointer = None;
+                self.run_pointer = None;
+                self.run_held = false;
+                self.running = false;
             }
             "toggle_audio" => {
                 self.audio_enabled = !self.audio_enabled;
@@ -268,12 +352,21 @@ impl GameSimulation {
                 }
             }
             "toggle_flashlight" => {
+                if !self.flashlight_available {
+                    self.flashlight_on = false;
+                    self.custom_dialogue_key = Some("dlg_no_flashlight".to_string());
+                    self.dialogue_timer = 2.6;
+                    return;
+                }
                 self.flashlight_on = !self.flashlight_on;
                 if self.audio_enabled {
                     if let Some(a) = &self.audio {
                         a.play_light_switch();
                     }
                 }
+            }
+            "hold_run" => {
+                // Controlado por eventos Down/Up en handle_android_input
             }
             "cycle_quality" => {
                 self.quality = self.quality.next();
@@ -331,7 +424,7 @@ impl GameSimulation {
                 (-90.0, 5.0, 0.0, 102.0, 0.0, -98.0)
             };
 
-        let lerp_t = (dt * 4.2).min(1.0);
+        let lerp_t = (dt * if self.story.stage == StoryStage::DoorCloseCutscene { 9.0 } else { 4.2 }).min(1.0);
         self.bedroom_door_yaw_deg +=
             ((if self.bedroom_door_open { bed_open } else { bed_closed }) - self.bedroom_door_yaw_deg) * lerp_t;
         self.front_door_yaw_deg +=
@@ -344,6 +437,12 @@ impl GameSimulation {
         }
 
         if self.screen != ScreenId::Hud {
+            return emitted;
+        }
+
+        if matches!(self.story.stage, StoryStage::CaughtByJob | StoryStage::Escaped) {
+            self.running = false;
+            self.active_prompt = None;
             return emitted;
         }
 
@@ -375,35 +474,135 @@ impl GameSimulation {
             }
         }
 
-        // Secuencia automática de susto: retrocede unos pasos al ver LA PALA
-        if self.story.stage == StoryStage::SpadeShock && self.backstep_timer > 0.0 {
-            let step_speed = 1.35;
-            let proposed = self.player_pos + self.backstep_dir * (step_speed * dt);
-            let mut next =
-                physics::resolve_horizontal(proposed, self.player_radius, &self.colliders);
-            if let Some(m) = &self.manifest {
-                next.y = physics::sample_floor_height(next, &m.walk_surfaces);
+        // Timbre del celular bajo la almohada durante PhoneRinging
+        if self.story.stage == StoryStage::PhoneRinging {
+            self.phone_ring_timer -= dt;
+            if self.phone_ring_timer <= 0.0 {
+                if self.audio_enabled {
+                    if let Some(a) = &self.audio {
+                        let phone_pos = self
+                            .manifest
+                            .as_ref()
+                            .and_then(|m| m.props.phone_spot.as_ref())
+                            .map(|p| Vec3::from_array(p.position))
+                            .unwrap_or(state::PHONE_SPOT_POS);
+                        let dist = self.player_pos.distance(phone_pos);
+                        let vol = (1.0 / (1.0 + dist * 0.12)).clamp(0.32, 1.0);
+                        a.play_phone_ring(vol);
+                    }
+                }
+                self.phone_ring_timer = 2.3;
             }
-            self.player_pos = next;
-            self.backstep_timer = (self.backstep_timer - dt).max(0.0);
-            if self.backstep_timer == 0.0 {
+        }
+
+        // Zoom dramático al abrir la caja + retroceso al final -> pasa a PhoneRinging (sin linterna)
+        if self.story.stage == StoryStage::SpadeShock {
+            self.spade_zoom_timer = (self.spade_zoom_timer - dt).max(0.0);
+            if self.spade_zoom_timer <= 1.0 && self.backstep_timer > 0.0 {
+                let step_speed = 1.15;
+                let proposed = self.player_pos + self.backstep_dir * (step_speed * dt);
+                let mut next =
+                    physics::resolve_horizontal(proposed, self.player_radius, &self.colliders);
+                if let Some(m) = &self.manifest {
+                    next.y = physics::sample_floor_height(next, &m.walk_surfaces);
+                }
+                self.player_pos = next;
+                self.backstep_timer = (self.backstep_timer - dt).max(0.0);
+            }
+            if self.spade_zoom_timer == 0.0 {
                 let ev = StoryEvent::BackstepFinished;
                 self.story.apply_event(ev);
-                self.dialogue_timer = 6.0;
+                self.flashlight_on = false;
+                self.flashlight_available = false;
+                self.phone_ring_timer = 0.25;
+                self.dialogue_timer = 8.0;
+                self.custom_dialogue_key = None;
+                emitted.push(ev);
+            }
+            self.active_prompt = None;
+            return emitted;
+        }
+
+        // Avance siniestro de las palas afuera al recordar la puerta abierta
+        if self.story.stage == StoryStage::CloseFrontDoor {
+            let door_pos = self
+                .manifest
+                .as_ref()
+                .map(|m| Vec3::from_array(m.doors.front.hinge))
+                .unwrap_or(state::FRONT_DOOR_POS);
+            let near_boost = if self.player_pos.distance(door_pos) < 5.0 { 0.22 } else { 0.07 };
+            self.shovel_approach_progress = (self.shovel_approach_progress + dt * near_boost).min(0.86);
+        }
+
+        // Cinemática de portazo ante las palas -> apagón total + persecución de la solicitud de empleo
+        if self.story.stage == StoryStage::DoorCloseCutscene {
+            self.shovel_approach_progress = (self.shovel_approach_progress + dt * 0.65).min(1.0);
+            self.door_close_timer = (self.door_close_timer - dt).max(0.0);
+            self.active_prompt = None;
+            if self.door_close_timer == 0.0 {
+                self.power_out = true;
+                for st in &mut self.switch_states {
+                    *st = false;
+                }
+                self.job_pos = self
+                    .manifest
+                    .as_ref()
+                    .and_then(|m| m.props.job_app_spawn.as_ref())
+                    .map(|j| Vec3::from_array(j.position))
+                    .unwrap_or(state::JOB_APP_SPAWN_POS);
+                self.job_active = true;
+                self.scare_flash = 0.85;
+                if self.audio_enabled {
+                    if let Some(a) = &self.audio {
+                        a.play_power_out();
+                    }
+                }
+                let ev = StoryEvent::DoorCutsceneFinished;
+                self.story.apply_event(ev);
+                self.dialogue_timer = 8.0;
                 self.custom_dialogue_key = None;
                 emitted.push(ev);
             }
             return emitted;
         }
 
-        // Movimiento manual del jugador + escalera / altura de piso
+        // Mientras mira la llamada entrante de La Pala, se concentra en colgar
+        if self.story.stage == StoryStage::HangUpCall {
+            self.running = false;
+            self.active_prompt = Some(InteractTarget::HangUpPhone);
+            return emitted;
+        }
+
+        // Movimiento manual del jugador + correr + energía/stamina + escalera / altura de piso
         let yaw_rad = self.player_yaw_deg.to_radians();
         let forward = Vec3::new(yaw_rad.sin(), 0.0, yaw_rad.cos());
         let right = Vec3::new(-yaw_rad.cos(), 0.0, yaw_rad.sin());
         let wish = forward * self.move_input.y + right * self.move_input.x;
-        if wish.length_squared() > 0.001 {
+        let is_moving = wish.length_squared() > 0.001;
+
+        if self.run_held && is_moving && !self.exhausted {
+            self.running = true;
+            self.stamina = (self.stamina - dt * 0.28).max(0.0);
+            if self.stamina <= 0.001 {
+                self.exhausted = true;
+                self.running = false;
+            }
+        } else {
+            self.running = false;
+            self.stamina = (self.stamina + dt * 0.18).min(1.0);
+            if self.exhausted && self.stamina >= 0.25 {
+                self.exhausted = false;
+            }
+        }
+
+        if is_moving {
+            let speed = if self.running {
+                self.walk_speed * 1.75
+            } else {
+                self.walk_speed
+            };
             let proposed =
-                self.player_pos + wish.clamp_length_max(1.0) * (self.walk_speed * dt);
+                self.player_pos + wish.clamp_length_max(1.0) * (speed * dt);
             let mut next =
                 physics::resolve_horizontal(proposed, self.player_radius, &self.colliders);
             if let Some(m) = &self.manifest {
@@ -412,18 +611,56 @@ impl GameSimulation {
             }
             self.player_pos = next;
 
-            // Pasos reales suaves al caminar
+            // Pasos reales suaves al caminar o más rápidos al correr
             if self.audio_enabled {
                 self.footstep_timer -= dt;
                 if self.footstep_timer <= 0.0 {
                     if let Some(a) = &self.audio {
                         a.play_footstep();
                     }
-                    self.footstep_timer = 0.46;
+                    self.footstep_timer = if self.running { 0.27 } else { 0.46 };
                 }
             }
         } else {
             self.footstep_timer = 0.12;
+        }
+
+        // Persecución del PNG flotante de la solicitud de empleo durante EscapeWindow
+        if self.story.stage == StoryStage::EscapeWindow && self.job_active {
+            let to_player = Vec3::new(
+                self.player_pos.x - self.job_pos.x,
+                0.0,
+                self.player_pos.z - self.job_pos.z,
+            );
+            let horiz_dist = to_player.length();
+            if horiz_dist > 0.05 {
+                let chase_speed = 2.65;
+                let dir = to_player / horiz_dist;
+                self.job_pos.x += dir.x * chase_speed * dt;
+                self.job_pos.z += dir.z * chase_speed * dt;
+            }
+            // Flota suavemente hacia el piso del jugador (puede perseguir arriba y abajo)
+            self.job_pos.y += (self.player_pos.y - self.job_pos.y) * (dt * 1.15).min(1.0);
+
+            if horiz_dist < 0.85 && (self.job_pos.y - self.player_pos.y).abs() < 1.15 {
+                self.job_active = false;
+                self.running = false;
+                self.run_held = false;
+                self.run_pointer = None;
+                self.scare_flash = 1.0;
+                if self.audio_enabled {
+                    if let Some(a) = &self.audio {
+                        a.play_spade_scream();
+                    }
+                }
+                let ev = StoryEvent::CaughtByJob;
+                self.story.apply_event(ev);
+                self.dialogue_timer = 8.0;
+                self.custom_dialogue_key = None;
+                emitted.push(ev);
+                self.active_prompt = None;
+                return emitted;
+            }
         }
 
         self.active_prompt = self.compute_nearest_interaction();
@@ -487,6 +724,57 @@ impl GameSimulation {
             StoryStage::OpenBoxReveal => {
                 consider(state::StoryState::dist3_sq(p, island_pos) - 0.20, 2.25, InteractTarget::KitchenBoxOpen);
             }
+            StoryStage::PhoneRinging => {
+                let (phone_pos, phone_r) = self
+                    .manifest
+                    .as_ref()
+                    .and_then(|m| m.props.phone_spot.as_ref())
+                    .map(|ps| (Vec3::from_array(ps.position), ps.interact_radius))
+                    .unwrap_or((state::PHONE_SPOT_POS, 2.05));
+                consider(state::StoryState::dist3_sq(p, phone_pos) - 0.35, phone_r + 0.35, InteractTarget::BedroomPhone);
+            }
+            StoryStage::HangUpCall => {
+                return Some(InteractTarget::HangUpPhone);
+            }
+            StoryStage::CloseFrontDoor => {
+                consider(state::StoryState::dist3_sq(p, front_pos) - 0.35, 2.40, InteractTarget::FrontDoor);
+            }
+            StoryStage::EscapeWindow => {
+                if let Some(m) = &self.manifest {
+                    if !m.props.escape_windows.is_empty() {
+                        for (idx, win) in m.props.escape_windows.iter().enumerate() {
+                            let wp = Vec3::from_array(win.position);
+                            consider(
+                                state::StoryState::dist3_sq(p, wp) - 0.35,
+                                win.radius + 0.25,
+                                InteractTarget::EscapeWindow(idx),
+                            );
+                        }
+                    } else {
+                        consider(
+                            state::StoryState::dist3_sq(p, Vec3::new(-4.35, 1.25, 0.65)) - 0.35,
+                            2.25,
+                            InteractTarget::EscapeWindow(0),
+                        );
+                        consider(
+                            state::StoryState::dist3_sq(p, Vec3::new(-4.35, 4.25, 1.65)) - 0.35,
+                            2.25,
+                            InteractTarget::EscapeWindow(1),
+                        );
+                    }
+                } else {
+                    consider(
+                        state::StoryState::dist3_sq(p, Vec3::new(-4.35, 1.25, 0.65)) - 0.35,
+                        2.25,
+                        InteractTarget::EscapeWindow(0),
+                    );
+                    consider(
+                        state::StoryState::dist3_sq(p, Vec3::new(-4.35, 4.25, 1.65)) - 0.35,
+                        2.25,
+                        InteractTarget::EscapeWindow(1),
+                    );
+                }
+            }
             StoryStage::FreeRoam => {
                 consider(state::StoryState::dist3_sq(p, bed_pos), 1.95, InteractTarget::BedroomDoor);
                 consider(state::StoryState::dist3_sq(p, front_pos), 2.00, InteractTarget::FrontDoor);
@@ -520,6 +808,16 @@ impl GameSimulation {
         let target = self.active_prompt?;
         match target {
             InteractTarget::LightSwitch(idx) => {
+                if self.power_out {
+                    self.custom_dialogue_key = Some("dlg_power_out".to_string());
+                    self.dialogue_timer = 2.8;
+                    if self.audio_enabled {
+                        if let Some(a) = &self.audio {
+                            a.play_light_switch();
+                        }
+                    }
+                    return None;
+                }
                 if let Some(st) = self.switch_states.get_mut(idx) {
                     *st = !*st;
                     self.custom_dialogue_key = Some(
@@ -556,7 +854,7 @@ impl GameSimulation {
                 return None;
             }
             InteractTarget::BedroomDoor => {
-                if self.story.stage == StoryStage::FreeRoam {
+                if self.story.stage == StoryStage::FreeRoam || self.story.stage == StoryStage::EscapeWindow {
                     self.bedroom_door_open = !self.bedroom_door_open;
                     if self.audio_enabled {
                         if let Some(a) = &self.audio {
@@ -579,6 +877,23 @@ impl GameSimulation {
                 return None;
             }
             InteractTarget::FrontDoor => {
+                if self.story.stage == StoryStage::CloseFrontDoor {
+                    self.front_door_open = false;
+                    self.door_close_timer = 1.9;
+                    self.shovel_approach_progress = self.shovel_approach_progress.max(0.45);
+                    if self.audio_enabled {
+                        if let Some(a) = &self.audio {
+                            a.play_door_creak();
+                            a.play_spade_scream();
+                        }
+                    }
+                    if self.story.apply_event(StoryEvent::FrontDoorSlamStarted) {
+                        self.custom_dialogue_key = None;
+                        self.dialogue_timer = 3.0;
+                        return Some(StoryEvent::FrontDoorSlamStarted);
+                    }
+                    return None;
+                }
                 if self.story.stage == StoryStage::FreeRoam {
                     self.front_door_open = !self.front_door_open;
                     if self.audio_enabled {
@@ -629,9 +944,10 @@ impl GameSimulation {
                 } else {
                     Vec3::new(-1.0, 0.0, 0.0)
                 };
-                self.backstep_timer = 0.95;
+                self.spade_zoom_timer = 2.4;
+                self.backstep_timer = 1.0;
                 self.scare_flash = 1.0;
-                self.camera_fov_boost = 14.0;
+                self.camera_fov_boost = 0.0;
                 if self.audio_enabled {
                     if let Some(a) = &self.audio {
                         a.play_spade_scream();
@@ -641,6 +957,59 @@ impl GameSimulation {
                     self.custom_dialogue_key = None;
                     self.dialogue_timer = 6.0;
                     return Some(StoryEvent::BoxOpened);
+                }
+                return None;
+            }
+            InteractTarget::BedroomPhone => {
+                self.holding_phone = true;
+                self.call_active = true;
+                self.flashlight_on = false;
+                self.flashlight_available = false;
+                self.move_input = Vec2::ZERO;
+                self.joystick_offset = Vec2::ZERO;
+                self.joy_pointer = None;
+                self.running = false;
+                self.run_held = false;
+                self.run_pointer = None;
+                if self.story.apply_event(StoryEvent::PhonePickedUp) {
+                    self.custom_dialogue_key = None;
+                    self.dialogue_timer = 7.0;
+                    return Some(StoryEvent::PhonePickedUp);
+                }
+                return None;
+            }
+            InteractTarget::HangUpPhone => {
+                self.call_active = false;
+                self.flashlight_on = false;
+                self.flashlight_available = false;
+                self.shovel_approach_progress = 0.15;
+                if self.audio_enabled {
+                    if let Some(a) = &self.audio {
+                        a.play_light_switch();
+                    }
+                }
+                if self.story.apply_event(StoryEvent::CallHungUp) {
+                    self.custom_dialogue_key = None;
+                    self.dialogue_timer = 7.0;
+                    return Some(StoryEvent::CallHungUp);
+                }
+                return None;
+            }
+            InteractTarget::EscapeWindow(idx) => {
+                self.window_open = Some(idx);
+                self.job_active = false;
+                self.running = false;
+                self.run_held = false;
+                self.run_pointer = None;
+                if self.audio_enabled {
+                    if let Some(a) = &self.audio {
+                        a.play_door_creak();
+                    }
+                }
+                if self.story.apply_event(StoryEvent::WindowEscaped) {
+                    self.custom_dialogue_key = None;
+                    self.dialogue_timer = 8.0;
+                    return Some(StoryEvent::WindowEscaped);
                 }
                 return None;
             }
@@ -677,6 +1046,9 @@ impl GameSimulation {
                     if action_name == "set_sensitivity" {
                         self.slider_pointer = Some(pid);
                         self.update_sensitivity_slider(ui, nx);
+                    } else if action_name == "hold_run" {
+                        self.run_pointer = Some(pid);
+                        self.run_held = true;
                     } else {
                         self.execute_action(&action_name);
                     }
@@ -726,6 +1098,10 @@ impl GameSimulation {
                 }
                 if pid.is_none() || self.look_pointer == pid {
                     self.look_pointer = None;
+                }
+                if pid.is_none() || self.run_pointer == pid {
+                    self.run_pointer = None;
+                    self.run_held = false;
                 }
                 if pid.is_none() || self.slider_pointer == pid {
                     self.slider_pointer = None;
@@ -777,6 +1153,8 @@ impl GameSimulation {
                 let svg_aspect = el
                     .svg
                     .as_deref()
+                    .or(el.svg_on.as_deref())
+                    .or(el.svg_off.as_deref())
                     .and_then(|s| ui.svg_textures.get(&crate::lua_ui::normalize_asset_key(s)))
                     .map(|t| (t.width.max(1) as f32) / (t.height.max(1) as f32))
                     .unwrap_or(1.0);

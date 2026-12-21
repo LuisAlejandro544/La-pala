@@ -1,0 +1,9 @@
+# Materiales generados para solicitud_empleo
+
+newmtl job_app_mat
+Kd 0.8000 0.8000 0.8000
+Ks 0.1400 0.1400 0.1400
+Ns 81.0
+d 1.0000
+map_Kd ../textures/job_app.png
+

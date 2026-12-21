@@ -85,8 +85,8 @@ void main() {
         col = max(col + (col - blur) * sharpAmt, vec3(0.0));
     }
 
-    // Bloom para reloj rojo 3:33, tiras RGB del PC gamer, TV estática y bombillas
-    if (useBloom) {
+    // Bloom para reloj rojo 3:33, tiras RGB del PC gamer, TV estática y bombillas (se omite en PATATA)
+    if (useBloom && qLevel >= 1.0) {
         col += sampleBloom(uv, texel, qLevel) * 1.15;
     }
 
@@ -103,9 +103,11 @@ void main() {
     float vig = 1.0 - smoothstep(0.45 - breath, 1.48, dot(centered * vec2(0.86, 1.04), centered * vec2(0.86, 1.04)));
     col *= mix(0.26, 1.0, vig);
 
-    // Grano sutil de película oscura (presente siempre para atmósfera de terror)
-    float baseGrain = (hash12(uv * pp.screenSize.zw + fract(t * 13.7)) - 0.5) * 0.022;
-    col = max(col + baseGrain, vec3(0.0));
+    // Grano sutil de película oscura (se omite en modo PATATA para mayor fluidez)
+    if (qLevel >= 1.0) {
+        float baseGrain = (hash12(uv * pp.screenSize.zw + fract(t * 13.7)) - 0.5) * 0.022;
+        col = max(col + baseGrain, vec3(0.0));
+    }
 
     // === FILTROS EXTRA OPCIONALES ===
     if (useNv) {

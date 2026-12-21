@@ -62,6 +62,11 @@ void main() {
         }
         vec3 Lvec = uScene.lightPos[i].xyz - inWorldPos;
         float d2 = max(dot(Lvec, Lvec), 0.01);
+        // Descarta luces lejanas sin aporte visible para reducir costo en GPU móvil
+        float maxD2 = intensity * 42.0;
+        if (d2 > maxD2) {
+            continue;
+        }
         float dist = sqrt(d2);
         vec3 L = Lvec / dist;
         float ndl = max(dot(N, L), 0.0);

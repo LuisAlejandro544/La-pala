@@ -5,7 +5,7 @@ Punto de entrada rápido si eres una IA ayudando a continuar o mejorar **El Golp
 ## Qué es este proyecto
 Un juego móvil 3D para Android (`arm64-v8a`, **Vulkan 1.1 estricto**) basado en el meme viral **«agarrar la pala»**. El motor propio está hecho en **Rust 1.100.1**, con diseño y guión en **Lua 5.5.1 + SVG 2 + `.txt`**, modelos 3D generados por **Python**, y compilación del APK vía **GitHub Actions** (**Gradle `9.9.4` / AGP `9.5.0`**).
 
-**Objetivo actual:** la versión `1.0.0` ya abre, renderiza en horizontal y es jugable en Android. **El juego se intentará mejorar progresivamente** (ver [`ROADMAP.md`](ROADMAP.md)).
+**Objetivo actual:** la versión `1.2` ya incluye casa de 2 pisos con directo en la PC gamer, botón exclusivo de linterna, optimizaciones Vulkan 1.1, zoom al abrir la caja, celular 3D azul con llamada entrante de «La Pala», horda de palas afuera, portazo, apagón, persecución del PNG de Solicitud de Empleo, botón de correr con barra de energía y finales con reinicio. **El juego se seguirá mejorando progresivamente** (ver [`ROADMAP.md`](ROADMAP.md)).
 
 ## Orden de lectura recomendado
 1. **[`AGENTS.md`](AGENTS.md)** — reglas obligatorias (64 bits, Vulkan 1.1, cero marcas, licencias permisivas, CI).

@@ -38,22 +38,24 @@ La estructura narrativa del juego sigue exactamente el ritmo cómico de un *jump
 
 | Momento en el juego | Recurso del meme / comedia |
 | --- | --- |
-| **1. Despertar con golpes (*toc, toc, toc*)** | Interrumpe el descanso seguro en el dormitorio; genera intriga tipo juego de suspenso. |
+| **1. Despertar a las 3:33 AM (youtuber)** | El protagonista está en directo en su PC gamer; el chat le manda el meme de *«¡Ey máquina, ¿no pensás agarrarme?!»* justo cuando tocan la puerta. |
 | **2. Abrir la puerta principal vacía** | Tropo clásico de thriller («no hay nadie... solo un paquete»). |
-| **3. Recoger la caja y olvidar cerrar la puerta** | Humor cotidiano y descuido humano que aumenta la sensación de «algo raro va a pasar». |
+| **3. Recoger la caja y olvidar cerrar la puerta** | Humor cotidiano y descuido humano que luego pasa factura. |
 | **4. Llevarla a la cocina y abrirla** | Retrasa el remate (*build-up*) para maximizar el contraste. |
-| **5. ¡Es una pala! + retroceso automático** | El *jumpscare* cómico: aparece la pala inclinada con acorde dramático disonante y el personaje **retrocede involuntariamente del susto**. |
-| **6. Paseo libre** | Libera al jugador para explorar la casa con la puerta principal abierta y la pala presente como amenaza humorística silenciosa. |
+| **5. ¡Es una pala! + zoom + retroceso** | El *jumpscare* cómico con zoom dramático (~2,4 s), grito y retroceso automático. |
+| **6. Llamada entrante de «La Pala»** | Su celular 3D suena bajo la almohada sin linterna; en pantalla aparece la foto estática de la pala llamándolo. |
+| **7. Palas afuera + portazo + apagón** | Al recordar la puerta abierta y cerrarla de golpe, se ven 4 palas acercándose y se corta la luz en toda la casa. |
+| **8. Persecución de la Solicitud de Empleo** | Una hoja PNG de *Job Application* entra por la ventana; debes correr con tu barra de energía y escapar por una ventana antes de que te «contraten». |
 
 ### Regla de identidad visual y marcas
-Aunque en internet suelen circular fotos reales de herramientas de marcas comerciales reconocibles, **el juego evita deliberadamente cualquier marca registrada**. Tanto la pala (hoja oscura curva, nervio central, mango de madera y empuñadura en D con pegatina amarilla genérica) como la caja de cartón (etiqueta de código de barras ficticia y folleto genérico rojo/crema) son modelos procedurales 100% originales generados desde Python.
+Aunque en internet suelen circular fotos reales de herramientas o teléfonos de marcas comerciales reconocibles, **el juego evita deliberadamente cualquier marca registrada**. Tanto la pala (hoja oscura curva, nervio central, mango de madera y empuñadura en D con pegatina amarilla genérica), el celular azul cobalto (`phone.glb`, sin logotipos), la caja de cartón como la hoja de solicitud de empleo recortada (`job_app.glb`) cumplen esta regla.
 
 ---
 
 ## 5. Cómo planeamos mejorar la adaptación del meme
 El proyecto está abierto a mejoras continuas (`ROADMAP.md`), entre ellas:
-- **Reacciones más expresivas:** mejor sonido de susto, ligera animación de apertura de solapas y micro-zoom dramático al ver la pala.
-- **Guiños adicionales:** detalles ambientales de humor laboral (nota genérica tipo «solicitud de empleo», diálogo cómico al intentar cerrar la puerta que olvidaste abierta, comentarios al volver a mirar la pala).
+- **Tipografía y feedback háptico:** fuente SDF/TTF permisiva y vibración real sincronizada con la llamada entrante y el susto.
+- **Animaciones físicas de escape:** ventanas que se abren visualmente al huir y solapas de caja animadas.
 - **Variantes de diálogo editables:** aprovechar los archivos `assets/ui/texts/*.txt` para facilitar variantes regionales (argentino/rioplatense, neutro, etc.) sin recompilar el motor.
 
 ---

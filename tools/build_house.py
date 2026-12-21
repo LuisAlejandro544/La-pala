@@ -627,6 +627,37 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
             "gaming_pc": {
                 "position": [-1.78, Y1 + 1.08, -0.18],
             },
+            "phone_spot": {
+                "asset": "assets/models/phone.glb",
+                "position": [-3.98, Y1 + 0.50, 3.72],
+                "interact_radius": 2.05,
+            },
+            "escape_windows": [
+                {
+                    "id": "living_west",
+                    "label": "Ventana sala",
+                    "position": [-4.35, 1.25, 0.65],
+                    "glass_pos": [X0 - 0.02, 1.54, 1.0],
+                    "radius": 2.05,
+                },
+                {
+                    "id": "bedroom_west",
+                    "label": "Ventana cuarto",
+                    "position": [-4.35, Y1 + 1.25, 1.65],
+                    "glass_pos": [X0 - 0.02, Y1 + 1.55, 1.8],
+                    "radius": 2.05,
+                },
+            ],
+            "shovel_horde": [
+                {"start": [-0.25, 0.0, 9.2], "end": [0.15, 0.0, 5.65], "yaw_deg": 180.0},
+                {"start": [0.50, 0.0, 9.6], "end": [0.75, 0.0, 5.45], "yaw_deg": 175.0},
+                {"start": [1.20, 0.0, 9.1], "end": [1.25, 0.0, 5.68], "yaw_deg": 185.0},
+                {"start": [1.90, 0.0, 9.8], "end": [1.75, 0.0, 5.90], "yaw_deg": 192.0},
+            ],
+            "job_app_spawn": {
+                "asset": "assets/models/job_app.glb",
+                "position": [-4.25, 0.0, 0.55],
+            },
         },
         "switches": switches,
         "walk_surfaces": walk_surfaces,

@@ -1,5 +1,5 @@
 # Subtítulos narrativos de cada momento del juego
-dlg_wake_up=3:33 AM... Estaba escribiendo bait en el foro gamer y tocaron la puerta.
+dlg_wake_up=3:33 AM... Estaba en directo en la PC y tocaron fuerte la puerta.
 dlg_hallway_knock=Qué oscuro está todo... Baja las escaleras y enciende las luces.
 dlg_empty_porch=No hay nadie en la calle... solo dejaron esta caja en el felpudo.
 dlg_forgot_door=La llevo a la cocina para abrirla. (Se te olvidó cerrar la puerta).
@@ -10,4 +10,13 @@ dlg_light_on=Click... un poco más de luz.
 dlg_light_off=Click... otra vez a oscuras.
 dlg_door_toggle=Rechina la madera...
 dlg_spade_again=Todavía sigue ahí... ¡mejor no la agarro!
-dlg_pc_bait=Comentarios: "Agarrá la pala bro", "gráfica ultra en un dual core?!"...
+dlg_pc_bait=Chat del directo: "¡Ey máquina, ¿no pensás agarrarme?!" — Me mandaron el meme de la pala...
+dlg_phone_ringing=¿Qué...? ¡Mi celular está sonando arriba, debajo de la almohada! Sin linterna...
+dlg_spade_calling=¿"La Pala" me está llamando?! ¡Pulsa COLGAR ya mismo!
+dlg_remember_door=¡Maldición, dejé la puerta principal abierta! Voy a cerrarla...
+dlg_shovels_closing=¡¡HAY PALAS ACERCÁNDOSE!! ¡¡CIERRA, CIERRA, CIERRA!!
+dlg_job_app_blackout=¡SE FUE LA LUZ! ¡Una solicitud de empleo se metió por la ventana! ¡CORRE y abre una ventana!
+dlg_caught_job=¡NOOO! ¡Te obligó a firmar una solicitud de empleo a las 3:33 AM!
+dlg_escaped_window=¡Saltaste por la ventana justo a tiempo! Hoy no agarras la pala...
+dlg_power_out=Click... click... no hay luz en toda la casa.
+dlg_no_flashlight=El celular está apagado. No tienes linterna ahora.
