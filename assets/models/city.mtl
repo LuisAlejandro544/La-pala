@@ -1,0 +1,145 @@
+# Materiales generados para ciudad_pesadilla
+
+newmtl city_asphalt_mat
+Kd 0.8000 0.8000 0.8000
+Ks 0.1340 0.1340 0.1340
+Ns 75.6
+d 1.0000
+map_Kd ../textures/asphalt_road.png
+
+newmtl city_sidewalk_mat
+Kd 0.8000 0.8000 0.8000
+Ks 0.0740 0.0740 0.0740
+Ns 21.6
+d 1.0000
+map_Kd ../textures/sidewalk_concrete.png
+
+newmtl city_brick_mat
+Kd 0.8000 0.8000 0.8000
+Ks 0.0660 0.0660 0.0660
+Ns 14.4
+d 1.0000
+map_Kd ../textures/brick_wall.png
+
+newmtl city_shutter_mat
+Kd 0.8000 0.8000 0.8000
+Ks 0.6010 0.6010 0.6010
+Ns 86.4
+d 1.0000
+map_Kd ../textures/shop_shutter.png
+
+newmtl city_sign_open_mat
+Kd 0.8000 0.8000 0.8000
+Ks 0.1940 0.1940 0.1940
+Ns 129.6
+d 1.0000
+map_Kd ../textures/shop_sign_open.png
+
+newmtl city_sign_closed_mat
+Kd 0.8000 0.8000 0.8000
+Ks 0.1400 0.1400 0.1400
+Ns 81.0
+d 1.0000
+map_Kd ../textures/shop_sign_closed.png
+
+newmtl city_shelf_goods_mat
+Kd 0.8000 0.8000 0.8000
+Ks 0.1060 0.1060 0.1060
+Ns 50.4
+d 1.0000
+map_Kd ../textures/shelf_goods.png
+
+newmtl city_wall_light_mat
+Kd 0.5600 0.5400 0.5200
+Ks 0.0660 0.0660 0.0660
+Ns 14.4
+d 1.0000
+
+newmtl city_wall_warm_mat
+Kd 0.5400 0.4400 0.3600
+Ks 0.0700 0.0700 0.0700
+Ns 18.0
+d 1.0000
+
+newmtl city_wall_blue_mat
+Kd 0.3200 0.3600 0.4400
+Ks 0.0700 0.0700 0.0700
+Ns 18.0
+d 1.0000
+
+newmtl city_roof_mat
+Kd 0.2000 0.2100 0.2500
+Ks 0.0600 0.0600 0.0600
+Ns 9.0
+d 1.0000
+
+newmtl city_floor_wood_mat
+Kd 0.8000 0.8000 0.8000
+Ks 0.0980 0.0980 0.0980
+Ns 43.2
+d 1.0000
+map_Kd ../textures/floor_wood.png
+
+newmtl city_floor_tile_mat
+Kd 0.8000 0.8000 0.8000
+Ks 0.1500 0.1500 0.1500
+Ns 90.0
+d 1.0000
+map_Kd ../textures/floor_kitchen_tile.png
+
+newmtl city_walnut_mat
+Kd 0.8000 0.8000 0.8000
+Ks 0.1220 0.1220 0.1220
+Ns 64.8
+d 1.0000
+map_Kd ../textures/walnut_wood.png
+
+newmtl city_dark_metal_mat
+Kd 0.1400 0.1500 0.1800
+Ks 0.6500 0.6500 0.6500
+Ns 99.0
+d 1.0000
+
+newmtl city_lamp_glow_mat
+Kd 1.0000 0.8400 0.5400
+Ks 0.2140 0.2140 0.2140
+Ns 147.6
+d 1.0000
+
+newmtl city_grass_mat
+Kd 0.1100 0.1700 0.1100
+Ks 0.0540 0.0540 0.0540
+Ns 4.0
+d 1.0000
+
+newmtl city_tree_mat
+Kd 0.0800 0.1200 0.0900
+Ks 0.0580 0.0580 0.0580
+Ns 7.2
+d 1.0000
+
+newmtl city_water_dark_mat
+Kd 0.1200 0.1800 0.2600
+Ks 0.2100 0.2100 0.2100
+Ns 144.0
+d 1.0000
+
+newmtl city_glass_dark_mat
+Kd 0.8000 0.8000 0.8000
+Ks 0.2140 0.2140 0.2140
+Ns 147.6
+d 1.0000
+map_Kd ../textures/night_sky_window.png
+
+newmtl city_shovel_hint_mat
+Kd 0.2200 0.2400 0.2800
+Ks 0.6990 0.6990 0.6990
+Ns 111.6
+d 1.0000
+
+newmtl city_handle_mat
+Kd 0.5500 0.3600 0.2000
+Ks 0.1100 0.1100 0.1100
+Ns 54.0
+d 1.0000
+

@@ -46,20 +46,30 @@ Este documento describe la evolución planificada del juego. **El juego se inten
 
 ---
 
-## v1.4 — Pulido visual, tipografía y feedback táctil (Próximo)
+## v1.4 — Modularización, volumen real, ático, cinemática y ciudad de pesadilla (Completado)
+- **Desarrollo modular en Rust:** `game/` dividido en `mod.rs`, `state.rs`, `physics.rs`, `audio.rs`, `tick.rs`, `interact.rs` e `input.rs`; `vulkan/` dividido en `mod.rs`, `device.rs`, `font.rs`, `types.rs`, `gpu_resources.rs`, `pipelines.rs`, `scene_pass.rs`, `ui_text.rs` y `renderer.rs`.
+- **Barra de volumen (`sld_vol`, `0%..100%`):** control real conectado al mezclador `cpal` (`AudioEngine::set_volume`) junto al botón silenciar (`btn_audio`) en `settings`.
+- **Ático habitable (3.er nivel, `Y = 6.00..9.35 m`):** escalera `attic_stairs`, puerta `attic_hatch`, interruptor `"attic"`, bombilla (luz 12), ventana oeste del hastial, cajas, baúl y pala polvorienta.
+- **Cinemática de escape y jumpscare:** al salir por la ventana (`WindowTripCinematic`, `4.8 s`), el jugador corre, se tropieza accidentalmente y la Solicitud de Empleo lo alcanza con un jumpscare aterrador (`NightmareJumpscare`, `1.65 s` con flash estroboscópico, primer plano y grito).
+- **Ciudad extensa de pesadilla (`city.glb`, `124 × 120 m`):** tras el susto despiertas en el exterior —en secreto, todo es un sueño— con **Tu casa**, **3 tiendas abiertas con estantes** (Almacén 24H, Ferretería Nocturna, Café de Madrugada), **7 negocios cerrados** con persianas metálicas, **3 casas vecinas accesibles** y parque nocturno.
+
+---
+
+## v1.5 — Pulido visual, tipografía y feedback táctil (Próximo)
 - **Tipografía de mayor resolución:** reemplazar el mapa de bits `5×7` por una fuente rasterizada más nítida (atlas SDF o TTF embebido con licencia permisiva SIL OFL/Apache-2.0).
 - **Icono oficial del APK y splash:** agregar `mipmap-*` y `ic_launcher` sin marcas registradas.
 - **Feedback táctil y vibración:** pulso háptico opcional al tocar la puerta, abrir la caja, vibración real cuando suena el celular y en el susto final.
 - **Animación de solapas y ventanas:** apertura física animada de las hojas de ventana al escapar y transición suave de solapas en `box_closed` → `box_open`.
 - **Botones de diagnóstico y localización extra:** variantes regionales de `.txt` (rioplatense, neutro, etc.).
 - **Completar `assets/audio/LICENSES.txt`** documentando `phone_ring.wav` y `power_out.wav`.
+- **Detalles urbanos:** eliminar el solapamiento de líneas amarillas discontinuas en los cruces de `build_city.py`, añadir más interiores interactivos en las tiendas y eventos de pesadilla dentro del sueño.
 
 ---
 
-## v1.5 — Optimización Vulkan 1.1 y preparación para tiendas de terceros
+## v1.6 — Optimización Vulkan 1.1 y preparación para tiendas de terceros
 - **Pre-rotación nativa opcional en shaders:** evitar rotación en el compositor en GPUs donde `pre_transform = current_transform` ahorre batería y ancho de banda.
 - **Sombras suaves proyectadas** y mapas de oclusión ambiental ligeros horneados desde Python (`tools/`).
-- **Frustum culling y batching** para reducir draw calls en escenas más grandes.
+- **Frustum culling y batching** para reducir draw calls en la ciudad extensa y sus interiores.
 - **Firma release del APK (`assembleRelease`)** y guía de publicación en Uptodown (metadatos, capturas y política de privacidad offline).
 
 ---

@@ -234,6 +234,24 @@ Ns 135.0
 d 1.0000
 map_Kd ../textures/tv_static.png
 
+newmtl roof_shingle_mat
+Kd 0.1800 0.1900 0.2300
+Ks 0.0600 0.0600 0.0600
+Ns 9.0
+d 1.0000
+
+newmtl crate_wood_mat
+Kd 0.4800 0.3600 0.2200
+Ks 0.0740 0.0740 0.0740
+Ns 21.6
+d 1.0000
+
+newmtl dusty_steel_mat
+Kd 0.3400 0.3600 0.4000
+Ks 0.5890 0.5890 0.5890
+Ns 75.6
+d 1.0000
+
 newmtl stool_plastic_mat
 Kd 0.2500 0.3700 0.4000
 Ks 0.1980 0.1980 0.1980

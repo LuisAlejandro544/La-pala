@@ -117,6 +117,31 @@ global Story = {
             objective_icon = "svg/icon_spade_alert.svg",
             on_enter = "play_scream",
         },
+        WINDOW_TRIP_CINEMATIC = {
+            objective_key = "obj_window_trip",
+            dialogue_key  = "dlg_window_trip",
+            power_out = true,
+            cinematic_duration_s = 4.8,
+            objective_icon = "svg/icon_window.svg",
+            on_enter = "start_window_trip",
+        },
+        NIGHTMARE_JUMPSCARE = {
+            objective_key = "obj_jumpscare",
+            dialogue_key  = "dlg_jumpscare",
+            power_out = true,
+            jumpscare_duration_s = 1.65,
+            objective_icon = "svg/icon_spade_alert.svg",
+            on_enter = "trigger_nightmare_jumpscare",
+        },
+        DREAM_CITY_ROAM = {
+            objective_key = "obj_dream_city",
+            dialogue_key  = "dlg_dream_city",
+            spade_visible = true,
+            power_out = true,
+            city_unlocked = true,
+            objective_icon = "svg/icon_window.svg",
+            on_enter = "unlock_dream_city",
+        },
         ESCAPED = {
             objective_key = "obj_escaped",
             dialogue_key  = "dlg_escaped_window",
@@ -162,7 +187,11 @@ function Story.next_stage(current, event)
     elseif current == "ESCAPE_WINDOW" and event == "caught_by_job" then
         return "CAUGHT_BY_JOB"
     elseif current == "ESCAPE_WINDOW" and event == "window_escaped" then
-        return "ESCAPED"
+        return "WINDOW_TRIP_CINEMATIC"
+    elseif current == "WINDOW_TRIP_CINEMATIC" and event == "trip_jumpscare_triggered" then
+        return "NIGHTMARE_JUMPSCARE"
+    elseif current == "NIGHTMARE_JUMPSCARE" and event == "jumpscare_recovered" then
+        return "DREAM_CITY_ROAM"
     end
     return current
 end

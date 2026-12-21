@@ -113,6 +113,9 @@ pub enum StoryStage {
     CloseFrontDoor,
     DoorCloseCutscene,
     EscapeWindow,
+    WindowTripCinematic,
+    NightmareJumpscare,
+    DreamCityRoam,
     CaughtByShovels,
     CaughtByJob,
     Escaped,
@@ -134,6 +137,8 @@ pub enum StoryEvent {
     DoorCutsceneFinished,
     CaughtByJob,
     WindowEscaped,
+    TripJumpscareTriggered,
+    JumpscareRecovered,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +146,7 @@ pub enum InteractTarget {
     BedroomDoor,
     FrontDoor,
     PatioDoor,
+    AtticHatch,
     PorchBox,
     KitchenIslandDrop,
     KitchenBoxOpen,
@@ -152,6 +158,7 @@ pub enum InteractTarget {
     InspectPc,
     GamingChair,
     Wardrobe(usize),
+    CityPoi(usize),
 }
 
 /// Posiciones de respaldo sincronizadas con `assets/scene_manifest.json` (casa de 2 pisos).
@@ -165,6 +172,8 @@ pub const GAMING_CHAIR_POS: Vec3 = Vec3::new(-2.16, 3.55, 0.64);
 pub const GAMING_CHAIR_EYE_POS: Vec3 = Vec3::new(-2.16, 4.14, 0.64);
 pub const PHONE_SPOT_POS: Vec3 = Vec3::new(-3.98, 3.50, 3.72);
 pub const JOB_APP_SPAWN_POS: Vec3 = Vec3::new(-4.25, 0.0, 0.55);
+pub const ATTIC_HATCH_POS: Vec3 = Vec3::new(3.24, 4.10, 1.40);
+pub const CITY_WAKE_UP_POS: Vec3 = Vec3::new(-8.2, 0.0, 2.2);
 
 #[derive(Debug, Clone)]
 pub struct StoryState {
@@ -234,7 +243,14 @@ impl StoryState {
                 StoryStage::EscapeWindow
             }
             (StoryStage::EscapeWindow, StoryEvent::CaughtByJob) => StoryStage::CaughtByJob,
-            (StoryStage::EscapeWindow, StoryEvent::WindowEscaped) => StoryStage::Escaped,
+            (StoryStage::EscapeWindow, StoryEvent::WindowEscaped) => StoryStage::WindowTripCinematic,
+            (StoryStage::WindowTripCinematic, StoryEvent::TripJumpscareTriggered) => {
+                StoryStage::NightmareJumpscare
+            }
+            (StoryStage::NightmareJumpscare, StoryEvent::JumpscareRecovered) => {
+                self.power_out = true;
+                StoryStage::DreamCityRoam
+            }
             _ => return false,
         };
         self.stage = next;
@@ -281,7 +297,11 @@ mod tests {
         assert!(s.power_out);
         assert_eq!(s.stage, StoryStage::EscapeWindow);
         assert!(s.apply_event(StoryEvent::WindowEscaped));
-        assert_eq!(s.stage, StoryStage::Escaped);
+        assert_eq!(s.stage, StoryStage::WindowTripCinematic);
+        assert!(s.apply_event(StoryEvent::TripJumpscareTriggered));
+        assert_eq!(s.stage, StoryStage::NightmareJumpscare);
+        assert!(s.apply_event(StoryEvent::JumpscareRecovered));
+        assert_eq!(s.stage, StoryStage::DreamCityRoam);
     }
 
     #[test]

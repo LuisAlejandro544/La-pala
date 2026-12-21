@@ -1,15 +1,27 @@
-//! Renderizador modular estricto **Vulkan 1.1** para Android 64 bits (`arm64-v8a`):
-//! - Pase 1 (offscreen, escalado por calidad gráfica PATATA..MAX): dibuja la casa de 2 pisos
-//!   (`house.glb`), 3 puertas animadas (`bedroom`, `front`, `patio`), caja cerrada/abierta y pala
-//!   con hasta 12 luces dinámicas (interruptores reales + linterna focal + ambiente 3:33 AM).
-//! - Pase 2 (swapchain nativo): aplica post-procesado real Vulkan 1.1 (filtro base fijo
-//!   "Terror 3:33" + extras opcionales VHS, Bloom, Visión Nocturna, Contraste cine/nitidez)
-//!   y superpone la interfaz 2D nítida (Lua 5.5.1 + SVG 2 con proporción corregida sin estiramiento).
+//! Renderizador orquestador estricto **Vulkan 1.1** para Android 64 bits (`arm64-v8a`).
+//! Modularizado junto a:
+//! - `types`: structs std140, push constants (<= 128 B) y modelos de escena.
+//! - `gpu_resources`: buffers, texturas con mipmaps GPU, samplers y render targets.
+//! - `pipelines`: creación de shaders SPIR-V y pipelines Vulkan 1.1.
+//! - `scene_pass`: cámara cinemática, matrices Vulkan y empaquetado de 12 luces.
+//! - `ui_text`: resolución de textos, prompts y slider de volumen/sensibilidad.
 
 #[cfg(target_os = "android")]
-use crate::assets::{DecodedImage, LoadedModel, Vertex};
+use super::gpu_resources::*;
 #[cfg(target_os = "android")]
-use crate::game::{GameSimulation, InteractTarget, ScreenId, StoryStage, screen_lua_name};
+use super::pipelines::*;
+#[cfg(target_os = "android")]
+use super::scene_pass::*;
+#[cfg(target_os = "android")]
+use super::types::*;
+#[cfg(target_os = "android")]
+pub use super::types::SceneModels;
+#[cfg(target_os = "android")]
+use super::ui_text::*;
+#[cfg(target_os = "android")]
+use crate::assets::DecodedImage;
+#[cfg(target_os = "android")]
+use crate::game::{GameSimulation, ScreenId, StoryStage, screen_lua_name};
 #[cfg(target_os = "android")]
 use crate::lua_ui::{LuaUiRuntime, UiKind, normalize_asset_key};
 #[cfg(target_os = "android")]
@@ -19,11 +31,9 @@ use crate::vulkan::font::rasterize_text_wrapped;
 #[cfg(target_os = "android")]
 use ash::vk;
 #[cfg(target_os = "android")]
-use glam::{Mat4, Vec3, Vec4};
+use glam::{Mat4, Vec3};
 #[cfg(target_os = "android")]
 use std::collections::HashMap;
-#[cfg(target_os = "android")]
-use std::ffi::CString;
 
 #[cfg(target_os = "android")]
 const MESH_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mesh.vert.spv"));
@@ -40,133 +50,6 @@ const UI_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui.vert.spv
 #[cfg(target_os = "android")]
 const UI_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/ui.frag.spv"));
 
-#[cfg(target_os = "android")]
-const FRAMES_IN_FLIGHT: usize = 2;
-
-/// Uniforme std140 compartido con `mesh.vert` y `mesh.frag` (512 bytes exactos).
-#[cfg(target_os = "android")]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct SceneUniform {
-    view_proj: [[f32; 4]; 4],
-    cam_pos: [f32; 4],
-    cam_dir: [f32; 4],
-    fog_params: [f32; 4],
-    render_flags: [f32; 4],
-    light_pos: [[f32; 4]; 12],
-    light_col: [[f32; 4]; 12],
-}
-
-/// Push constants 3D (96 bytes <= 128 B garantizados por Vulkan 1.1).
-#[cfg(target_os = "android")]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct ObjectPush {
-    model: [[f32; 4]; 4],
-    base_color: [f32; 4],
-    params: [f32; 4],
-}
-
-/// Push constants de bloom en 1/4 de resolución (16 bytes <= 128 B).
-#[cfg(target_os = "android")]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct BloomPush {
-    texel_and_thresh: [f32; 4],
-}
-
-/// Push constants de post-procesado (48 bytes <= 128 B garantizados por Vulkan 1.1).
-#[cfg(target_os = "android")]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct PostPush {
-    params0: [f32; 4],
-    flags: [f32; 4],
-    screen_size: [f32; 4],
-}
-
-/// Push constants 2D de interfaz (32 bytes <= 128 B garantizados por Vulkan 1.1).
-#[cfg(target_os = "android")]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct UiPush {
-    rect: [f32; 4],
-    tint: [f32; 4],
-}
-
-#[cfg(target_os = "android")]
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct UiVertex {
-    pos: [f32; 2],
-    uv: [f32; 2],
-}
-
-#[cfg(target_os = "android")]
-struct GpuTexture {
-    image: vk::Image,
-    memory: vk::DeviceMemory,
-    view: vk::ImageView,
-    desc_set: vk::DescriptorSet,
-    width: u32,
-    height: u32,
-}
-
-#[cfg(target_os = "android")]
-struct GpuPrimitive {
-    vertex_buffer: vk::Buffer,
-    vertex_memory: vk::DeviceMemory,
-    index_buffer: vk::Buffer,
-    index_memory: vk::DeviceMemory,
-    index_count: u32,
-    texture_idx: Option<usize>,
-    base_color: [f32; 4],
-    metallic: f32,
-    roughness: f32,
-    emissive_strength: f32,
-}
-
-#[cfg(target_os = "android")]
-struct GpuModel {
-    primitives: Vec<GpuPrimitive>,
-    textures: Vec<GpuTexture>,
-}
-
-#[cfg(target_os = "android")]
-struct OffscreenTarget {
-    color_image: vk::Image,
-    color_memory: vk::DeviceMemory,
-    color_view: vk::ImageView,
-    depth_image: vk::Image,
-    depth_memory: vk::DeviceMemory,
-    depth_view: vk::ImageView,
-    framebuffer: vk::Framebuffer,
-    extent: vk::Extent2D,
-}
-
-#[cfg(target_os = "android")]
-struct BloomTarget {
-    color_image: vk::Image,
-    color_memory: vk::DeviceMemory,
-    color_view: vk::ImageView,
-    framebuffer: vk::Framebuffer,
-    extent: vk::Extent2D,
-}
-
-#[cfg(target_os = "android")]
-#[derive(Default)]
-pub struct SceneModels {
-    pub house: Option<LoadedModel>,
-    pub door_bedroom: Option<LoadedModel>,
-    pub door_front: Option<LoadedModel>,
-    pub door_patio: Option<LoadedModel>,
-    pub door_wardrobe: Option<LoadedModel>,
-    pub box_closed: Option<LoadedModel>,
-    pub box_open: Option<LoadedModel>,
-    pub spade: Option<LoadedModel>,
-    pub phone: Option<LoadedModel>,
-    pub job_app: Option<LoadedModel>,
-}
 
 #[cfg(target_os = "android")]
 pub struct VulkanRenderer {
@@ -211,6 +94,7 @@ pub struct VulkanRenderer {
     spade: Option<GpuModel>,
     phone: Option<GpuModel>,
     job_app: Option<GpuModel>,
+    city: Option<GpuModel>,
     svg_textures: HashMap<String, GpuTexture>,
     text_cache: HashMap<String, (GpuTexture, usize)>,
     dialogue_desc_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
@@ -281,14 +165,14 @@ impl VulkanRenderer {
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-                descriptor_count: 416,
+                descriptor_count: 512,
             },
         ];
         let descriptor_pool = unsafe {
             dev.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
                     .pool_sizes(&pool_sizes)
-                    .max_sets(424),
+                    .max_sets(520),
                 None,
             )
         }
@@ -540,6 +424,10 @@ impl VulkanRenderer {
             .job_app
             .as_ref()
             .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_clamp, m).ok());
+        let city = models
+            .city
+            .as_ref()
+            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
 
         // Sube texturas SVG 2 rasterizadas por resvg (UNORM sin mipmaps para máxima nitidez 2D)
         let mut svg_textures = HashMap::new();
@@ -644,6 +532,7 @@ impl VulkanRenderer {
             spade,
             phone,
             job_app,
+            city,
             svg_textures,
             text_cache: HashMap::new(),
             dialogue_desc_sets,
@@ -886,8 +775,17 @@ impl VulkanRenderer {
         let sprint_fov = if sim.running { 4.5 } else { 0.0 };
         let fov_deg = (64.0 + sim.camera_fov_boost + sprint_fov - zoom_in).clamp(36.0, 80.0);
         let view = look_at_rh(eye, target, Vec3::Y);
-        // z_near=0.14 / z_far=38.0 mejora precisión de profundidad y early-Z en interiores
-        let proj = perspective_vk(fov_deg.to_radians(), aspect, 0.14, 38.0);
+        // En la ciudad nocturna ampliamos z_far y suavizamos la niebla para ver calles y letreros
+        let in_city_view = sim.city_unlocked
+            || matches!(
+                sim.story.stage,
+                StoryStage::WindowTripCinematic
+                    | StoryStage::NightmareJumpscare
+                    | StoryStage::DreamCityRoam
+            );
+        let z_far = if in_city_view { 155.0 } else { 38.0 };
+        let fog_density = if in_city_view { 0.022 } else { 0.068 };
+        let proj = perspective_vk(fov_deg.to_radians(), aspect, 0.14, z_far);
         let view_proj = proj * view;
 
         let (light_pos, light_col, active_lights) = pack_scene_lights(sim, eye);
@@ -897,7 +795,7 @@ impl VulkanRenderer {
             view_proj: view_proj.to_cols_array_2d(),
             cam_pos: [eye.x, eye.y, eye.z, 1.0],
             cam_dir: [cam_forward.x, cam_forward.y, cam_forward.z, 0.0],
-            fog_params: [0.015, 0.020, 0.036, 0.068],
+            fog_params: [0.015, 0.020, 0.036, fog_density],
             render_flags: [
                 effective_lights as f32,
                 sim.quality.shader_level(),
@@ -975,6 +873,11 @@ impl VulkanRenderer {
             if let Some(house) = &self.house {
                 self.draw_model(cb, house, Mat4::IDENTITY);
             }
+            if in_city_view || sim.story.stage == StoryStage::EscapeWindow {
+                if let Some(city) = &self.city {
+                    self.draw_model(cb, city, Mat4::IDENTITY);
+                }
+            }
 
             let (bed_hinge, front_hinge, patio_hinge, porch_pos, porch_yaw, drop_pos, spade_spec) =
                 if let Some(m) = &sim.manifest {
@@ -1029,6 +932,20 @@ impl VulkanRenderer {
                     let m = Mat4::from_translation(patio_hinge)
                         * Mat4::from_rotation_y(sim.patio_door_yaw_deg.to_radians());
                     self.draw_model(cb, d_patio, m);
+                }
+            }
+            // Puerta del ático (reutiliza malla door_bedroom en el marco superior X:2.78, Y:3.0, Z:1.40)
+            if let Some(d_attic) = &self.door_bedroom {
+                let attic_hinge = sim
+                    .manifest
+                    .as_ref()
+                    .and_then(|m| m.props.attic_hatch.as_ref())
+                    .map(|a| Vec3::from_array(a.hinge))
+                    .unwrap_or(Vec3::new(2.78, 3.0, 1.40));
+                if in_front_or_close(eye, cam_forward, attic_hinge + Vec3::new(0.46, 1.0, 0.0), 2.8) {
+                    let m = Mat4::from_translation(attic_hinge)
+                        * Mat4::from_rotation_y(sim.attic_door_yaw_deg.to_radians());
+                    self.draw_model(cb, d_attic, m);
                 }
             }
             if let (Some(d_ward), Some(man)) = (&self.door_wardrobe, &sim.manifest) {
@@ -1088,6 +1005,9 @@ impl VulkanRenderer {
                 | StoryStage::CloseFrontDoor
                 | StoryStage::DoorCloseCutscene
                 | StoryStage::EscapeWindow
+                | StoryStage::WindowTripCinematic
+                | StoryStage::NightmareJumpscare
+                | StoryStage::DreamCityRoam
                 | StoryStage::CaughtByShovels
                 | StoryStage::CaughtByJob
                 | StoryStage::Escaped
@@ -1204,19 +1124,32 @@ impl VulkanRenderer {
                 }
             }
 
-            // PNG de la solicitud de empleo persiguiéndote en la oscuridad
+            // Hoja de Solicitud de Empleo: persecución o jumpscare directo frente a cámara
             if sim.job_active {
                 if let Some(job_model) = &self.job_app {
-                    let dx = eye.x - sim.job_pos.x;
-                    let dz = eye.z - sim.job_pos.z;
-                    let face_yaw = dx.atan2(dz);
-                    let bob = (sim.time_sec * 6.4).sin() * 0.08;
-                    let tilt = (sim.time_sec * 4.5).cos() * 0.06;
-                    let m = Mat4::from_translation(sim.job_pos + Vec3::Y * (1.10 + bob))
-                        * Mat4::from_rotation_y(face_yaw)
-                        * Mat4::from_rotation_z(tilt)
-                        * Mat4::from_scale(Vec3::splat(1.12));
-                    self.draw_model(cb, job_model, m);
+                    if sim.story.stage == StoryStage::NightmareJumpscare {
+                        let jitter_x = (sim.time_sec * 82.0).sin() * 0.04;
+                        let jitter_y = (sim.time_sec * 94.0).cos() * 0.03;
+                        let js_pos = eye + cam_forward * 0.50 + Vec3::new(jitter_x, jitter_y, 0.0);
+                        let dx = eye.x - js_pos.x;
+                        let dz = eye.z - js_pos.z;
+                        let m = Mat4::from_translation(js_pos)
+                            * Mat4::from_rotation_y(dx.atan2(dz))
+                            * Mat4::from_rotation_z((sim.time_sec * 50.0).sin() * 0.14)
+                            * Mat4::from_scale(Vec3::splat(1.38));
+                        self.draw_model(cb, job_model, m);
+                    } else {
+                        let dx = eye.x - sim.job_pos.x;
+                        let dz = eye.z - sim.job_pos.z;
+                        let face_yaw = dx.atan2(dz);
+                        let bob = (sim.time_sec * 6.4).sin() * 0.08;
+                        let tilt = (sim.time_sec * 4.5).cos() * 0.06;
+                        let m = Mat4::from_translation(sim.job_pos + Vec3::Y * (1.10 + bob))
+                            * Mat4::from_rotation_y(face_yaw)
+                            * Mat4::from_rotation_z(tilt)
+                            * Mat4::from_scale(Vec3::splat(1.12));
+                        self.draw_model(cb, job_model, m);
+                    }
                 }
             }
 
@@ -1359,6 +1292,15 @@ impl VulkanRenderer {
             dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.ui_pipeline);
             dev.cmd_bind_vertex_buffers(cb, 0, &[self.ui_vb], &[0]);
             dev.cmd_bind_index_buffer(cb, self.ui_ib, 0, vk::IndexType::UINT32);
+            if sim.story.stage == StoryStage::NightmareJumpscare {
+                let strobe = (sim.time_sec * 48.0).sin() > 0.0;
+                let tint = if strobe {
+                    [0.95, 0.08, 0.08, 0.56]
+                } else {
+                    [0.98, 0.94, 0.90, 0.42]
+                };
+                self.draw_quad(cb, self.white_tex.desc_set, 0.5, 0.5, 1.0, 1.0, tint);
+            }
             self.draw_ui_screen(cb, sim, ui, aspect, frame);
 
             dev.cmd_end_render_pass(cb);
@@ -1824,7 +1766,12 @@ impl VulkanRenderer {
                     }
                 }
                 UiKind::Slider => {
-                    let t = ((sim.sensitivity - el.min) / (el.max - el.min).max(0.01)).clamp(0.0, 1.0);
+                    let value = if el.action.as_deref() == Some("set_volume") {
+                        sim.volume
+                    } else {
+                        sim.sensitivity
+                    };
+                    let t = ((value - el.min) / (el.max - el.min).max(0.01)).clamp(0.0, 1.0);
                     let track_y = el.y + el.h * 0.24;
                     let fill_w = el.w * t;
                     let knob_x = el.x - el.w * 0.5 + fill_w;
@@ -2057,6 +2004,7 @@ impl Drop for VulkanRenderer {
                 self.spade.take(),
                 self.phone.take(),
                 self.job_app.take(),
+                self.city.take(),
             ]
             .into_iter()
             .flatten()
@@ -2112,1556 +2060,3 @@ impl Drop for VulkanRenderer {
     }
 }
 
-#[cfg(target_os = "android")]
-const DEFAULT_TEXT_WRAP: usize = 38;
-
-#[cfg(target_os = "android")]
-fn element_wrap_chars(id: &str) -> usize {
-    match id {
-        "obj_text" => 28,
-        "subtitle_txt" => 48,
-        "prompt_text" => 26,
-        "ending_desc" => 34,
-        _ => DEFAULT_TEXT_WRAP,
-    }
-}
-
-#[cfg(target_os = "android")]
-fn text_cache_key(text: &str, wrap_chars: usize) -> String {
-    format!("{wrap_chars}|{text}")
-}
-
-#[cfg(target_os = "android")]
-fn toggle_colors(id: &str, sim: &GameSimulation) -> ([f32; 4], [f32; 4]) {
-    let active = match id {
-        "btn_audio" => sim.audio_enabled,
-        "btn_quality" => true,
-        "lbl_fixed" => return ([0.78, 0.24, 0.22, 0.95], [0.22, 0.08, 0.08, 0.94]),
-        "flt_vhs" => sim.filters.vhs,
-        "flt_bloom" => sim.filters.bloom,
-        "flt_nv" => sim.filters.night_vision,
-        "flt_cine" => sim.filters.cinematic,
-        _ => false,
-    };
-    if active {
-        ([0.90, 0.64, 0.24, 0.96], [0.24, 0.16, 0.09, 0.94])
-    } else {
-        ([0.44, 0.36, 0.30, 0.90], [0.12, 0.10, 0.09, 0.90])
-    }
-}
-
-#[cfg(target_os = "android")]
-fn resolve_dialogue_text(sim: &GameSimulation, ui: &LuaUiRuntime) -> Option<String> {
-    let full = if let Some(custom_key) = sim.custom_dialogue_key.as_deref() {
-        ui.text(custom_key)
-    } else {
-        let meta = ui.stage_meta(sim.story.stage)?;
-        ui.text(&meta.dialogue_key)
-    };
-    if full.is_empty() {
-        return None;
-    }
-    let total_chars = full.chars().count();
-    let shown = ((sim.dialogue_elapsed * 32.0).floor() as usize)
-        .max(1)
-        .min(total_chars);
-    if shown >= total_chars {
-        Some(full.to_string())
-    } else {
-        Some(full.chars().take(shown).collect())
-    }
-}
-
-#[cfg(target_os = "android")]
-fn resolve_prompt_name(sim: &GameSimulation, ui: &LuaUiRuntime) -> Option<String> {
-    let prompt = sim.active_prompt?;
-    let name = match prompt {
-        InteractTarget::BedroomDoor => ui.text("prompt_bedroom_door").to_string(),
-        InteractTarget::FrontDoor => ui.text("prompt_front_door").to_string(),
-        InteractTarget::PatioDoor => ui.text("prompt_patio_door").to_string(),
-        InteractTarget::PorchBox => ui.text("prompt_porch_box").to_string(),
-        InteractTarget::KitchenIslandDrop => ui.text("prompt_kitchen_drop").to_string(),
-        InteractTarget::KitchenBoxOpen => ui.text("prompt_kitchen_open").to_string(),
-        InteractTarget::BedroomPhone => ui.text("prompt_phone").to_string(),
-        InteractTarget::HangUpPhone => ui.text("prompt_hangup").to_string(),
-        InteractTarget::EscapeWindow(idx) => sim
-            .manifest
-            .as_ref()
-            .and_then(|m| m.props.escape_windows.get(idx))
-            .filter(|w| !w.label.is_empty())
-            .map(|w| w.label.clone())
-            .unwrap_or_else(|| ui.text("prompt_window").to_string()),
-        InteractTarget::LightSwitch(idx) => sim
-            .manifest
-            .as_ref()
-            .and_then(|m| m.switches.get(idx))
-            .filter(|s| !s.label.is_empty())
-            .map(|s| s.label.clone())
-            .unwrap_or_else(|| "Interruptor".to_string()),
-        InteractTarget::InspectSpade => ui.text("prompt_spade").to_string(),
-        InteractTarget::InspectPc => ui.text("prompt_pc").to_string(),
-        InteractTarget::GamingChair => {
-            if sim.sitting_on_chair {
-                ui.text("prompt_chair_stand").to_string()
-            } else {
-                ui.text("prompt_chair_sit").to_string()
-            }
-        }
-        InteractTarget::Wardrobe(idx) => {
-            let is_open = sim.wardrobe_open.get(idx).copied().unwrap_or(false);
-            let key = if is_open { "prompt_wardrobe_close" } else { "prompt_wardrobe_open" };
-            ui.text(key).to_string()
-        }
-    };
-    if name.is_empty() { None } else { Some(name) }
-}
-
-#[cfg(target_os = "android")]
-fn resolve_element_text(
-    el: &crate::lua_ui::UiElement,
-    sim: &GameSimulation,
-    ui: &LuaUiRuntime,
-) -> Option<String> {
-    if let Some(bind) = el.bind.as_deref() {
-        let raw = match bind {
-            "objective" => {
-                let meta = ui.stage_meta(sim.story.stage)?;
-                ui.text(&meta.objective_key).to_string()
-            }
-            "dialogue" => return resolve_dialogue_text(sim, ui),
-            "prompt_name" => return resolve_prompt_name(sim, ui),
-            "ending_title" => match sim.story.stage {
-                StoryStage::CaughtByJob => ui.text("ending_caught_title").to_string(),
-                StoryStage::CaughtByShovels => ui.text("ending_shovels_title").to_string(),
-                _ => ui.text("ending_escaped_title").to_string(),
-            },
-            "ending_desc" => match sim.story.stage {
-                StoryStage::CaughtByJob => ui.text("ending_caught_desc").to_string(),
-                StoryStage::CaughtByShovels => ui.text("ending_shovels_desc").to_string(),
-                _ => ui.text("ending_escaped_desc").to_string(),
-            },
-            _ => return None,
-        };
-        if raw.is_empty() {
-            return None;
-        }
-        return Some(raw);
-    }
-    if let Some(k) = el.key.as_deref() {
-        let base = ui.text(k);
-        match k {
-            "opt_audio" if el.kind == UiKind::Toggle => {
-                let st = if sim.audio_enabled { "SI" } else { "NO" };
-                return Some(format!("{base}: {st}"));
-            }
-            "opt_sensitivity" if el.kind == UiKind::Slider => {
-                return Some(format!("{base}: {:.1}x", sim.sensitivity));
-            }
-            "opt_quality" => {
-                return Some(format!("{base}: {}", sim.quality.label()));
-            }
-            "opt_filter_default" => {
-                return Some(format!("{base}: FIJO"));
-            }
-            "opt_filter_vhs" => {
-                return Some(format!("{base}: {}", if sim.filters.vhs { "SI" } else { "NO" }));
-            }
-            "opt_filter_bloom" => {
-                return Some(format!("{base}: {}", if sim.filters.bloom { "SI" } else { "NO" }));
-            }
-            "opt_filter_nv" => {
-                return Some(format!(
-                    "{base}: {}",
-                    if sim.filters.night_vision { "SI" } else { "NO" }
-                ));
-            }
-            "opt_filter_cine" => {
-                return Some(format!(
-                    "{base}: {}",
-                    if sim.filters.cinematic { "SI" } else { "NO" }
-                ));
-            }
-            "btn_flashlight" => {
-                return Some(if sim.flashlight_on {
-                    "LUZ: ON".to_string()
-                } else {
-                    "LUZ: OFF".to_string()
-                });
-            }
-            "btn_interact" => {
-                if sim.active_prompt == Some(InteractTarget::HangUpPhone) {
-                    let hang = ui.text("btn_hangup");
-                    return Some(if hang.is_empty() { "COLGAR".to_string() } else { hang.to_string() });
-                }
-            }
-            "btn_run" => {
-                return Some(if sim.exhausted {
-                    "AGOTADO".to_string()
-                } else {
-                    "CORRER".to_string()
-                });
-            }
-            _ => {}
-        }
-        if !base.is_empty() {
-            return Some(base.to_string());
-        }
-    }
-    None
-}
-
-/// Descarta objetos claramente detrás de la cámara y lejanos para ahorrar draw calls/vértices.
-#[cfg(target_os = "android")]
-fn in_front_or_close(eye: Vec3, forward: Vec3, pos: Vec3, radius: f32) -> bool {
-    let to_obj = pos - eye;
-    let dist_sq = to_obj.length_squared();
-    if dist_sq <= radius * radius {
-        return true;
-    }
-    to_obj.dot(forward) > -radius
-}
-
-/// Prioriza hasta 12 luces dinámicas y devuelve el conteo exacto de luces activas
-/// para que `mesh.frag` no pierda ciclos recorriendo slots vacíos.
-#[cfg(target_os = "android")]
-fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 12], [[f32; 4]; 12], usize) {
-    let mut out_pos = [[0.0_f32; 4]; 12];
-    let mut out_col = [[0.0_f32; 4]; 12];
-    let mut slot = 0usize;
-    let t = sim.time_sec;
-
-    // 1. Linterna del jugador en primer lugar (solo si está disponible y encendida)
-    if sim.flashlight_on && sim.flashlight_available {
-        out_pos[0] = [eye.x, eye.y - 0.08, eye.z, 2.0];
-        out_col[0] = [0.98, 0.94, 0.86, 4.6];
-        slot = 1;
-    }
-
-    // 2. Resplandor pulsante del celular llamando bajo la almohada o en mano
-    if sim.story.stage == StoryStage::PhoneRinging && slot < 12 {
-        let ppos = sim
-            .manifest
-            .as_ref()
-            .and_then(|m| m.props.phone_spot.as_ref())
-            .map(|p| p.position)
-            .unwrap_or([-3.98, 3.50, 3.72]);
-        let pulse = 0.7 + 0.6 * (t * 6.0).sin().abs();
-        out_pos[slot] = [ppos[0], ppos[1] + 0.14, ppos[2], 1.0];
-        out_col[slot] = [0.28, 0.92, 0.42, 1.8 * pulse];
-        slot += 1;
-    } else if sim.story.stage == StoryStage::HangUpCall && slot < 12 {
-        out_pos[slot] = [eye.x, eye.y, eye.z, 1.0];
-        out_col[slot] = [0.35, 0.88, 0.52, 1.2];
-        slot += 1;
-    }
-
-    // 3. Aura espeluznante alrededor del PNG de la solicitud de empleo durante el apagón
-    if sim.job_active && slot < 12 {
-        out_pos[slot] = [sim.job_pos.x, sim.job_pos.y + 1.18, sim.job_pos.z, 1.0];
-        out_col[slot] = [1.0, 0.24, 0.20, 3.2];
-        slot += 1;
-    }
-
-    if let Some(m) = &sim.manifest {
-        let mut candidates: Vec<(f32, [f32; 4], [f32; 4])> = Vec::with_capacity(m.lights.len());
-        for l in &m.lights {
-            let sw = l.switch.as_deref().unwrap_or("always");
-            if sw == "flashlight" {
-                continue;
-            }
-            if sim.power_out && !matches!(l.name.as_str(), "moon_porch" | "moon_patio") {
-                continue;
-            }
-            let active = sw == "always" || sim.is_switch_on(sw);
-            if !active {
-                continue;
-            }
-            let mut color = l.color;
-            let mut intensity = l.base_intensity.max(l.intensity);
-            if sim.power_out {
-                intensity *= 0.85;
-            }
-            if l.name == "clock_333_glow" {
-                intensity *= 0.88 + 0.14 * (t * 2.2).sin();
-            } else if l.name == "pc_rgb_glow" {
-                let h = t * 0.7;
-                color = [
-                    0.50 + 0.42 * (h).sin(),
-                    0.48 + 0.36 * (h + 2.1).sin(),
-                    0.62 + 0.36 * (h + 4.2).sin(),
-                ];
-            } else if l.name == "tv_static_glow" {
-                let flicker = 0.72 + 0.28 * (t * 17.0).sin() * (t * 5.3).cos();
-                intensity *= flicker.max(0.42);
-            } else if matches!(
-                l.name.as_str(),
-                "hall_down_lamp" | "hall_up_lamp" | "kitchen_pendant"
-            ) {
-                let flick = (t * 3.1).sin() * (t * 13.7).sin();
-                if flick > 0.92 {
-                    intensity *= 0.55;
-                }
-            }
-            let lp = Vec3::from_array(l.pos);
-            let dist_sq = lp.distance_squared(eye);
-            let score = intensity / (1.0 + dist_sq * 0.08);
-            candidates.push((
-                score,
-                [l.pos[0], l.pos[1], l.pos[2], 1.0],
-                [color[0], color[1], color[2], intensity],
-            ));
-        }
-        candidates.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
-        for (_, p, c) in candidates {
-            if slot >= 12 {
-                break;
-            }
-            out_pos[slot] = p;
-            out_col[slot] = c;
-            slot += 1;
-        }
-    } else if slot < 12 && !sim.power_out {
-        // Respaldo mínimo si faltara scene_manifest.json: reloj rojo 3:33 + brillo PC gamer
-        out_pos[slot] = [-4.02, 3.72, 2.52, 1.0];
-        out_col[slot] = [1.0, 0.14, 0.12, 2.2];
-        slot += 1;
-        if slot < 12 {
-            out_pos[slot] = [-1.68, 4.12, 0.10, 1.0];
-            out_col[slot] = [0.42, 0.78, 1.0, 2.8];
-            slot += 1;
-        }
-    }
-
-    (out_pos, out_col, slot)
-}
-
-#[cfg(target_os = "android")]
-fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32) {
-    if matches!(
-        sim.screen,
-        ScreenId::Title | ScreenId::Settings | ScreenId::Filters | ScreenId::Controls
-    ) {
-        // Encuadre cinematográfico dentro del cuarto gamer a las 3:33 AM
-        let sway = (sim.time_sec * 0.28).sin() * 0.22;
-        let eye = Vec3::new(-3.80 + sway * 0.35, 4.35, 3.30 + sway * 0.20);
-        let target = Vec3::new(-1.35, 3.92, 0.25);
-        let dir = (target - eye).normalize_or_zero();
-        return (eye, target, dir.x.atan2(dir.z), dir.y.asin());
-    }
-    let mut eye = if sim.sitting_on_chair {
-        sim.chair_eye_pos()
-    } else {
-        sim.player_pos + Vec3::Y * sim.eye_height
-    };
-    let yaw = sim.player_yaw_deg.to_radians();
-    let pitch = sim.player_pitch_deg.to_radians();
-    let forward = Vec3::new(
-        yaw.sin() * pitch.cos(),
-        pitch.sin(),
-        yaw.cos() * pitch.cos(),
-    );
-    let mut target = eye + forward;
-
-    if sim.story.stage == StoryStage::SpadeShock {
-        let amp = (sim.spade_zoom_timer / 2.4).clamp(0.0, 1.0) * 0.045;
-        eye.x += (sim.time_sec * 44.0).sin() * amp;
-        eye.y += (sim.time_sec * 56.0).cos() * amp * 0.65;
-        let spade_pos = sim
-            .manifest
-            .as_ref()
-            .map(|m| Vec3::from_array(m.props.spade_reveal.position) + Vec3::Y * 0.12)
-            .unwrap_or(Vec3::new(1.55, 1.12, -1.15));
-        let to_spade = (spade_pos - eye).normalize_or_zero();
-        let blend = (sim.spade_zoom_timer / 2.4).clamp(0.0, 1.0);
-        let aim = forward.lerp(to_spade, blend * 0.85).normalize_or_zero();
-        target = eye + aim;
-        return (eye, target, aim.x.atan2(aim.z), aim.y.clamp(-0.98, 0.98).asin());
-    }
-
-    if sim.story.stage == StoryStage::DoorCloseCutscene {
-        let amp = (sim.door_close_timer / 1.9).clamp(0.0, 1.0) * 0.04;
-        eye.x += (sim.time_sec * 38.0).sin() * amp;
-        eye.y += (sim.time_sec * 48.0).cos() * amp * 0.55;
-        let door_pos = sim
-            .manifest
-            .as_ref()
-            .map(|m| Vec3::from_array(m.doors.front.hinge) + Vec3::new(0.46, 1.12, 0.55))
-            .unwrap_or(Vec3::new(0.80, 1.12, 5.15));
-        let aim = (door_pos - eye).normalize_or_zero();
-        target = eye + aim;
-        return (eye, target, aim.x.atan2(aim.z), aim.y.clamp(-0.98, 0.98).asin());
-    }
-
-    if sim.running {
-        eye.y += (sim.time_sec * 12.5).sin().abs() * 0.042;
-        target.y += (sim.time_sec * 12.5).sin().abs() * 0.042;
-    }
-
-    (eye, target, yaw, pitch)
-}
-
-#[cfg(target_os = "android")]
-fn calc_offscreen_extent(swap_extent: vk::Extent2D, scale: f32) -> vk::Extent2D {
-    let s = scale.clamp(0.4, 1.0);
-    vk::Extent2D {
-        width: ((swap_extent.width.max(1) as f32) * s).round().max(160.0) as u32,
-        height: ((swap_extent.height.max(1) as f32) * s).round().max(90.0) as u32,
-    }
-}
-
-#[cfg(target_os = "android")]
-fn calc_bloom_extent(off_extent: vk::Extent2D) -> vk::Extent2D {
-    vk::Extent2D {
-        width: (off_extent.width / 4).max(64),
-        height: (off_extent.height / 4).max(36),
-    }
-}
-
-#[cfg(target_os = "android")]
-fn perspective_vk(fov_y_rad: f32, aspect: f32, z_near: f32, z_far: f32) -> Mat4 {
-    let f = 1.0 / (fov_y_rad * 0.5).tan();
-    let nf = 1.0 / (z_near - z_far);
-    Mat4::from_cols(
-        Vec4::new(f / aspect.max(0.1), 0.0, 0.0, 0.0),
-        Vec4::new(0.0, -f, 0.0, 0.0),
-        Vec4::new(0.0, 0.0, z_far * nf, -1.0),
-        Vec4::new(0.0, 0.0, (z_near * z_far) * nf, 0.0),
-    )
-}
-
-#[cfg(target_os = "android")]
-fn look_at_rh(eye: Vec3, center: Vec3, up: Vec3) -> Mat4 {
-    let f = (center - eye).normalize_or_zero();
-    let s = f.cross(up).normalize_or_zero();
-    let u = s.cross(f);
-    Mat4::from_cols(
-        Vec4::new(s.x, u.x, -f.x, 0.0),
-        Vec4::new(s.y, u.y, -f.y, 0.0),
-        Vec4::new(s.z, u.z, -f.z, 0.0),
-        Vec4::new(-s.dot(eye), -u.dot(eye), f.dot(eye), 1.0),
-    )
-}
-
-#[cfg(target_os = "android")]
-fn as_bytes<T>(slice: &[T]) -> &[u8] {
-    unsafe { std::slice::from_raw_parts(slice.as_ptr() as *const u8, std::mem::size_of_val(slice)) }
-}
-
-#[cfg(target_os = "android")]
-fn spv_words(bytes: &[u8]) -> Result<Vec<u32>, String> {
-    if bytes.len() % 4 != 0 {
-        return Err("Archivo SPIR-V con longitud inválida".to_string());
-    }
-    Ok(bytes
-        .chunks_exact(4)
-        .map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect())
-}
-
-#[cfg(target_os = "android")]
-fn create_shader_module(dev: &ash::Device, spv: &[u8]) -> Result<vk::ShaderModule, String> {
-    let words = spv_words(spv)?;
-    let info = vk::ShaderModuleCreateInfo::default().code(&words);
-    unsafe { dev.create_shader_module(&info, None) }
-        .map_err(|e| format!("Error creando VkShaderModule: {e}"))
-}
-
-#[cfg(target_os = "android")]
-fn create_sampler(
-    dev: &ash::Device,
-    address_mode: vk::SamplerAddressMode,
-) -> Result<vk::Sampler, String> {
-    let info = vk::SamplerCreateInfo::default()
-        .mag_filter(vk::Filter::LINEAR)
-        .min_filter(vk::Filter::LINEAR)
-        .mipmap_mode(vk::SamplerMipmapMode::LINEAR)
-        .address_mode_u(address_mode)
-        .address_mode_v(address_mode)
-        .address_mode_w(address_mode)
-        .min_lod(0.0)
-        .max_lod(vk::LOD_CLAMP_NONE);
-    unsafe { dev.create_sampler(&info, None) }
-        .map_err(|e| format!("Error creando VkSampler: {e}"))
-}
-
-#[cfg(target_os = "android")]
-fn create_offscreen_render_pass(
-    dev: &ash::Device,
-    depth_format: vk::Format,
-) -> Result<vk::RenderPass, String> {
-    let color_att = vk::AttachmentDescription::default()
-        .format(vk::Format::R8G8B8A8_UNORM)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::CLEAR)
-        .store_op(vk::AttachmentStoreOp::STORE)
-        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-
-    let depth_att = vk::AttachmentDescription::default()
-        .format(depth_format)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::CLEAR)
-        .store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .final_layout(vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
-
-    let color_ref = vk::AttachmentReference {
-        attachment: 0,
-        layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-    };
-    let depth_ref = vk::AttachmentReference {
-        attachment: 1,
-        layout: vk::ImageLayout::DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
-    };
-    let subpass = vk::SubpassDescription::default()
-        .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-        .color_attachments(std::slice::from_ref(&color_ref))
-        .depth_stencil_attachment(&depth_ref);
-
-    let deps = [
-        vk::SubpassDependency::default()
-            .src_subpass(vk::SUBPASS_EXTERNAL)
-            .dst_subpass(0)
-            .src_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
-            .dst_stage_mask(
-                vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
-                    | vk::PipelineStageFlags::EARLY_FRAGMENT_TESTS,
-            )
-            .src_access_mask(vk::AccessFlags::SHADER_READ)
-            .dst_access_mask(
-                vk::AccessFlags::COLOR_ATTACHMENT_WRITE
-                    | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_WRITE,
-            ),
-        vk::SubpassDependency::default()
-            .src_subpass(0)
-            .dst_subpass(vk::SUBPASS_EXTERNAL)
-            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-            .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
-            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-            .dst_access_mask(vk::AccessFlags::SHADER_READ),
-    ];
-
-    let attachments = [color_att, depth_att];
-    let info = vk::RenderPassCreateInfo::default()
-        .attachments(&attachments)
-        .subpasses(std::slice::from_ref(&subpass))
-        .dependencies(&deps);
-    unsafe { dev.create_render_pass(&info, None) }
-        .map_err(|e| format!("Error creando offscreen render pass: {e}"))
-}
-
-#[cfg(target_os = "android")]
-fn create_offscreen_target(
-    ctx: &VulkanContext,
-    render_pass: vk::RenderPass,
-    extent: vk::Extent2D,
-) -> Result<OffscreenTarget, String> {
-    let dev = &ctx.device;
-    let color_info = vk::ImageCreateInfo::default()
-        .image_type(vk::ImageType::TYPE_2D)
-        .format(vk::Format::R8G8B8A8_UNORM)
-        .extent(vk::Extent3D {
-            width: extent.width.max(1),
-            height: extent.height.max(1),
-            depth: 1,
-        })
-        .mip_levels(1)
-        .array_layers(1)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .tiling(vk::ImageTiling::OPTIMAL)
-        .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED)
-        .sharing_mode(vk::SharingMode::EXCLUSIVE)
-        .initial_layout(vk::ImageLayout::UNDEFINED);
-    let color_image = unsafe { dev.create_image(&color_info, None) }
-        .map_err(|e| format!("Error creando color offscreen: {e}"))?;
-    let c_reqs = unsafe { dev.get_image_memory_requirements(color_image) };
-    let c_mem_idx = ctx.find_memory_type(c_reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
-    let color_memory = unsafe {
-        dev.allocate_memory(
-            &vk::MemoryAllocateInfo::default()
-                .allocation_size(c_reqs.size)
-                .memory_type_index(c_mem_idx),
-            None,
-        )
-    }
-    .map_err(|e| format!("Error reservando memoria offscreen color: {e}"))?;
-    unsafe { dev.bind_image_memory(color_image, color_memory, 0) }
-        .map_err(|e| format!("Error enlazando offscreen color: {e}"))?;
-    let color_view = ctx.create_image_view(
-        color_image,
-        vk::Format::R8G8B8A8_UNORM,
-        vk::ImageAspectFlags::COLOR,
-    )?;
-
-    let depth_format = ctx.swapchain.depth_format;
-    let depth_info = vk::ImageCreateInfo::default()
-        .image_type(vk::ImageType::TYPE_2D)
-        .format(depth_format)
-        .extent(vk::Extent3D {
-            width: extent.width.max(1),
-            height: extent.height.max(1),
-            depth: 1,
-        })
-        .mip_levels(1)
-        .array_layers(1)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .tiling(vk::ImageTiling::OPTIMAL)
-        .usage(
-            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
-                | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
-        )
-        .sharing_mode(vk::SharingMode::EXCLUSIVE)
-        .initial_layout(vk::ImageLayout::UNDEFINED);
-    let depth_image = unsafe { dev.create_image(&depth_info, None) }
-        .map_err(|e| format!("Error creando depth offscreen: {e}"))?;
-    let d_reqs = unsafe { dev.get_image_memory_requirements(depth_image) };
-    let depth_memory = ctx.allocate_depth_memory(d_reqs.memory_type_bits, d_reqs.size)?;
-    unsafe { dev.bind_image_memory(depth_image, depth_memory, 0) }
-        .map_err(|e| format!("Error enlazando offscreen depth: {e}"))?;
-    let depth_view = ctx.create_image_view(depth_image, depth_format, vk::ImageAspectFlags::DEPTH)?;
-
-    let attachments = [color_view, depth_view];
-    let fb_info = vk::FramebufferCreateInfo::default()
-        .render_pass(render_pass)
-        .attachments(&attachments)
-        .width(extent.width.max(1))
-        .height(extent.height.max(1))
-        .layers(1);
-    let framebuffer = unsafe { dev.create_framebuffer(&fb_info, None) }
-        .map_err(|e| format!("Error creando framebuffer offscreen: {e}"))?;
-
-    Ok(OffscreenTarget {
-        color_image,
-        color_memory,
-        color_view,
-        depth_image,
-        depth_memory,
-        depth_view,
-        framebuffer,
-        extent,
-    })
-}
-
-#[cfg(target_os = "android")]
-unsafe fn destroy_offscreen_target(dev: &ash::Device, t: &OffscreenTarget) {
-    unsafe {
-        dev.destroy_framebuffer(t.framebuffer, None);
-        dev.destroy_image_view(t.depth_view, None);
-        dev.destroy_image(t.depth_image, None);
-        dev.free_memory(t.depth_memory, None);
-        dev.destroy_image_view(t.color_view, None);
-        dev.destroy_image(t.color_image, None);
-        dev.free_memory(t.color_memory, None);
-    }
-}
-
-#[cfg(target_os = "android")]
-fn create_bloom_render_pass(dev: &ash::Device) -> Result<vk::RenderPass, String> {
-    let color_att = vk::AttachmentDescription::default()
-        .format(vk::Format::R8G8B8A8_UNORM)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .load_op(vk::AttachmentLoadOp::DONT_CARE)
-        .store_op(vk::AttachmentStoreOp::STORE)
-        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
-        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
-    let color_ref = vk::AttachmentReference {
-        attachment: 0,
-        layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
-    };
-    let subpass = vk::SubpassDescription::default()
-        .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
-        .color_attachments(std::slice::from_ref(&color_ref));
-    let deps = [
-        vk::SubpassDependency::default()
-            .src_subpass(vk::SUBPASS_EXTERNAL)
-            .dst_subpass(0)
-            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-            .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
-            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-            .dst_access_mask(vk::AccessFlags::SHADER_READ),
-        vk::SubpassDependency::default()
-            .src_subpass(0)
-            .dst_subpass(vk::SUBPASS_EXTERNAL)
-            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
-            .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
-            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
-            .dst_access_mask(vk::AccessFlags::SHADER_READ),
-    ];
-    let info = vk::RenderPassCreateInfo::default()
-        .attachments(std::slice::from_ref(&color_att))
-        .subpasses(std::slice::from_ref(&subpass))
-        .dependencies(&deps);
-    unsafe { dev.create_render_pass(&info, None) }
-        .map_err(|e| format!("Error creando bloom render pass: {e}"))
-}
-
-#[cfg(target_os = "android")]
-fn create_bloom_target(
-    ctx: &VulkanContext,
-    render_pass: vk::RenderPass,
-    extent: vk::Extent2D,
-) -> Result<BloomTarget, String> {
-    let dev = &ctx.device;
-    let color_info = vk::ImageCreateInfo::default()
-        .image_type(vk::ImageType::TYPE_2D)
-        .format(vk::Format::R8G8B8A8_UNORM)
-        .extent(vk::Extent3D {
-            width: extent.width.max(1),
-            height: extent.height.max(1),
-            depth: 1,
-        })
-        .mip_levels(1)
-        .array_layers(1)
-        .samples(vk::SampleCountFlags::TYPE_1)
-        .tiling(vk::ImageTiling::OPTIMAL)
-        .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED)
-        .sharing_mode(vk::SharingMode::EXCLUSIVE)
-        .initial_layout(vk::ImageLayout::UNDEFINED);
-    let color_image = unsafe { dev.create_image(&color_info, None) }
-        .map_err(|e| format!("Error creando color bloom: {e}"))?;
-    let c_reqs = unsafe { dev.get_image_memory_requirements(color_image) };
-    let c_mem_idx = ctx.find_memory_type(c_reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
-    let color_memory = unsafe {
-        dev.allocate_memory(
-            &vk::MemoryAllocateInfo::default()
-                .allocation_size(c_reqs.size)
-                .memory_type_index(c_mem_idx),
-            None,
-        )
-    }
-    .map_err(|e| format!("Error reservando memoria bloom: {e}"))?;
-    unsafe { dev.bind_image_memory(color_image, color_memory, 0) }
-        .map_err(|e| format!("Error enlazando bloom color: {e}"))?;
-    let color_view = ctx.create_image_view(
-        color_image,
-        vk::Format::R8G8B8A8_UNORM,
-        vk::ImageAspectFlags::COLOR,
-    )?;
-    let fb_info = vk::FramebufferCreateInfo::default()
-        .render_pass(render_pass)
-        .attachments(std::slice::from_ref(&color_view))
-        .width(extent.width.max(1))
-        .height(extent.height.max(1))
-        .layers(1);
-    let framebuffer = unsafe { dev.create_framebuffer(&fb_info, None) }
-        .map_err(|e| format!("Error creando framebuffer bloom: {e}"))?;
-    Ok(BloomTarget {
-        color_image,
-        color_memory,
-        color_view,
-        framebuffer,
-        extent,
-    })
-}
-
-#[cfg(target_os = "android")]
-unsafe fn destroy_bloom_target(dev: &ash::Device, t: &BloomTarget) {
-    unsafe {
-        dev.destroy_framebuffer(t.framebuffer, None);
-        dev.destroy_image_view(t.color_view, None);
-        dev.destroy_image(t.color_image, None);
-        dev.free_memory(t.color_memory, None);
-    }
-}
-
-#[cfg(target_os = "android")]
-fn update_texture_descriptor(
-    dev: &ash::Device,
-    desc_set: vk::DescriptorSet,
-    sampler: vk::Sampler,
-    view: vk::ImageView,
-) {
-    let img_desc = vk::DescriptorImageInfo {
-        sampler,
-        image_view: view,
-        image_layout: vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-    };
-    let write = vk::WriteDescriptorSet::default()
-        .dst_set(desc_set)
-        .dst_binding(0)
-        .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
-        .image_info(std::slice::from_ref(&img_desc));
-    unsafe {
-        dev.update_descriptor_sets(&[write], &[]);
-    }
-}
-
-#[cfg(target_os = "android")]
-fn create_mesh_pipeline(
-    dev: &ash::Device,
-    render_pass: vk::RenderPass,
-    layout: vk::PipelineLayout,
-    pipeline_cache: vk::PipelineCache,
-) -> Result<vk::Pipeline, String> {
-    let vert = create_shader_module(dev, MESH_VERT_SPV)?;
-    let frag = create_shader_module(dev, MESH_FRAG_SPV)?;
-    let entry = CString::new("main").unwrap();
-    let stages = [
-        vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::VERTEX)
-            .module(vert)
-            .name(&entry),
-        vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::FRAGMENT)
-            .module(frag)
-            .name(&entry),
-    ];
-
-    let binding_desc = vk::VertexInputBindingDescription {
-        binding: 0,
-        stride: std::mem::size_of::<Vertex>() as u32,
-        input_rate: vk::VertexInputRate::VERTEX,
-    };
-    let attr_descs = [
-        vk::VertexInputAttributeDescription {
-            location: 0,
-            binding: 0,
-            format: vk::Format::R32G32B32_SFLOAT,
-            offset: 0,
-        },
-        vk::VertexInputAttributeDescription {
-            location: 1,
-            binding: 0,
-            format: vk::Format::R32G32B32_SFLOAT,
-            offset: 12,
-        },
-        vk::VertexInputAttributeDescription {
-            location: 2,
-            binding: 0,
-            format: vk::Format::R32G32_SFLOAT,
-            offset: 24,
-        },
-    ];
-    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default()
-        .vertex_binding_descriptions(std::slice::from_ref(&binding_desc))
-        .vertex_attribute_descriptions(&attr_descs);
-    let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-        .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-    let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-        .viewport_count(1)
-        .scissor_count(1);
-    // Back-face culling activo: perspective_vk invierte Y (-f) cancelando el eje Y hacia abajo
-    // del framebuffer Vulkan, por lo que las caras CCW en mundo siguen siendo COUNTER_CLOCKWISE.
-    let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-        .polygon_mode(vk::PolygonMode::FILL)
-        .line_width(1.0)
-        .cull_mode(vk::CullModeFlags::BACK)
-        .front_face(vk::FrontFace::COUNTER_CLOCKWISE);
-    let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-    let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
-        .depth_test_enable(true)
-        .depth_write_enable(true)
-        .depth_compare_op(vk::CompareOp::LESS);
-    let blend_att = vk::PipelineColorBlendAttachmentState::default()
-        .color_write_mask(vk::ColorComponentFlags::RGBA)
-        .blend_enable(false);
-    let color_blend = vk::PipelineColorBlendStateCreateInfo::default()
-        .attachments(std::slice::from_ref(&blend_att));
-    let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-    let dynamic_state =
-        vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
-
-    let info = vk::GraphicsPipelineCreateInfo::default()
-        .stages(&stages)
-        .vertex_input_state(&vertex_input)
-        .input_assembly_state(&input_assembly)
-        .viewport_state(&viewport_state)
-        .rasterization_state(&rasterizer)
-        .multisample_state(&multisampling)
-        .depth_stencil_state(&depth_stencil)
-        .color_blend_state(&color_blend)
-        .dynamic_state(&dynamic_state)
-        .layout(layout)
-        .render_pass(render_pass)
-        .subpass(0);
-
-    let res = unsafe { dev.create_graphics_pipelines(pipeline_cache, &[info], None) };
-    unsafe {
-        dev.destroy_shader_module(vert, None);
-        dev.destroy_shader_module(frag, None);
-    }
-    res.map(|v| v[0])
-        .map_err(|(_, e)| format!("Error creando mesh pipeline Vulkan 1.1: {e}"))
-}
-
-#[cfg(target_os = "android")]
-fn create_bloom_pipeline(
-    dev: &ash::Device,
-    render_pass: vk::RenderPass,
-    layout: vk::PipelineLayout,
-    pipeline_cache: vk::PipelineCache,
-) -> Result<vk::Pipeline, String> {
-    let vert = create_shader_module(dev, POST_VERT_SPV)?;
-    let frag = create_shader_module(dev, BLOOM_FRAG_SPV)?;
-    let entry = CString::new("main").unwrap();
-    let stages = [
-        vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::VERTEX)
-            .module(vert)
-            .name(&entry),
-        vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::FRAGMENT)
-            .module(frag)
-            .name(&entry),
-    ];
-    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
-    let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-        .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-    let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-        .viewport_count(1)
-        .scissor_count(1);
-    let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-        .polygon_mode(vk::PolygonMode::FILL)
-        .line_width(1.0)
-        .cull_mode(vk::CullModeFlags::NONE);
-    let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-    let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
-        .depth_test_enable(false)
-        .depth_write_enable(false);
-    let blend_att = vk::PipelineColorBlendAttachmentState::default()
-        .color_write_mask(vk::ColorComponentFlags::RGBA)
-        .blend_enable(false);
-    let color_blend = vk::PipelineColorBlendStateCreateInfo::default()
-        .attachments(std::slice::from_ref(&blend_att));
-    let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-    let dynamic_state =
-        vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
-
-    let info = vk::GraphicsPipelineCreateInfo::default()
-        .stages(&stages)
-        .vertex_input_state(&vertex_input)
-        .input_assembly_state(&input_assembly)
-        .viewport_state(&viewport_state)
-        .rasterization_state(&rasterizer)
-        .multisample_state(&multisampling)
-        .depth_stencil_state(&depth_stencil)
-        .color_blend_state(&color_blend)
-        .dynamic_state(&dynamic_state)
-        .layout(layout)
-        .render_pass(render_pass)
-        .subpass(0);
-
-    let res = unsafe { dev.create_graphics_pipelines(pipeline_cache, &[info], None) };
-    unsafe {
-        dev.destroy_shader_module(vert, None);
-        dev.destroy_shader_module(frag, None);
-    }
-    res.map(|v| v[0])
-        .map_err(|(_, e)| format!("Error creando bloom pipeline Vulkan 1.1: {e}"))
-}
-
-#[cfg(target_os = "android")]
-fn create_post_pipeline(
-    dev: &ash::Device,
-    render_pass: vk::RenderPass,
-    layout: vk::PipelineLayout,
-    pipeline_cache: vk::PipelineCache,
-) -> Result<vk::Pipeline, String> {
-    let vert = create_shader_module(dev, POST_VERT_SPV)?;
-    let frag = create_shader_module(dev, POST_FRAG_SPV)?;
-    let entry = CString::new("main").unwrap();
-    let stages = [
-        vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::VERTEX)
-            .module(vert)
-            .name(&entry),
-        vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::FRAGMENT)
-            .module(frag)
-            .name(&entry),
-    ];
-
-    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
-    let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-        .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-    let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-        .viewport_count(1)
-        .scissor_count(1);
-    let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-        .polygon_mode(vk::PolygonMode::FILL)
-        .line_width(1.0)
-        .cull_mode(vk::CullModeFlags::NONE);
-    let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-    let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
-        .depth_test_enable(false)
-        .depth_write_enable(false);
-    let blend_att = vk::PipelineColorBlendAttachmentState::default()
-        .color_write_mask(vk::ColorComponentFlags::RGBA)
-        .blend_enable(false);
-    let color_blend = vk::PipelineColorBlendStateCreateInfo::default()
-        .attachments(std::slice::from_ref(&blend_att));
-    let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-    let dynamic_state =
-        vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
-
-    let info = vk::GraphicsPipelineCreateInfo::default()
-        .stages(&stages)
-        .vertex_input_state(&vertex_input)
-        .input_assembly_state(&input_assembly)
-        .viewport_state(&viewport_state)
-        .rasterization_state(&rasterizer)
-        .multisample_state(&multisampling)
-        .depth_stencil_state(&depth_stencil)
-        .color_blend_state(&color_blend)
-        .dynamic_state(&dynamic_state)
-        .layout(layout)
-        .render_pass(render_pass)
-        .subpass(0);
-
-    let res = unsafe { dev.create_graphics_pipelines(pipeline_cache, &[info], None) };
-    unsafe {
-        dev.destroy_shader_module(vert, None);
-        dev.destroy_shader_module(frag, None);
-    }
-    res.map(|v| v[0])
-        .map_err(|(_, e)| format!("Error creando post pipeline Vulkan 1.1: {e}"))
-}
-
-#[cfg(target_os = "android")]
-fn create_ui_pipeline(
-    dev: &ash::Device,
-    render_pass: vk::RenderPass,
-    layout: vk::PipelineLayout,
-    pipeline_cache: vk::PipelineCache,
-) -> Result<vk::Pipeline, String> {
-    let vert = create_shader_module(dev, UI_VERT_SPV)?;
-    let frag = create_shader_module(dev, UI_FRAG_SPV)?;
-    let entry = CString::new("main").unwrap();
-    let stages = [
-        vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::VERTEX)
-            .module(vert)
-            .name(&entry),
-        vk::PipelineShaderStageCreateInfo::default()
-            .stage(vk::ShaderStageFlags::FRAGMENT)
-            .module(frag)
-            .name(&entry),
-    ];
-
-    let binding_desc = vk::VertexInputBindingDescription {
-        binding: 0,
-        stride: std::mem::size_of::<UiVertex>() as u32,
-        input_rate: vk::VertexInputRate::VERTEX,
-    };
-    let attr_descs = [
-        vk::VertexInputAttributeDescription {
-            location: 0,
-            binding: 0,
-            format: vk::Format::R32G32_SFLOAT,
-            offset: 0,
-        },
-        vk::VertexInputAttributeDescription {
-            location: 1,
-            binding: 0,
-            format: vk::Format::R32G32_SFLOAT,
-            offset: 8,
-        },
-    ];
-    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default()
-        .vertex_binding_descriptions(std::slice::from_ref(&binding_desc))
-        .vertex_attribute_descriptions(&attr_descs);
-    let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
-        .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
-    let viewport_state = vk::PipelineViewportStateCreateInfo::default()
-        .viewport_count(1)
-        .scissor_count(1);
-    let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
-        .polygon_mode(vk::PolygonMode::FILL)
-        .line_width(1.0)
-        .cull_mode(vk::CullModeFlags::NONE);
-    let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
-        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
-    let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
-        .depth_test_enable(false)
-        .depth_write_enable(false);
-    let blend_att = vk::PipelineColorBlendAttachmentState::default()
-        .color_write_mask(vk::ColorComponentFlags::RGBA)
-        .blend_enable(true)
-        .src_color_blend_factor(vk::BlendFactor::ONE)
-        .dst_color_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
-        .color_blend_op(vk::BlendOp::ADD)
-        .src_alpha_blend_factor(vk::BlendFactor::ONE)
-        .dst_alpha_blend_factor(vk::BlendFactor::ONE_MINUS_SRC_ALPHA)
-        .alpha_blend_op(vk::BlendOp::ADD);
-    let color_blend = vk::PipelineColorBlendStateCreateInfo::default()
-        .attachments(std::slice::from_ref(&blend_att));
-    let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
-    let dynamic_state =
-        vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
-
-    let info = vk::GraphicsPipelineCreateInfo::default()
-        .stages(&stages)
-        .vertex_input_state(&vertex_input)
-        .input_assembly_state(&input_assembly)
-        .viewport_state(&viewport_state)
-        .rasterization_state(&rasterizer)
-        .multisample_state(&multisampling)
-        .depth_stencil_state(&depth_stencil)
-        .color_blend_state(&color_blend)
-        .dynamic_state(&dynamic_state)
-        .layout(layout)
-        .render_pass(render_pass)
-        .subpass(0);
-
-    let res = unsafe { dev.create_graphics_pipelines(pipeline_cache, &[info], None) };
-    unsafe {
-        dev.destroy_shader_module(vert, None);
-        dev.destroy_shader_module(frag, None);
-    }
-    res.map(|v| v[0])
-        .map_err(|(_, e)| format!("Error creando UI pipeline Vulkan 1.1: {e}"))
-}
-
-#[cfg(target_os = "android")]
-fn upload_buffer_data(
-    ctx: &VulkanContext,
-    data: &[u8],
-    usage: vk::BufferUsageFlags,
-) -> Result<(vk::Buffer, vk::DeviceMemory), String> {
-    let size = data.len().max(4) as vk::DeviceSize;
-    let (staging, staging_mem) = ctx.create_buffer(
-        size,
-        vk::BufferUsageFlags::TRANSFER_SRC,
-        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-    )?;
-    unsafe {
-        let ptr = ctx
-            .device
-            .map_memory(staging_mem, 0, size, vk::MemoryMapFlags::empty())
-            .map_err(|e| format!("Error mapeando staging buffer: {e}"))?;
-        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u8, data.len());
-        ctx.device.unmap_memory(staging_mem);
-    }
-    let (buffer, memory) = ctx.create_buffer(
-        size,
-        usage | vk::BufferUsageFlags::TRANSFER_DST,
-        vk::MemoryPropertyFlags::DEVICE_LOCAL,
-    )?;
-    let cb = ctx.begin_single_time_commands()?;
-    let copy = vk::BufferCopy {
-        src_offset: 0,
-        dst_offset: 0,
-        size,
-    };
-    unsafe {
-        ctx.device.cmd_copy_buffer(cb, staging, buffer, &[copy]);
-    }
-    ctx.end_single_time_commands(cb)?;
-    unsafe {
-        ctx.device.destroy_buffer(staging, None);
-        ctx.device.free_memory(staging_mem, None);
-    }
-    Ok((buffer, memory))
-}
-
-#[cfg(target_os = "android")]
-fn upload_texture_with_set(
-    ctx: &VulkanContext,
-    desc_set: vk::DescriptorSet,
-    sampler: vk::Sampler,
-    img: &DecodedImage,
-    format: vk::Format,
-    generate_mips: bool,
-) -> Result<GpuTexture, String> {
-    let width = img.width.max(1);
-    let height = img.height.max(1);
-    let size = img.pixels.len().max(4) as vk::DeviceSize;
-    let can_mip = generate_mips && (width > 1 || height > 1) && ctx.supports_linear_blit(format);
-    let mip_levels = if can_mip {
-        (width.max(height) as f32).log2().floor() as u32 + 1
-    } else {
-        1
-    };
-
-    let (staging, staging_mem) = ctx.create_buffer(
-        size,
-        vk::BufferUsageFlags::TRANSFER_SRC,
-        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-    )?;
-    unsafe {
-        let ptr = ctx
-            .device
-            .map_memory(staging_mem, 0, size, vk::MemoryMapFlags::empty())
-            .map_err(|e| format!("Error mapeando textura staging: {e}"))?;
-        std::ptr::copy_nonoverlapping(img.pixels.as_ptr(), ptr as *mut u8, img.pixels.len());
-        ctx.device.unmap_memory(staging_mem);
-    }
-
-    let mut usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
-    if can_mip {
-        usage |= vk::ImageUsageFlags::TRANSFER_SRC;
-    }
-    let img_info = vk::ImageCreateInfo::default()
-        .image_type(vk::ImageType::TYPE_2D)
-        .extent(vk::Extent3D {
-            width,
-            height,
-            depth: 1,
-        })
-        .mip_levels(mip_levels)
-        .array_layers(1)
-        .format(format)
-        .tiling(vk::ImageTiling::OPTIMAL)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .usage(usage)
-        .sharing_mode(vk::SharingMode::EXCLUSIVE)
-        .samples(vk::SampleCountFlags::TYPE_1);
-    let image = unsafe { ctx.device.create_image(&img_info, None) }
-        .map_err(|e| format!("Error creando VkImage de textura: {e}"))?;
-    let reqs = unsafe { ctx.device.get_image_memory_requirements(image) };
-    let mem_idx = ctx.find_memory_type(reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
-    let alloc = vk::MemoryAllocateInfo::default()
-        .allocation_size(reqs.size)
-        .memory_type_index(mem_idx);
-    let memory = unsafe { ctx.device.allocate_memory(&alloc, None) }
-        .map_err(|e| format!("Error reservando memoria de textura: {e}"))?;
-    unsafe { ctx.device.bind_image_memory(image, memory, 0) }
-        .map_err(|e| format!("Error enlazando memoria de textura: {e}"))?;
-
-    let cb = ctx.begin_single_time_commands()?;
-    transition_image_layout_mips(
-        &ctx.device,
-        cb,
-        image,
-        vk::ImageLayout::UNDEFINED,
-        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-        0,
-        mip_levels,
-    );
-    let region = vk::BufferImageCopy {
-        buffer_offset: 0,
-        buffer_row_length: 0,
-        buffer_image_height: 0,
-        image_subresource: vk::ImageSubresourceLayers {
-            aspect_mask: vk::ImageAspectFlags::COLOR,
-            mip_level: 0,
-            base_array_layer: 0,
-            layer_count: 1,
-        },
-        image_offset: vk::Offset3D { x: 0, y: 0, z: 0 },
-        image_extent: vk::Extent3D {
-            width,
-            height,
-            depth: 1,
-        },
-    };
-    unsafe {
-        ctx.device.cmd_copy_buffer_to_image(
-            cb,
-            staging,
-            image,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            &[region],
-        );
-    }
-    if mip_levels > 1 {
-        generate_mipmaps(&ctx.device, cb, image, width as i32, height as i32, mip_levels);
-    } else {
-        transition_image_layout_mips(
-            &ctx.device,
-            cb,
-            image,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            0,
-            1,
-        );
-    }
-    ctx.end_single_time_commands(cb)?;
-    unsafe {
-        ctx.device.destroy_buffer(staging, None);
-        ctx.device.free_memory(staging_mem, None);
-    }
-
-    let view_info = vk::ImageViewCreateInfo::default()
-        .image(image)
-        .view_type(vk::ImageViewType::TYPE_2D)
-        .format(format)
-        .subresource_range(vk::ImageSubresourceRange {
-            aspect_mask: vk::ImageAspectFlags::COLOR,
-            base_mip_level: 0,
-            level_count: mip_levels,
-            base_array_layer: 0,
-            layer_count: 1,
-        });
-    let view = unsafe { ctx.device.create_image_view(&view_info, None) }
-        .map_err(|e| format!("Error creando VkImageView de textura: {e}"))?;
-    update_texture_descriptor(&ctx.device, desc_set, sampler, view);
-
-    Ok(GpuTexture {
-        image,
-        memory,
-        view,
-        desc_set,
-        width,
-        height,
-    })
-}
-
-#[cfg(target_os = "android")]
-fn upload_texture(
-    ctx: &VulkanContext,
-    pool: vk::DescriptorPool,
-    layout: vk::DescriptorSetLayout,
-    sampler: vk::Sampler,
-    img: &DecodedImage,
-    format: vk::Format,
-    generate_mips: bool,
-) -> Result<GpuTexture, String> {
-    let desc_set = unsafe {
-        ctx.device.allocate_descriptor_sets(
-            &vk::DescriptorSetAllocateInfo::default()
-                .descriptor_pool(pool)
-                .set_layouts(std::slice::from_ref(&layout)),
-        )
-    }
-    .map_err(|e| format!("Error asignando descriptor de textura: {e}"))?[0];
-    upload_texture_with_set(ctx, desc_set, sampler, img, format, generate_mips)
-}
-
-#[cfg(target_os = "android")]
-fn upload_model(
-    ctx: &VulkanContext,
-    pool: vk::DescriptorPool,
-    layout: vk::DescriptorSetLayout,
-    sampler: vk::Sampler,
-    model: &LoadedModel,
-) -> Result<GpuModel, String> {
-    let mut textures = Vec::with_capacity(model.images.len());
-    for img in &model.images {
-        textures.push(upload_texture(
-            ctx,
-            pool,
-            layout,
-            sampler,
-            img,
-            vk::Format::R8G8B8A8_SRGB,
-            true,
-        )?);
-    }
-    let mut primitives = Vec::with_capacity(model.primitives.len());
-    for p in &model.primitives {
-        if p.vertices.is_empty() || p.indices.is_empty() {
-            continue;
-        }
-        let (vb, vbm) = upload_buffer_data(
-            ctx,
-            as_bytes(&p.vertices),
-            vk::BufferUsageFlags::VERTEX_BUFFER,
-        )?;
-        let (ib, ibm) = upload_buffer_data(
-            ctx,
-            as_bytes(&p.indices),
-            vk::BufferUsageFlags::INDEX_BUFFER,
-        )?;
-        primitives.push(GpuPrimitive {
-            vertex_buffer: vb,
-            vertex_memory: vbm,
-            index_buffer: ib,
-            index_memory: ibm,
-            index_count: p.indices.len() as u32,
-            texture_idx: p.base_color_image,
-            base_color: p.base_color,
-            metallic: p.metallic,
-            roughness: p.roughness,
-            emissive_strength: p.emissive_strength,
-        });
-    }
-    Ok(GpuModel {
-        primitives,
-        textures,
-    })
-}
-
-#[cfg(target_os = "android")]
-fn transition_image_layout_mips(
-    dev: &ash::Device,
-    cb: vk::CommandBuffer,
-    image: vk::Image,
-    old_layout: vk::ImageLayout,
-    new_layout: vk::ImageLayout,
-    base_mip: u32,
-    level_count: u32,
-) {
-    let (src_access, dst_access, src_stage, dst_stage) =
-        if old_layout == vk::ImageLayout::UNDEFINED
-            && new_layout == vk::ImageLayout::TRANSFER_DST_OPTIMAL
-        {
-            (
-                vk::AccessFlags::empty(),
-                vk::AccessFlags::TRANSFER_WRITE,
-                vk::PipelineStageFlags::TOP_OF_PIPE,
-                vk::PipelineStageFlags::TRANSFER,
-            )
-        } else {
-            (
-                vk::AccessFlags::TRANSFER_WRITE,
-                vk::AccessFlags::SHADER_READ,
-                vk::PipelineStageFlags::TRANSFER,
-                vk::PipelineStageFlags::FRAGMENT_SHADER,
-            )
-        };
-    let barrier = vk::ImageMemoryBarrier::default()
-        .old_layout(old_layout)
-        .new_layout(new_layout)
-        .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-        .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-        .image(image)
-        .subresource_range(vk::ImageSubresourceRange {
-            aspect_mask: vk::ImageAspectFlags::COLOR,
-            base_mip_level: base_mip,
-            level_count,
-            base_array_layer: 0,
-            layer_count: 1,
-        })
-        .src_access_mask(src_access)
-        .dst_access_mask(dst_access);
-    unsafe {
-        dev.cmd_pipeline_barrier(
-            cb,
-            src_stage,
-            dst_stage,
-            vk::DependencyFlags::empty(),
-            &[],
-            &[],
-            &[barrier],
-        );
-    }
-}
-
-#[cfg(target_os = "android")]
-fn generate_mipmaps(
-    dev: &ash::Device,
-    cb: vk::CommandBuffer,
-    image: vk::Image,
-    width: i32,
-    height: i32,
-    mip_levels: u32,
-) {
-    let mut mip_w = width;
-    let mut mip_h = height;
-    for level in 1..mip_levels {
-        let mut barrier = vk::ImageMemoryBarrier::default()
-            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-            .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .image(image)
-            .subresource_range(vk::ImageSubresourceRange {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                base_mip_level: level - 1,
-                level_count: 1,
-                base_array_layer: 0,
-                layer_count: 1,
-            })
-            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-            .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
-        unsafe {
-            dev.cmd_pipeline_barrier(
-                cb,
-                vk::PipelineStageFlags::TRANSFER,
-                vk::PipelineStageFlags::TRANSFER,
-                vk::DependencyFlags::empty(),
-                &[],
-                &[],
-                &[barrier],
-            );
-        }
-        let next_w = (mip_w / 2).max(1);
-        let next_h = (mip_h / 2).max(1);
-        let blit = vk::ImageBlit {
-            src_subresource: vk::ImageSubresourceLayers {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                mip_level: level - 1,
-                base_array_layer: 0,
-                layer_count: 1,
-            },
-            src_offsets: [
-                vk::Offset3D { x: 0, y: 0, z: 0 },
-                vk::Offset3D { x: mip_w, y: mip_h, z: 1 },
-            ],
-            dst_subresource: vk::ImageSubresourceLayers {
-                aspect_mask: vk::ImageAspectFlags::COLOR,
-                mip_level: level,
-                base_array_layer: 0,
-                layer_count: 1,
-            },
-            dst_offsets: [
-                vk::Offset3D { x: 0, y: 0, z: 0 },
-                vk::Offset3D { x: next_w, y: next_h, z: 1 },
-            ],
-        };
-        unsafe {
-            dev.cmd_blit_image(
-                cb,
-                image,
-                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
-                image,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &[blit],
-                vk::Filter::LINEAR,
-            );
-        }
-        barrier.old_layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
-        barrier.new_layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
-        barrier.src_access_mask = vk::AccessFlags::TRANSFER_READ;
-        barrier.dst_access_mask = vk::AccessFlags::SHADER_READ;
-        unsafe {
-            dev.cmd_pipeline_barrier(
-                cb,
-                vk::PipelineStageFlags::TRANSFER,
-                vk::PipelineStageFlags::FRAGMENT_SHADER,
-                vk::DependencyFlags::empty(),
-                &[],
-                &[],
-                &[barrier],
-            );
-        }
-        mip_w = next_w;
-        mip_h = next_h;
-    }
-    let last_barrier = vk::ImageMemoryBarrier::default()
-        .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
-        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
-        .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-        .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-        .image(image)
-        .subresource_range(vk::ImageSubresourceRange {
-            aspect_mask: vk::ImageAspectFlags::COLOR,
-            base_mip_level: mip_levels - 1,
-            level_count: 1,
-            base_array_layer: 0,
-            layer_count: 1,
-        })
-        .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
-        .dst_access_mask(vk::AccessFlags::SHADER_READ);
-    unsafe {
-        dev.cmd_pipeline_barrier(
-            cb,
-            vk::PipelineStageFlags::TRANSFER,
-            vk::PipelineStageFlags::FRAGMENT_SHADER,
-            vk::DependencyFlags::empty(),
-            &[],
-            &[],
-            &[last_barrier],
-        );
-    }
-}
-
-#[cfg(target_os = "android")]
-unsafe fn destroy_texture(dev: &ash::Device, tex: &GpuTexture) {
-    unsafe {
-        dev.destroy_image_view(tex.view, None);
-        dev.destroy_image(tex.image, None);
-        dev.free_memory(tex.memory, None);
-    }
-}

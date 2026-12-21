@@ -1,11 +1,11 @@
-//! Física de colisiones AABB en 2 pisos con deslizamiento suave y soporte
-//! de rampas/escaleras en el eje vertical (+Y).
+//! Física de colisiones AABB en 3 niveles (planta baja, planta alta y ático)
+//! + ciudad de pesadilla, con deslizamiento suave y rampas/escaleras (+Y).
 
 use crate::assets::WalkSurface;
 use glam::Vec3;
 use serde::Deserialize;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Copy, Deserialize)]
 pub struct Aabb {
     pub min: [f32; 3],
     pub max: [f32; 3],

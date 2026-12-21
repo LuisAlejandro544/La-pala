@@ -32,14 +32,18 @@ interruptores de luz (`switches`), 12 luces dinámicas, interactuables y AABBs.
 
 from __future__ import annotations
 
+import math
 from typing import Dict, List, Tuple
 
 from build_setup import add_office_monitor, add_pc_tower, add_plastic_stool, register_setup_materials
 from mesh_lib import Material, SceneModel
 
 FLOOR_H = 3.00
+ATTIC_Y = 6.00
 WALL_H_GF = 2.88
-WALL_H_UF = 2.80
+WALL_H_UF = 2.88
+WALL_H_ATTIC_KNEE = 1.35
+ATTIC_PEAK_Y = ATTIC_Y + 3.35
 SLAB_T = 0.12
 WALL_T = 0.16
 
@@ -83,6 +87,9 @@ def _register_house_materials(model: SceneModel, tex: Dict[str, str]) -> None:
         Material("pc_keyboard_mat", texture_path=tex["pc_keyboard"], roughness=0.35, emissive=(0.52, 0.62, 0.88)),
         Material("rgb_panel_mat", texture_path=tex["rgb_panel"], roughness=0.20, emissive=(0.68, 0.44, 0.92)),
         Material("tv_static_mat", texture_path=tex["tv_static"], roughness=0.25, emissive=(0.56, 0.62, 0.72)),
+        Material("roof_shingle_mat", base_color=(0.18, 0.19, 0.23, 1.0), roughness=0.95),
+        Material("crate_wood_mat", base_color=(0.48, 0.36, 0.22, 1.0), roughness=0.88),
+        Material("dusty_steel_mat", base_color=(0.34, 0.36, 0.40, 1.0), metallic=0.65, roughness=0.58),
     ]
     for m in mats:
         model.ensure_material(m)
@@ -243,6 +250,58 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         "y0": Y1,  # altura en min_z (-1.50)
         "y1": 0.0, # altura en max_z (3.00)
     })
+    # Ático (Y = 6.00) con hueco de escalera en X: 2.55..3.92, Z: -2.20..1.40
+    walk_surfaces.append({
+        "name": "attic_west",
+        "kind": "flat",
+        "min_x": -4.8,
+        "max_x": 2.55,
+        "min_z": -3.4,
+        "max_z": 4.6,
+        "y0": ATTIC_Y,
+        "y1": ATTIC_Y,
+    })
+    walk_surfaces.append({
+        "name": "attic_east",
+        "kind": "flat",
+        "min_x": 3.92,
+        "max_x": 6.0,
+        "min_z": -3.4,
+        "max_z": 4.6,
+        "y0": ATTIC_Y,
+        "y1": ATTIC_Y,
+    })
+    walk_surfaces.append({
+        "name": "attic_north",
+        "kind": "flat",
+        "min_x": 2.55,
+        "max_x": 3.92,
+        "min_z": -3.4,
+        "max_z": -2.20,
+        "y0": ATTIC_Y,
+        "y1": ATTIC_Y,
+    })
+    walk_surfaces.append({
+        "name": "attic_south",
+        "kind": "flat",
+        "min_x": 2.55,
+        "max_x": 3.92,
+        "min_z": 1.40,
+        "max_z": 4.6,
+        "y0": ATTIC_Y,
+        "y1": ATTIC_Y,
+    })
+    # Escalera del ático: Z = 1.40 (Y=3.00) sube hacia el norte hasta Z = -2.20 (Y=6.00)
+    walk_surfaces.append({
+        "name": "attic_stairs",
+        "kind": "ramp_z",
+        "min_x": 2.55,
+        "max_x": 3.92,
+        "min_z": -2.20,
+        "max_z": 1.40,
+        "y0": ATTIC_Y,
+        "y1": Y1,
+    })
 
     # ==================================================================
     # PISOS FÍSICOS (sin solapamientos z-fighting)
@@ -268,9 +327,17 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         model.add_box("floor_wood_mat", (-0.375, Y1 - SLAB_T * 0.5, 0.6), (8.85, SLAB_T, 8.0), uv_scale=0.60)
         model.add_box("floor_wood_mat", (5.025, Y1 - SLAB_T * 0.5, -2.45), (1.95, SLAB_T, 1.90), uv_scale=0.60)
 
-    # Techo del segundo piso
-    if include_ceiling:
-        model.add_box("ceiling_mat", (0.6, Y1 + WALL_H_UF + 0.06, 0.6), (11.1, 0.12, 8.3), uv_scale=0.45)
+    # Losa del ático / techo del 2do piso (con hueco de escalera X:2.55..3.92, Z:-2.20..1.40)
+    if include_ceiling and not cutaway:
+        sy = ATTIC_Y - SLAB_T * 0.5
+        # Oeste (X: -4.8..2.55, Z: -3.4..4.6)
+        model.add_box("floor_wood_mat", (-1.125, sy, 0.6), (7.35, SLAB_T, 8.0), uv_scale=0.58)
+        # Este (X: 3.92..6.0, Z: -3.4..4.6)
+        model.add_box("floor_wood_mat", (4.96, sy, 0.6), (2.08, SLAB_T, 8.0), uv_scale=0.58)
+        # Norte sobre descanso del ático (X: 2.55..3.92, Z: -3.4..-2.20)
+        model.add_box("floor_wood_mat", (3.235, sy, -2.80), (1.37, SLAB_T, 1.20), uv_scale=0.58)
+        # Sur sobre pasillo (X: 2.55..3.92, Z: 1.40..4.6)
+        model.add_box("floor_wood_mat", (3.235, sy, 3.00), (1.37, SLAB_T, 3.20), uv_scale=0.58)
 
     # ==================================================================
     # PAREDES PERIMETRALES PLANTA BAJA (Y: 0 .. 2.88)
@@ -403,8 +470,8 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         _add_light_switch(model, (0.89, Y1 + 1.25, 2.75), axis="x")  # dormitorio
         _add_light_switch(model, (1.12, Y1 + 1.25, 1.18), axis="x")  # pasillo alto
 
-        # Lámpara colgante dormitorio + pasillo alto
-        for lx, lz in ((-1.9, 2.0), (2.5, 0.2)):
+        # Lámpara colgante dormitorio + pasillo alto (fuera del hueco de la escalera al ático)
+        for lx, lz in ((-1.9, 2.0), (1.80, 2.00)):
             model.add_cylinder("dark_metal_mat", (lx, top_y, lz), (lx, top_y - 0.50, lz), 0.012, 0.012, segments=8)
             model.add_cylinder("lamp_shade_mat", (lx, top_y - 0.62, lz), (lx, top_y - 0.46, lz), 0.20, 0.07, segments=16)
             model.add_sphere("lamp_glow_mat", (lx, top_y - 0.62, lz), (0.055, 0.055, 0.055), rings=8, segments=10)
@@ -473,6 +540,117 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         cx, cz = dx - 0.38, dz + 0.96
         add_plastic_stool(model, (cx, cz), Y1)
         colliders.append({"min": [cx - 0.22, Y1, cz - 0.22], "max": [cx + 0.22, Y1 + 0.50, cz + 0.22]})
+
+        # ==============================================================
+        # ESCALERA Y ACCESO AL ÁTICO (desde el pasillo alto, X: 2.55..3.92)
+        # ==============================================================
+        # Marco de la puerta del ático en Z = 1.40 (usa door_bedroom.glb de 0.92 m en X: 2.78..3.70)
+        _add_wall_segment(model, 2.50, 1.40, 2.78, 1.40, Y1, top_y, 0.14, "wall_plaster_mat", colliders, floor_base=Y1)
+        _add_wall_segment(model, 3.70, 1.40, 4.02, 1.40, Y1, top_y, 0.14, "wall_plaster_mat", colliders, floor_base=Y1)
+        _add_wall_segment(model, 2.78, 1.40, 3.70, 1.40, Y1 + 2.12, top_y, 0.14, "wall_plaster_mat", colliders, add_baseboard=False, floor_base=Y1)
+        model.add_box("walnut_mat", (2.76, Y1 + 1.06, 1.40), (0.06, 2.14, 0.19))
+        model.add_box("walnut_mat", (3.72, Y1 + 1.06, 1.40), (0.06, 2.14, 0.19))
+        model.add_box("walnut_mat", (3.24, Y1 + 2.14, 1.40), (1.02, 0.06, 0.19))
+        # Tabique lateral oeste de la caja de escalera al ático (en planta alta)
+        _add_wall_segment(model, 2.52, -2.20, 2.52, 1.40, Y1, top_y, 0.10, "wall_plaster_mat", colliders, floor_base=Y1)
+        # Escalones del ático: Z = 1.40 (Y=3.00) -> Z = -2.20 (Y=6.00)
+        attic_steps = 15
+        a_step_d = 3.60 / attic_steps
+        a_step_h = (ATTIC_Y - Y1) / attic_steps
+        for i in range(attic_steps):
+            ay = Y1 + (i + 1) * a_step_h
+            az = 1.40 - (i + 0.5) * a_step_d
+            r_bot = max(Y1, ay - a_step_h)
+            r_h = max(ay - 0.04 - r_bot, 0.01)
+            model.add_box("walnut_mat", (3.235, r_bot + r_h * 0.5, az), (1.30, r_h, a_step_d), uv_scale=0.8)
+            model.add_box("floor_wood_mat", (3.235, ay - 0.02, az), (1.32, 0.04, a_step_d), uv_scale=0.85)
+        # Interruptor de luz del ático junto al marco de entrada
+        _add_light_switch(model, (2.40, Y1 + 1.25, 1.50), axis="z")
+
+        # ==============================================================
+        # ÁTICO EXPLORABLE (3ER NIVEL, Y = 6.00 .. 9.35)
+        # ==============================================================
+        if include_ceiling:
+            # Muros laterales bajos (rodilla) norte y sur
+            _add_wall_segment(model, X0, Z0, X1, Z0, ATTIC_Y, ATTIC_Y + WALL_H_ATTIC_KNEE, WALL_T, "wall_plaster_mat", colliders, floor_base=ATTIC_Y)
+            _add_wall_segment(model, X0, Z1, X1, Z1, ATTIC_Y, ATTIC_Y + WALL_H_ATTIC_KNEE, WALL_T, "wall_plaster_mat", colliders, floor_base=ATTIC_Y)
+            # Hastiales este y oeste escalonados (encajan bajo el tejado a dos aguas)
+            _add_wall_segment(model, X0, Z0, X0, 0.0, ATTIC_Y, ATTIC_Y + WALL_H_ATTIC_KNEE, WALL_T, "wall_plaster_mat", colliders, floor_base=ATTIC_Y)
+            _add_wall_segment(model, X0, 1.2, X0, Z1, ATTIC_Y, ATTIC_Y + WALL_H_ATTIC_KNEE, WALL_T, "wall_plaster_mat", colliders, floor_base=ATTIC_Y)
+            _add_wall_segment(model, X0, 0.0, X0, 1.2, ATTIC_Y, ATTIC_Y + 0.85, WALL_T, "wall_plaster_mat", colliders, floor_base=ATTIC_Y)
+            model.add_box("glass_night_mat", (X0 - 0.02, ATTIC_Y + 1.42, 0.60), (0.04, 1.12, 1.18), uv_per_face=True)
+            model.add_box("trim_white_mat", (X0 + 0.08, ATTIC_Y + 0.85, 0.60), (0.22, 0.05, 1.24))
+            _add_wall_segment(model, X1, Z0, X1, Z1, ATTIC_Y, ATTIC_Y + WALL_H_ATTIC_KNEE, WALL_T, "wall_plaster_mat", colliders, floor_base=ATTIC_Y)
+            # Triángulos escalonados de ambos hastiales para cerrar la pared hasta la cumbrera
+            band_h_raw = (ATTIC_PEAK_Y - (ATTIC_Y + WALL_H_ATTIC_KNEE)) / 5.0
+            for band in range(5):
+                t0 = (band + 0.5) / 5.0
+                by = ATTIC_Y + WALL_H_ATTIC_KNEE + (band + 0.5) * band_h_raw
+                bh = band_h_raw + 0.06
+                half_span = 4.0 * (1.0 - t0 * 0.90)
+                z_min_b = 0.60 - half_span
+                z_max_b = 0.60 + half_span
+                for gx in (X0, X1):
+                    if gx == X0 and band in (0, 1):
+                        # Deja exactamente el hueco Z: 0.0..1.2 para la ventana del hastial oeste
+                        l_len = max(0.0, 0.0 - z_min_b)
+                        r_len = max(0.0, z_max_b - 1.2)
+                        if l_len > 0.05:
+                            model.add_box("wall_plaster_mat", (gx, by, z_min_b + l_len * 0.5), (WALL_T, bh, l_len), uv_scale=0.5)
+                        if r_len > 0.05:
+                            model.add_box("wall_plaster_mat", (gx, by, 1.2 + r_len * 0.5), (WALL_T, bh, r_len), uv_scale=0.5)
+                        if band == 1:
+                            model.add_box("trim_white_mat", (gx + 0.04, ATTIC_Y + 1.98, 0.60), (0.20, 0.06, 1.26))
+                    else:
+                        model.add_box("wall_plaster_mat", (gx, by, 0.60), (WALL_T, bh, half_span * 2.0), uv_scale=0.5)
+
+            # Tejado a dos aguas (ridge E-W en Z = 0.60, Y = ATTIC_PEAK_Y)
+            dx_roof = X1 - X0 + 0.9
+            rise = ATTIC_PEAK_Y - (ATTIC_Y + WALL_H_ATTIC_KNEE)
+            run = 4.25
+            slope_len = math.hypot(rise, run)
+            slope_ang = math.atan2(rise, run)
+            mid_y = (ATTIC_Y + WALL_H_ATTIC_KNEE + ATTIC_PEAK_Y) * 0.5 + 0.06
+            # Faldón norte (-Z) y sur (+Z)
+            model.add_box("roof_shingle_mat", (0.60, mid_y, 0.60 - run * 0.5), (dx_roof, 0.14, slope_len), rx=-slope_ang, uv_scale=0.35)
+            model.add_box("roof_shingle_mat", (0.60, mid_y, 0.60 + run * 0.5), (dx_roof, 0.14, slope_len), rx=slope_ang, uv_scale=0.35)
+            # Viga de cumbrera interior de nogal
+            model.add_box("walnut_mat", (0.60, ATTIC_PEAK_Y - 0.10, 0.60), (dx_roof - 0.6, 0.22, 0.20))
+
+            # Baranda rodeando el hueco de escalera en el ático (deja abierto el norte Z = -2.20)
+            model.add_box("walnut_mat", (2.52, ATTIC_Y + 0.92, -0.40), (0.09, 0.08, 3.65))
+            model.add_box("walnut_mat", (3.95, ATTIC_Y + 0.92, -0.40), (0.09, 0.08, 3.65))
+            model.add_box("walnut_mat", (3.235, ATTIC_Y + 0.92, 1.42), (1.50, 0.08, 0.09))
+            for bz in (-1.9, -0.9, 0.1, 1.1):
+                model.add_box("walnut_mat", (2.52, ATTIC_Y + 0.46, bz), (0.06, 0.92, 0.06))
+                model.add_box("walnut_mat", (3.95, ATTIC_Y + 0.46, bz), (0.06, 0.92, 0.06))
+            colliders.append({"min": [2.46, ATTIC_Y, -2.22], "max": [2.58, ATTIC_Y + 1.15, 1.44]})
+            colliders.append({"min": [3.89, ATTIC_Y, -2.22], "max": [4.01, ATTIC_Y + 1.15, 1.44]})
+            colliders.append({"min": [2.48, ATTIC_Y, 1.36], "max": [3.98, ATTIC_Y + 1.15, 1.48]})
+
+            # Bombilla colgante del ático (índice de luz 12)
+            model.add_cylinder("dark_metal_mat", (-1.10, ATTIC_PEAK_Y - 0.14, 0.60), (-1.10, ATTIC_Y + 2.38, 0.60), 0.012, 0.012, segments=8)
+            model.add_sphere("lamp_glow_mat", (-1.10, ATTIC_Y + 2.32, 0.60), (0.068, 0.068, 0.068), rings=8, segments=10)
+
+            # Cajas viejas, baúl polvoriento y recuerdo de una pala olvidada
+            for cx, cz, sx, sy, sz in (
+                (-2.85, -1.65, 0.85, 0.68, 0.82),
+                (-2.10, -1.78, 0.62, 0.54, 0.62),
+                (-3.45, 2.35, 0.90, 0.72, 0.78),
+                (-2.40, 2.55, 0.58, 0.48, 0.56),
+                (0.95, 2.40, 0.82, 0.62, 0.74),
+                (4.95, -1.40, 0.78, 0.66, 0.80),
+                (4.85, 2.05, 0.74, 0.58, 0.72),
+            ):
+                model.add_box("crate_wood_mat", (cx, ATTIC_Y + sy * 0.5, cz), (sx, sy, sz), uv_scale=0.9)
+                colliders.append({"min": [cx - sx * 0.52, ATTIC_Y, cz - sz * 0.52], "max": [cx + sx * 0.52, ATTIC_Y + sy, cz + sz * 0.52]})
+            # Baúl oscuro bajo la ventana del hastial oeste
+            model.add_box("walnut_mat", (-4.10, ATTIC_Y + 0.34, 0.60), (0.72, 0.68, 1.44))
+            model.add_box("brass_mat", (-3.74, ATTIC_Y + 0.46, 0.60), (0.04, 0.12, 0.22))
+            colliders.append({"min": [-4.50, ATTIC_Y, -0.14], "max": [-3.70, ATTIC_Y + 0.72, 1.34]})
+            # Pala vieja apoyada en una caja (guiño de terror)
+            model.add_cylinder("walnut_mat", (-1.45, ATTIC_Y + 0.05, -2.55), (-1.45, ATTIC_Y + 1.28, -2.95), 0.024, 0.024, segments=8)
+            model.add_box("dusty_steel_mat", (-1.45, ATTIC_Y + 0.14, -2.58), (0.24, 0.28, 0.028), rx=0.30)
 
     # ==================================================================
     # MOBILIARIO DE LA SALA DE ESTAR (Planta baja, X: -4.8..-0.6)
@@ -587,6 +765,7 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         {"id": "kitchen", "label": "Luz cocina", "pos": [-0.49, 1.25, 2.96], "radius": 2.00, "light_indices": [5], "default_on": False},
         {"id": "living", "label": "Luz sala", "pos": [-0.71, 1.25, 2.96], "radius": 2.00, "light_indices": [6], "default_on": False},
         {"id": "patio", "label": "Luz patio", "pos": [-1.66, 1.25, -3.28], "radius": 1.95, "light_indices": [8], "default_on": False},
+        {"id": "attic", "label": "Luz ático", "pos": [2.40, Y1 + 1.25, 1.50], "radius": 1.95, "light_indices": [12], "default_on": False},
     ]
 
     lights = [
@@ -597,7 +776,7 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         # 2: Resplandor RGB constante de la PC Gamer
         {"name": "pc_rgb_glow", "pos": [-1.68, Y1 + 1.12, 0.10], "color": [0.42, 0.78, 1.0], "intensity": 2.6, "base_intensity": 2.6, "switch": "always"},
         # 3: Luz pasillo alto / escalera (apagada al iniciar)
-        {"name": "hall_up_lamp", "pos": [2.50, Y1 + 2.08, 0.20], "color": [1.0, 0.82, 0.56], "intensity": 0.0, "base_intensity": 4.8, "switch": "hall_up"},
+        {"name": "hall_up_lamp", "pos": [1.80, Y1 + 2.08, 2.00], "color": [1.0, 0.82, 0.56], "intensity": 0.0, "base_intensity": 4.8, "switch": "hall_up"},
         # 4: Luz entrada / pasillo planta baja (apagada al iniciar)
         {"name": "hall_down_lamp", "pos": [0.80, 2.18, 3.00], "color": [1.0, 0.84, 0.58], "intensity": 0.0, "base_intensity": 5.0, "switch": "hall_down"},
         # 5: Luz cocina sobre la isla (apagada al iniciar)
@@ -614,6 +793,8 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         {"name": "moon_patio", "pos": [1.50, 4.80, -7.80], "color": [0.36, 0.50, 0.82], "intensity": 2.1, "base_intensity": 2.1, "switch": "always"},
         # 11: Linterna / luz del celular del jugador (se actualiza dinámicamente en Rust)
         {"name": "player_flashlight", "pos": [-2.55, Y1 + 1.55, 2.25], "color": [0.96, 0.94, 0.88], "intensity": 1.6, "base_intensity": 2.8, "switch": "flashlight"},
+        # 12: Bombilla colgante del ático (apagada al iniciar)
+        {"name": "attic_bulb", "pos": [-1.10, ATTIC_Y + 2.24, 0.60], "color": [1.0, 0.82, 0.52], "intensity": 0.0, "base_intensity": 5.8, "switch": "attic"},
     ]
 
     manifest = {
@@ -739,6 +920,14 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
             "job_app_spawn": {
                 "asset": "assets/models/job_app.glb",
                 "position": [-4.25, 0.0, 0.55],
+            },
+            "attic_hatch": {
+                "position": [3.24, Y1 + 1.10, 1.40],
+                "hinge": [2.78, Y1, 1.40],
+                "closed_yaw_deg": 0.0,
+                "open_yaw_deg": 98.0,
+                "interact_radius": 1.95,
+                "blocker": {"min": [2.52, Y1, 1.28], "max": [3.95, Y1 + 2.20, 1.50]},
             },
         },
         "switches": switches,

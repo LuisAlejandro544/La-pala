@@ -82,6 +82,7 @@ struct ActiveVoice {
 pub struct AudioEngine {
     voices: Arc<Mutex<Vec<ActiveVoice>>>,
     muted: Arc<Mutex<bool>>,
+    master_volume: Arc<Mutex<f32>>,
     bank: AudioBank,
     _keep_alive: Option<cpal::Stream>,
 }
@@ -96,19 +97,22 @@ impl AudioEngine {
 
         let voices: Arc<Mutex<Vec<ActiveVoice>>> = Arc::new(Mutex::new(Vec::with_capacity(8)));
         let muted = Arc::new(Mutex::new(false));
+        let master_volume = Arc::new(Mutex::new(0.85_f32));
         let v_clone = Arc::clone(&voices);
         let m_clone = Arc::clone(&muted);
+        let vol_clone = Arc::clone(&master_volume);
 
         let stream = device
             .build_output_stream(
                 config.into(),
                 move |data: &mut [f32], _| {
                     let is_muted = *m_clone.lock().unwrap_or_else(|e| e.into_inner());
+                    let gain_master = *vol_clone.lock().unwrap_or_else(|e| e.into_inner());
                     let mut list = v_clone.lock().unwrap_or_else(|e| e.into_inner());
 
                     for frame in data.chunks_mut(channels) {
                         let mut mix = 0.0_f32;
-                        if !is_muted {
+                        if !is_muted && gain_master > 0.001 {
                             let mut idx = 0;
                             while idx < list.len() {
                                 let v = &mut list[idx];
@@ -142,7 +146,7 @@ impl AudioEngine {
                                 idx += 1;
                             }
                         }
-                        let clipped = mix.tanh();
+                        let clipped = (mix * gain_master).tanh();
                         for out in frame.iter_mut() {
                             *out = clipped;
                         }
@@ -157,6 +161,7 @@ impl AudioEngine {
         Some(Self {
             voices,
             muted,
+            master_volume,
             bank: AudioBank::default(),
             _keep_alive: Some(stream),
         })
@@ -170,6 +175,12 @@ impl AudioEngine {
     pub fn set_muted(&self, muted: bool) {
         if let Ok(mut m) = self.muted.lock() {
             *m = muted;
+        }
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        if let Ok(mut v) = self.master_volume.lock() {
+            *v = volume.clamp(0.0, 1.0);
         }
     }
 

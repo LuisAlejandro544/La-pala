@@ -19,6 +19,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from build_boxes import build_box_closed, build_box_open
+from build_city import build_city
 from build_house import build_door, build_house
 from build_setup import add_office_monitor, add_pc_tower, add_plastic_stool, register_setup_materials
 from build_spade import build_spade
@@ -298,6 +299,34 @@ def main() -> None:
     m3 = render_view(mon_s, os.path.join(tmp_dir, "mon_back.png"), 560, 420, (-0.52, 0.32, -0.78), (0.0, 0.25, -0.02), 44.0, studio_lights, (0.94, 0.94, 0.96), (0.84, 0.85, 0.88), 0.42)
     m4 = render_view(bedroom_story, os.path.join(tmp_dir, "setup_trio.png"), 560, 420, (-2.55, 4.38, 1.48), (-1.62, 4.02, -0.34), 60.0, night_lights, (0.02, 0.03, 0.06), (0.03, 0.03, 0.05), 0.22)
     make_grid([m1, m2, m3, m4], os.path.join(out_dir, "monitor_sheet.png"), "2x2", "#161920")
+
+    # 7. Hoja de detalle 2x2 del ÁTICO y la CIUDAD DE PESADILLA
+    print("Renderizando hoja del ático y la ciudad extensa de pesadilla...")
+    attic_house, attic_manifest = build_house(tex, include_ceiling=True, cutaway=False)
+    attic_house.merge(door_bed, pos=tuple(attic_manifest["props"]["attic_hatch"]["hinge"]), ry=math.radians(0.0))
+    attic_lights = [
+        ((-1.10, 8.24, 0.60), (1.0, 0.84, 0.56), 9.0),
+        ((-4.20, 7.60, 0.60), (0.48, 0.62, 0.96), 4.5),
+        ((1.80, 5.08, 2.00), (1.0, 0.82, 0.56), 6.2),
+        ((3.20, 7.20, 0.00), (0.85, 0.80, 0.70), 3.2),
+    ]
+    a1 = render_view(attic_house, os.path.join(tmp_dir, "attic_interior.png"), 560, 380, (1.85, 7.55, 0.55), (-3.80, 6.95, 0.60), 66.0, attic_lights, (0.02, 0.03, 0.06), (0.03, 0.03, 0.05), 0.24)
+    a2 = render_view(attic_house, os.path.join(tmp_dir, "attic_door.png"), 560, 380, (2.25, 4.55, 3.65), (3.20, 4.25, 1.35), 62.0, attic_lights, (0.02, 0.03, 0.06), (0.03, 0.03, 0.05), 0.22)
+
+    city_model, city_manifest = build_city(tex)
+    full_world = SceneModel("full_world")
+    full_world.merge(city_model)
+    full_world.merge(attic_house)
+    city_lights = [
+        ((0.80, 18.0, 14.0), (0.72, 0.82, 1.0), 140.0),
+        ((-29.75, 10.0, 30.0), (1.0, 0.84, 0.58), 90.0),
+        ((20.5, 10.0, 30.0), (0.84, 0.98, 0.86), 90.0),
+        ((-26.8, 3.2, 30.5), (1.0, 0.90, 0.70), 16.0),
+        ((-38.5, 9.0, -2.0), (0.78, 0.86, 1.0), 70.0),
+    ]
+    c1 = render_view(full_world, os.path.join(tmp_dir, "city_overview.png"), 560, 380, (-28.0, 32.0, 46.0), (2.0, 1.5, 8.0), 54.0, city_lights, (0.04, 0.06, 0.13), (0.09, 0.11, 0.19), 0.34)
+    c2 = render_view(city_model, os.path.join(tmp_dir, "city_hardware.png"), 560, 380, (-29.8, 1.70, 26.2), (-27.0, 1.35, 31.8), 68.0, city_lights, (0.03, 0.04, 0.08), (0.05, 0.06, 0.10), 0.28)
+    make_grid([a1, a2, c1, c2], os.path.join(out_dir, "attic_city_sheet.png"), "2x2", "#0f121a")
 
     print("Capturas completadas en:", out_dir)
 

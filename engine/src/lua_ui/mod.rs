@@ -84,6 +84,9 @@ pub fn stage_to_lua_name(stage: StoryStage) -> &'static str {
         StoryStage::CloseFrontDoor => "CLOSE_FRONT_DOOR",
         StoryStage::DoorCloseCutscene => "DOOR_CLOSE_CUTSCENE",
         StoryStage::EscapeWindow => "ESCAPE_WINDOW",
+        StoryStage::WindowTripCinematic => "WINDOW_TRIP_CINEMATIC",
+        StoryStage::NightmareJumpscare => "NIGHTMARE_JUMPSCARE",
+        StoryStage::DreamCityRoam => "DREAM_CITY_ROAM",
         StoryStage::CaughtByShovels => "CAUGHT_BY_SHOVELS",
         StoryStage::CaughtByJob => "CAUGHT_BY_JOB",
         StoryStage::Escaped => "ESCAPED",
@@ -151,6 +154,8 @@ impl LuaUiRuntime {
             StoryEvent::DoorCutsceneFinished => "door_cutscene_finished",
             StoryEvent::CaughtByJob => "caught_by_job",
             StoryEvent::WindowEscaped => "window_escaped",
+            StoryEvent::TripJumpscareTriggered => "trip_jumpscare_triggered",
+            StoryEvent::JumpscareRecovered => "jumpscare_recovered",
         };
         if let Some(lua) = &self.lua {
             let story: Table = lua.globals().get("Story")?;

@@ -52,6 +52,8 @@ pub struct SceneManifest {
     pub walk_surfaces: Vec<WalkSurface>,
     pub lights: Vec<LightManifest>,
     pub colliders: Vec<Aabb>,
+    #[serde(default)]
+    pub city: Option<CityManifest>,
 }
 
 fn default_floor_height() -> f32 {
@@ -109,6 +111,8 @@ pub struct PropsManifest {
     pub shovel_horde: Vec<ShovelHordeEntry>,
     #[serde(default)]
     pub job_app_spawn: Option<DropSpot>,
+    #[serde(default)]
+    pub attic_hatch: Option<AtticHatchSpec>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -243,6 +247,69 @@ pub struct LightManifest {
     pub base_intensity: f32,
     #[serde(default)]
     pub switch: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AtticHatchSpec {
+    pub position: [f32; 3],
+    pub hinge: [f32; 3],
+    #[serde(default)]
+    pub closed_yaw_deg: f32,
+    #[serde(default = "default_attic_open_yaw")]
+    pub open_yaw_deg: f32,
+    #[serde(default = "default_door_radius")]
+    pub interact_radius: f32,
+    #[serde(default)]
+    pub blocker: Option<Aabb>,
+}
+
+fn default_attic_open_yaw() -> f32 {
+    98.0
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CityBounds {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_z: f32,
+    pub max_z: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CityPoi {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    pub kind: String,
+    pub position: [f32; 3],
+    #[serde(default = "default_poi_radius")]
+    pub radius: f32,
+    #[serde(default)]
+    pub dialogue_key: String,
+}
+
+fn default_poi_radius() -> f32 {
+    2.4
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CityManifest {
+    pub bounds: CityBounds,
+    pub home_pos: [f32; 3],
+    pub wake_up_pos: [f32; 3],
+    #[serde(default = "default_wake_yaw")]
+    pub wake_up_yaw_deg: f32,
+    pub walk_surface: WalkSurface,
+    #[serde(default)]
+    pub pois: Vec<CityPoi>,
+    #[serde(default)]
+    pub lights: Vec<LightManifest>,
+    #[serde(default)]
+    pub colliders: Vec<Aabb>,
+}
+
+fn default_wake_yaw() -> f32 {
+    180.0
 }
 
 /// Convierte cualquier formato de `gltf::image::Data` a RGBA8 compacto.

@@ -65,6 +65,11 @@ Contexto técnico consolidado del proyecto **El Golpe de la Pala** para que cual
 22. **Solicitud de Empleo con colisiones AABB:** `physics::advance_chaser` resuelve intersecciones contra `self.colliders`, intenta bordear paredes lateralmente cuando el paso directo queda bloqueado y sigue la rampa de escaleras (`sample_floor_height`).
 23. **Derrota real si entran las palas (`CaughtByShovels`):** durante `CloseFrontDoor`, `shovel_approach_progress` ya no se detiene en `0.86`; avanza hasta `1.0` (más rápido si estás cerca de la puerta abierta) e irrumpen en el pasillo mostrando el final `¡¡AGARRASTE LA PALA!!`.
 24. **Silla gamer sentable y 2 armarios abribles:** `gaming_chair` en el dormitorio permite sentarse/levantarse ajustando la cámara a `seat_eye_pos`, y `wardrobes` (dormitorio y pasillo inferior) son muebles huecos que reutilizan `door_wardrobe.glb` con puertas batientes animadas.
+25. **Barra de volumen real (`sld_vol` → `cpal`):** antes solo existía `btn_audio` (silenciar). Se añadió `sld_vol` (`0.0..1.0`, `action="set_volume"`) en `layout.lua`, `master_volume: Arc<Mutex<f32>>` (por defecto `0.85`) y `AudioEngine::set_volume` con saturación suave `.tanh()` en `audio.rs`, más lectura porcentual en `ui_text.rs` y soporte para ambos sliders (`set_volume` y `set_sensitivity`) en `input.rs` y `renderer.rs`.
+26. **Modularización de `game/` y `vulkan/`:** `game/mod.rs` (512 líneas) delega en `tick.rs`, `interact.rs` e `input.rs` junto a `state.rs`, `physics.rs` y `audio.rs`. `vulkan/renderer.rs` se redujo de 3 668 a 2 062 líneas extrayendo `types.rs` (con `PostPush.params0` en `pub(crate)`), `gpu_resources.rs`, `pipelines.rs`, `scene_pass.rs` y `ui_text.rs`.
+27. **Ático habitable (3.er nivel) y ventana oeste del hastial:** `build_house.py` añade el ático en `Y = 6.00..9.35` con rampa `attic_stairs`, puerta `attic_hatch` (reutiliza `door_bedroom.glb`, bisagra `[2.78, 3.0, 1.40]`, `open_yaw_deg: 98.0`), interruptor `"attic"`, bombilla (luz 12, 13 luces totales), cajas, baúl y pala polvorienta. En el hastial oeste (`X0`), las bandas 0 y 1 se dividen alrededor de `Z: 0.0..1.2` con dintel en `Y = ATTIC_Y + 1.98` para evitar huecos en T o tapar el cristal.
+28. **Cinemática de escape, tropiezo, jumpscare y ciudad de pesadilla (`city.glb`):** al escapar por una ventana (`EscapeWindow`) transiciona a `WindowTripCinematic` (`4.8 s`: carrera → tropiezo → arremetida de `job_app.glb`), luego a `NightmareJumpscare` (`1.65 s`: flash estroboscópico, primer plano y grito) y finalmente despierta en `DreamCityRoam` en `city.wake_up_pos` (`[-8.2, 0.0, 2.2]`), desbloqueando `city.glb`, `city.lights` (16), `city.colliders` (65) y `city.pois` (11).
+29. **Pool de descriptores ampliado para ciudad + casa:** `renderer.rs` amplía el `descriptor_pool` a `512` samplers / `520` sets, ajusta `z_far = 155.0` y `fog_density = 0.022` en exterior, libera `self.city.take()` en `Drop` y deriva `Copy` en `physics::Aabb` para `rebuild_world_collision()`.
 
 ---
 
@@ -77,7 +82,7 @@ Contexto técnico consolidado del proyecto **El Golpe de la Pala** para que cual
 ---
 
 ## 5. Convenciones de coordenadas y escena (`assets/scene_manifest.json`)
-- Unidades: **metros**, eje vertical **`+Y`**, mano derecha. Casa de **2 pisos** (`Y = 0.0` planta baja, `Y = 3.0` planta alta).
+- Unidades: **metros**, eje vertical **`+Y`**, mano derecha. Casa de **3 niveles** (`Y = 0.0` planta baja, `Y = 3.0` planta alta, `Y = 6.0..9.35` ático) rodeada por la ciudad de pesadilla (`city.glb`, `124 × 120 m`, límites jugables `X: -61.5..61.5, Z: -51.5..67.5`).
 - Spawn jugador: `[-2.55, 3.0, 2.25]`, `yaw_deg: 122.0` (encuadra PC gamer RGB y puerta del dormitorio).
 - Puerta dormitorio: bisagra `[1.0, 3.0, 1.55]`, `closed: -90°`, `open: 5°`.
 - Celular 3D bajo la almohada (`phone_spot`): `[-3.98, 3.50, 3.72]`.
@@ -91,5 +96,8 @@ Contexto técnico consolidado del proyecto **El Golpe de la Pala** para que cual
 - Horda de palas (`shovel_horde`): 4 palas avanzando desde `Z = 9.1..9.8` hacia `Z = 5.45..5.90` (y entrando al pasillo en `Z = 3.25..4.20` si ocurre `CaughtByShovels`).
 - Silla gamer (`gaming_chair`): asiento `[-2.16, 3.55, 0.64]`, altura de ojos sentada `[-2.16, 4.14, 0.64]`, `yaw_deg: 172.0`.
 - Armarios (`wardrobes`): `bedroom_wardrobe` (arriba, `X: -4.71..-4.07, Z: -0.57..0.81`) y `hall_wardrobe` (abajo, `X: 2.07..3.43, Z: 3.92..4.51`), ambos con `door_wardrobe.glb`.
+- Ático (`attic_hatch`): bisagra `[2.78, 3.0, 1.40]`, `closed: 0°`, `open: 98°`, bloqueador `[2.52, 3.0, 1.28]..[3.95, 5.2, 1.50]`, escalera `attic_stairs` (`X: 2.55..3.92, Z: -2.20..1.40`).
+- Ciudad de pesadilla (`city`): `wake_up_pos: [-8.2, 0.0, 2.2]`, `16` luces (`city.lights`), `65` colisionadores (`city.colliders`), `11` POIs (`3` `shelf` en tiendas abiertas, `7` `closed_shop` con persianas, `1` `home` en Tu casa) y 3 casas vecinas huecas accesibles.
 - Velocidades: caminar `2.55 m/s`, correr `4.46 m/s` (`btn_run` + energía), persecución solicitud de empleo `2.65 m/s`.
 - Regla de cámara/movimiento: `forward = (sin(yaw), 0, cos(yaw))`, `right = (-cos(yaw), 0, sin(yaw))`.
+- Nota sobre verificación local: en este contenedor se validan `python3 tools/build_assets.py`, `python3 -m unittest tools/test_assets.py -v` (7/7 OK) y `python3 tools/render_preview.py`; la compilación Rust/Vulkan/APK se verifica en GitHub Actions (`cargo check --all-targets`, `cargo test --lib`, `cargo ndk`).

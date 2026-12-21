@@ -21,6 +21,8 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 6. Al encontrarlo ves la **llamada entrante estática de «La Pala»**; la cuelgas y recuerdas que dejaste la puerta principal abierta.
 7. Al volver a cerrarla ves **4 palas acercándose por el jardín**: si **no cierras la puerta a tiempo** (o te quedas parado enfrente), **las palas entran a la casa y pierdes** (*¡¡AGARRASTE LA PALA!!*). Si alcanzas a cerrarla, se dispara la animación de portazo... **¡y se va la luz en toda la casa!**
 8. Una **hoja PNG de Solicitud de Empleo** se mete por la ventana de la sala y te persigue **respetando paredes y rodeando muebles**. Usa el botón **`CORRER`** (con barra de energía) para abrir una ventana y escapar antes de que te atrape.
+9. **Al salir por la ventana** comienza una **cinemática** donde corres por la calle, **te tropiezas accidentalmente** y la **Solicitud de Empleo** te alcanza con un **jumpscare aterrador** (flash estroboscópico, primer plano y grito). Al despertar descubres que estás atrapado en una **ciudad extensa de pesadilla** —en secreto, todo es un sueño— con **Tu casa**, **negocios cerrados** con persianas metálicas, **tiendas abiertas con estantes** (Almacén 24H, Ferretería Nocturna, Café de Madrugada), **casas vecinas en las que puedes entrar** y un parque nocturno.
+10. Dentro de tu casa ahora también hay un **ático habitable** (3.er nivel, `Y = 6.00..9.35 m`) con puerta, escalera, interruptor propio, cajas, baúl y una pala polvorienta escondida.
 
 ## Tecnologías y versiones objetivo
 | Componente | Versión | Rol |
@@ -36,7 +38,7 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 | Gradle / `gradlew` | `9.9.4` | Empaquetado Android |
 | Android Gradle Plugin | `9.5.0` | Kotlin integrado nativamente (`jvmToolchain(17)`) |
 | Android NDK | `28.0.13004108` | Compilación `aarch64-linux-android` y `glslc --target-env=vulkan1.1` |
-| Python | `3.11+` (stdlib) | Generación procedural 3D, 38 texturas PBR, capturas de consola y tests |
+| Python | `3.11+` (stdlib) | Generación procedural 3D (casa de 3 niveles + ciudad), 45 texturas PBR, capturas de consola y tests |
 
 ## Instalación y pruebas rápidas (modelos y assets)
 ```bash
@@ -60,7 +62,7 @@ La interfaz está separada en **6 pantallas declarativas** definidas en `assets/
 - **Inicio (`title`):** logo de cartón y acero, subtítulo, `JUGAR`, `AJUSTES` y `CONTROLES` sobre el cuarto gamer a las 3:33 AM.
 - **Juego (`hud`):** objetivo con icono dinámico, barra de energía (`stamina`), botón exclusivo de linterna (`btn_flash`, bloqueado tras el susto de la pala), botón mantener para correr (`btn_run`), pausa, **retícula reactiva** (se colorea en ámbar/rojo al apuntar a un objeto interactuable y muestra su nombre debajo), joystick virtual izquierdo, cámara derecha, botón contextual `USAR` / `COLGAR`, **subtítulos con efecto máquina de escribir** (letra por letra) y panel con **3 finales** (`¡¡CONTRATADO!!` / `¡¡AGARRASTE LA PALA!!` / `¡ESCAPASTE!`) con reinicio.
 - **Pausa (`pause`):** continuar, ajustes, reiniciar o volver al inicio.
-- **Ajustes (`settings`):** audio, sensibilidad de cámara, calidad gráfica (`PATATA`..`MAX`), acceso a filtros Vulkan y detalles técnicos.
+- **Ajustes (`settings`):** botón silenciar audio + **barra de volumen (`0%..100%`)** conectada en tiempo real a `cpal`, sensibilidad de cámara, calidad gráfica (`PATATA`..`MAX`), acceso a filtros Vulkan y detalles técnicos.
 - **Filtros (`filters`):** filtro fijo *Terror 3:33* más extras activables (VHS, Bloom, Visión Nocturna, Contraste cine).
 - **Controles (`controls`):** guía rápida de movimiento, cámara, uso, linterna y carrera (`row_run`).
 

@@ -58,6 +58,7 @@ fn load_scene_models(app: &AndroidApp) -> vulkan::renderer::SceneModels {
         spade: load("models/spade.glb"),
         phone: load("models/phone.glb"),
         job_app: load("models/job_app.glb"),
+        city: load("models/city.glb"),
     }
 }
 

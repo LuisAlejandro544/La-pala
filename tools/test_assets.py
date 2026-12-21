@@ -41,6 +41,7 @@ class TestGeneratedAssets(unittest.TestCase):
             "door_patio.glb",
             "door_wardrobe.glb",
             "house.glb",
+            "city.glb",
         ]
         for name in expected:
             path = os.path.join(ROOT, "assets", "models", name)
@@ -70,10 +71,21 @@ class TestGeneratedAssets(unittest.TestCase):
         self.assertIn("shovel_horde", m["props"])
         self.assertGreaterEqual(len(m["props"]["shovel_horde"]), 3)
         self.assertIn("job_app_spawn", m["props"])
-        self.assertGreaterEqual(len(m["switches"]), 6)
-        self.assertGreaterEqual(len(m["lights"]), 10)
-        self.assertGreaterEqual(len(m["walk_surfaces"]), 3)
-        self.assertGreaterEqual(len(m["colliders"]), 15)
+        self.assertIn("attic_hatch", m["props"])
+        self.assertGreaterEqual(len(m["switches"]), 7)
+        self.assertGreaterEqual(len(m["lights"]), 12)
+        ws_names = {w["name"] for w in m["walk_surfaces"]}
+        self.assertIn("attic_stairs", ws_names)
+        self.assertIn("attic_west", ws_names)
+        self.assertGreaterEqual(len(m["colliders"]), 20)
+        self.assertIn("city", m)
+        self.assertIn("home_pos", m["city"])
+        self.assertIn("wake_up_pos", m["city"])
+        self.assertGreaterEqual(len(m["city"]["pois"]), 8)
+        poi_kinds = {p["kind"] for p in m["city"]["pois"]}
+        self.assertIn("shelf", poi_kinds)
+        self.assertIn("closed_shop", poi_kinds)
+        self.assertIn("home", poi_kinds)
 
     def test_audios_reales_wav_validos(self):
         audio_dir = os.path.join(ROOT, "assets", "audio")
@@ -145,6 +157,8 @@ class TestGeneratedAssets(unittest.TestCase):
         self.assertIn("filters", layout)
         self.assertIn("btn_quality", layout)
         self.assertIn("keep_aspect", layout)
+        self.assertIn("sld_vol", layout)
+        self.assertIn("set_volume", layout)
 
     def test_shaders_vulkan_y_android_64_bits(self):
         shader_dir = os.path.join(ROOT, "engine", "shaders")

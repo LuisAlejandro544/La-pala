@@ -5,7 +5,12 @@
 
 pub mod device;
 pub mod font;
+pub mod gpu_resources;
+pub mod pipelines;
 pub mod renderer;
+pub mod scene_pass;
+pub mod types;
+pub mod ui_text;
 
 use crate::game::GameSimulation;
 use crate::lua_ui::LuaUiRuntime;

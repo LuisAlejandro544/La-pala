@@ -62,19 +62,20 @@ global Layout = {
             },
         },
 
-        -- Pantalla 4: Ajustes (audio, sensibilidad, calidad gráfica PATATA..MAX y acceso a filtros)
+        -- Pantalla 4: Ajustes (audio, volumen, sensibilidad, calidad gráfica PATATA..MAX y acceso a filtros)
         settings = {
             id = "settings",
             backdrop = "dim_horror",
             elements = {
-                { id = "heading",     kind = "text",   key = "settings_title",         x = 0.50, y = 0.11, size = 0.040 },
-                { id = "btn_audio",   kind = "toggle", key = "opt_audio",              svg_on = "svg/icon_audio_on.svg", svg_off = "svg/icon_audio_off.svg", x = 0.29, y = 0.28, w = 0.40, h = 0.115, action = "toggle_audio" },
-                { id = "sld_sens",    kind = "slider", key = "opt_sensitivity",        x = 0.71, y = 0.28, w = 0.40, h = 0.115, min = 0.4, max = 2.2, action = "set_sensitivity" },
-                { id = "btn_quality", kind = "toggle", key = "opt_quality",            x = 0.50, y = 0.47, w = 0.58, h = 0.125, action = "cycle_quality" },
-                { id = "lbl_qhint",   kind = "text",   key = "opt_quality_hint",       x = 0.50, y = 0.57, size = 0.028 },
-                { id = "btn_filters", kind = "button", key = "btn_filters",            svg = "svg/btn_settings.svg", x = 0.50, y = 0.70, w = 0.34, h = 0.11, action = "open_filters", keep_aspect = true },
-                { id = "lbl_vulkan",  kind = "text",   key = "opt_vulkan_info",        x = 0.50, y = 0.81, size = 0.028 },
-                { id = "btn_back",    kind = "button", key = "btn_back",               svg = "svg/btn_back.svg",     x = 0.50, y = 0.91, w = 0.26, h = 0.10, action = "back_screen", keep_aspect = true },
+                { id = "heading",     kind = "text",   key = "settings_title",         x = 0.50, y = 0.09, size = 0.040 },
+                { id = "btn_audio",   kind = "toggle", key = "opt_audio",              svg_on = "svg/icon_audio_on.svg", svg_off = "svg/icon_audio_off.svg", x = 0.29, y = 0.23, w = 0.40, h = 0.105, action = "toggle_audio" },
+                { id = "sld_vol",     kind = "slider", key = "opt_volume",             x = 0.71, y = 0.23, w = 0.40, h = 0.105, min = 0.0, max = 1.0, action = "set_volume" },
+                { id = "sld_sens",    kind = "slider", key = "opt_sensitivity",        x = 0.50, y = 0.37, w = 0.56, h = 0.105, min = 0.4, max = 2.2, action = "set_sensitivity" },
+                { id = "btn_quality", kind = "toggle", key = "opt_quality",            x = 0.50, y = 0.51, w = 0.58, h = 0.105, action = "cycle_quality" },
+                { id = "lbl_qhint",   kind = "text",   key = "opt_quality_hint",       x = 0.50, y = 0.60, size = 0.026 },
+                { id = "btn_filters", kind = "button", key = "btn_filters",            svg = "svg/btn_settings.svg", x = 0.50, y = 0.70, w = 0.34, h = 0.10, action = "open_filters", keep_aspect = true },
+                { id = "lbl_vulkan",  kind = "text",   key = "opt_vulkan_info",        x = 0.50, y = 0.80, size = 0.025 },
+                { id = "btn_back",    kind = "button", key = "btn_back",               svg = "svg/btn_back.svg",     x = 0.50, y = 0.90, w = 0.26, h = 0.095, action = "back_screen", keep_aspect = true },
             },
         },
 

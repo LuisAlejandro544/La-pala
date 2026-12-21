@@ -1031,4 +1031,110 @@ def generate_all_textures(tex_dir: str) -> Dict[str, str]:
 
     paths["pc_rad_side"] = write_png(os.path.join(tex_dir, "pc_rad_side.png"), 256, 64, pc_rad_side)
 
+    # 38. Asfalto mojado nocturno con líneas amarillas discontinuas
+    def asphalt_road(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 256.0
+        n = fbm(u * 22.0, v * 22.0, 3, seed=91)
+        speck = (hash2(x, y, 47) - 0.5) * 18.0
+        wet = math.exp(-((fbm(u * 5.0, v * 5.0, 2, seed=103) - 0.62) / 0.14) ** 2) * 18.0
+        base = 28.0 + n * 16.0 + speck + wet
+        # Raya central amarilla tenue
+        if 0.482 < u < 0.518 and (v % 0.25) < 0.14:
+            return (clamp8(192 + speck * 0.4), clamp8(152 + speck * 0.4), clamp8(46 + speck * 0.2), 255)
+        return (clamp8(base), clamp8(base + 2), clamp8(base + 6), 255)
+
+    paths["asphalt_road"] = write_png(os.path.join(tex_dir, "asphalt_road.png"), 256, 256, asphalt_road)
+
+    # 39. Acera / vereda de losas de concreto con juntas y desgaste
+    def sidewalk_concrete(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 256.0
+        n = fbm(u * 14.0, v * 14.0, 3, seed=117)
+        gx, gy = (u * 4.0) % 1.0, (v * 4.0) % 1.0
+        joint = 1.0 if (gx < 0.03 or gy < 0.03) else 0.0
+        base = 92.0 + (n - 0.5) * 28.0 - joint * 36.0
+        return (clamp8(base), clamp8(base - 2), clamp8(base - 6), 255)
+
+    paths["sidewalk_concrete"] = write_png(os.path.join(tex_dir, "sidewalk_concrete.png"), 256, 256, sidewalk_concrete)
+
+    # 40. Pared de ladrillo urbano oscuro para edificios y negocios
+    def brick_wall(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 256.0
+        row = int(v * 12.0)
+        offset = 0.5 if (row % 2 == 1) else 0.0
+        bx = (u * 6.0 + offset) % 1.0
+        by = (v * 12.0) % 1.0
+        mortar = (bx < 0.06 or by < 0.12)
+        n = fbm(u * 18.0, v * 18.0, 2, seed=131)
+        if mortar:
+            m = 68.0 + (n - 0.5) * 16.0
+            return (clamp8(m), clamp8(m - 2), clamp8(m - 4), 255)
+        tone = hash2(int(u * 6.0 + offset), row, 211)
+        r = 104.0 + tone * 34.0 + (n - 0.5) * 18.0
+        g = 58.0 + tone * 20.0 + (n - 0.5) * 12.0
+        b = 48.0 + tone * 16.0 + (n - 0.5) * 10.0
+        return (clamp8(r), clamp8(g), clamp8(b), 255)
+
+    paths["brick_wall"] = write_png(os.path.join(tex_dir, "brick_wall.png"), 256, 256, brick_wall)
+
+    # 41. Cortina metálica corrugada para negocios cerrados
+    def shop_shutter(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 256.0
+        rib = 0.5 + 0.5 * math.sin(v * math.tau * 26.0)
+        rust = fbm(u * 8.0, v * 6.0, 3, seed=157)
+        base = 76.0 + rib * 34.0
+        r = base + max(0.0, rust - 0.55) * 65.0
+        g = base + 2.0 + max(0.0, rust - 0.60) * 18.0
+        b = base + 6.0 - max(0.0, rust - 0.55) * 28.0
+        # Marco lateral oscuro
+        if u < 0.04 or u > 0.96 or v > 0.94:
+            r, g, b = r * 0.42, g * 0.42, b * 0.42
+        return (clamp8(r), clamp8(g), clamp8(b), 255)
+
+    paths["shop_shutter"] = write_png(os.path.join(tex_dir, "shop_shutter.png"), 256, 256, shop_shutter)
+
+    # 42. Cartel luminoso "ABIERTO" (sin marcas comerciales)
+    def shop_sign_open(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 64.0
+        if u < 0.03 or u > 0.97 or v < 0.08 or v > 0.92:
+            return (24, 34, 32, 255)
+        stripe = 1.0 if (0.18 < v < 0.82 and 0.08 < u < 0.92) else 0.0
+        if stripe > 0.0 and ((int(u * 14.0) % 2 == 0 and 0.30 < v < 0.70) or (0.38 < v < 0.62)):
+            return (110, 245, 168, 255)
+        return (26, 98, 66, 255)
+
+    paths["shop_sign_open"] = write_png(os.path.join(tex_dir, "shop_sign_open.png"), 256, 64, shop_sign_open)
+
+    # 43. Cartel oscuro "CERRADO" (sin marcas comerciales)
+    def shop_sign_closed(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 64.0
+        if u < 0.03 or u > 0.97 or v < 0.08 or v > 0.92:
+            return (36, 18, 18, 255)
+        if 0.36 < v < 0.64 and 0.14 < u < 0.86 and (int(u * 12.0) % 2 == 0):
+            return (195, 62, 58, 255)
+        return (56, 22, 22, 255)
+
+    paths["shop_sign_closed"] = write_png(os.path.join(tex_dir, "shop_sign_closed.png"), 256, 64, shop_sign_closed)
+
+    # 44. Estante genérico lleno de productos / cajas de colores (sin marcas)
+    def shelf_goods(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 128.0
+        row = int(v * 3.0)
+        rv = (v * 3.0) % 1.0
+        if rv > 0.82:
+            return (88, 68, 52, 255)  # tabla del estante
+        col_i = int(u * 9.0)
+        cu = (u * 9.0) % 1.0
+        if cu < 0.08 or cu > 0.92 or rv < 0.14:
+            return (26, 26, 30, 255)  # fondo oscuro del estante
+        h = hash2(col_i, row, 307)
+        if h < 0.25:
+            return (188, 66, 56, 255)
+        elif h < 0.50:
+            return (64, 134, 186, 255)
+        elif h < 0.75:
+            return (206, 164, 62, 255)
+        return (86, 166, 98, 255)
+
+    paths["shelf_goods"] = write_png(os.path.join(tex_dir, "shelf_goods.png"), 256, 128, shelf_goods)
+
     return paths
