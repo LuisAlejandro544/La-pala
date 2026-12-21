@@ -7,6 +7,7 @@ pub mod physics;
 pub mod state;
 
 use crate::assets::SceneManifest;
+#[cfg(target_os = "android")]
 use crate::lua_ui::{LuaUiRuntime, UiKind};
 use glam::{Vec2, Vec3};
 pub use state::{GraphicsQuality, InteractTarget, PostFilters, ScreenId, StoryEvent, StoryStage};
@@ -942,10 +943,15 @@ impl GameSimulation {
                 return None;
             }
             InteractTarget::Wardrobe(idx) => {
-                if let Some(open) = self.wardrobe_open.get_mut(idx) {
+                let toggled = if let Some(open) = self.wardrobe_open.get_mut(idx) {
                     *open = !*open;
+                    Some(*open)
+                } else {
+                    None
+                };
+                if let Some(is_open) = toggled {
                     self.set_dialogue(
-                        Some(if *open { "dlg_wardrobe_open" } else { "dlg_wardrobe_close" }),
+                        Some(if is_open { "dlg_wardrobe_open" } else { "dlg_wardrobe_close" }),
                         3.5,
                     );
                     if self.audio_enabled {
@@ -966,10 +972,15 @@ impl GameSimulation {
                     }
                     return None;
                 }
-                if let Some(st) = self.switch_states.get_mut(idx) {
+                let toggled = if let Some(st) = self.switch_states.get_mut(idx) {
                     *st = !*st;
+                    Some(*st)
+                } else {
+                    None
+                };
+                if let Some(is_on) = toggled {
                     self.set_dialogue(
-                        Some(if *st { "dlg_light_on" } else { "dlg_light_off" }),
+                        Some(if is_on { "dlg_light_on" } else { "dlg_light_off" }),
                         2.8,
                     );
                     if self.audio_enabled {
