@@ -1,5 +1,5 @@
 """
-Constructor modular 3D del setup gamer icónico de "El Golpe de la Pala":
+Constructor modular 3D del setup gamer icónico de "La pala":
 - Banquito de plástico moldeado ("la verdadera silla gamer" del meme del
   setup humilde), con patas cónicas redondeadas, cuatro recortes inferiores
   en arco, travesaños perimetrales, superficie waffle antideslizante y

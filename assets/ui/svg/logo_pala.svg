@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 256" role="img" aria-label="El Golpe de la Pala">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 256" role="img" aria-label="La pala">
   <defs>
     <linearGradient id="kraftGrad" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#c9935a"/>
@@ -19,6 +19,5 @@
     <rect x="64" y="-6" width="42" height="12" rx="4" fill="#c98648" stroke="#4a2e16" stroke-width="2"/>
     <path d="M104,-8 L128,-22 L134,-18 L134,18 L128,22 L104,8 Z" fill="none" stroke="#1c1f24" stroke-width="7" stroke-linejoin="round"/>
   </g>
-  <text x="308" y="112" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="38" fill="#1b120b">EL GOLPE</text>
-  <text x="308" y="162" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="46" fill="#fff4df" stroke="#1b120b" stroke-width="3" paint-order="stroke">DE LA PALA</text>
+  <text x="308" y="148" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="62" fill="#fff4df" stroke="#1b120b" stroke-width="4" paint-order="stroke">LA PALA</text>
 </svg>

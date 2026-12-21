@@ -1,0 +1,54 @@
+LICENCIA DE DERECHOS RESERVADOS — «La pala»
+===========================================
+
+Copyright © 2026 Autor del proyecto «La pala».
+Todos los derechos reservados.
+
+1. PROPIEDAD INTELECTUAL
+------------------------
+El videojuego «La pala» —incluyendo, de forma enunciativa pero no limitativa,
+el código fuente propio en Rust, Lua y Kotlin, los scripts y herramientas de
+generación en Python y C, los shaders GLSL/SPIR-V, los modelos 3D (.glb, .obj,
+.mtl), las texturas e imágenes (.png), los gráficos vectoriales (.svg), la
+interfaz, el guión narrativo, los diálogos y textos (.txt), la estructura de
+niveles, la música/arreglos propios y la identidad visual del título «La pala»—
+es obra original protegida por las leyes de derechos de autor y propiedad
+intelectual aplicables.
+
+2. RESTRICCIONES DE USO
+-----------------------
+Sin la autorización previa y por escrito del titular de los derechos queda
+estrictamente prohibido:
+
+  a) Copiar, reproducir, distribuir o publicar total o parcialmente el juego,
+     su código fuente o sus recursos (assets) en cualquier medio o plataforma.
+  b) Modificar, adaptar, traducir o crear obras derivadas basadas en el juego
+     o en sus archivos de diseño, historia o código.
+  c) Descompilar, desensamblar o aplicar ingeniería inversa a los binarios o
+     paquetes compilados (.apk, .so), salvo cuando la ley vigente lo permita
+     de forma imperativa.
+  d) Vender, alquilar, sublicenciar o explotar comercialmente el juego o
+     cualquiera de sus componentes.
+  e) Eliminar o alterar avisos de derechos de autor, marcas propias o esta
+     licencia.
+
+3. USO PERMITIDO PARA JUGADORES
+-------------------------------
+Los usuarios finales que obtengan una copia oficial del paquete instalable
+(APK) desde los canales autorizados por el autor pueden instalarlo y jugarlo
+únicamente para uso personal y no comercial.
+
+4. COMPONENTES DE TERCEROS
+--------------------------
+El motor y las herramientas de compilación utilizan librerías de terceros con
+licencias permisivas (MIT, Apache-2.0, BSD y Zlib). Dichos componentes
+conservan sus respectivas licencias y derechos originales de sus autores, sin
+que ello afecte ni limite los derechos reservados sobre el juego «La pala» y su
+código o contenido propios.
+
+5. SIN GARANTÍAS
+----------------
+EL JUEGO SE PROPORCIONA «TAL CUAL» («AS IS»), SIN GARANTÍAS DE NINGÚN TIPO,
+EXPRESAS O IMPLÍCITAS. EN NINGÚN CASO EL TITULAR DE LOS DERECHOS SERÁ
+RESPONSABLE POR DAÑOS DIRECTOS, INDIRECTOS O INCIDENTALES DERIVADOS DEL USO O
+IMPOSIBILIDAD DE USO DEL SOFTWARE.

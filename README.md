@@ -1,8 +1,8 @@
-# El Golpe de la Pala
+# La pala
 
 Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar la pala»**, desarrollado con un motor propio a medida en **Rust 1.100.1** (edición 2024), renderizador estricto **Vulkan 1.1** (sin OpenGL ES), arquitectura exclusiva de **64 bits (`arm64-v8a`)**, interfaz y guión declarativos en **Lua 5.5.1**, gráficos vectoriales **SVG 2** y textos editables en `.txt`.
 
-> **Estado del proyecto:** versión jugable `1.0.0` funcional en Android horizontal. **El juego se seguirá mejorando de forma continua** (visuales, iluminación, audio, animaciones, interacciones, optimización y contenido) siguiendo el plan en [`ROADMAP.md`](ROADMAP.md).
+> **Estado del proyecto:** actualmente apenas estamos en la **v1.0** jugable en Android horizontal (ver pantalla **«Más del juego»**). **Más adelante se irán añadiendo más cosas y mejoras continuas** (visuales, iluminación, audio, animaciones, interacciones, optimización y contenido) siguiendo el plan en [`ROADMAP.md`](ROADMAP.md).
 
 ## Requisitos técnicos
 - **Sistema operativo:** Android 10 o superior (**API 29+**, `compileSdk = 35`, `targetSdk = 35`).
@@ -21,7 +21,7 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 6. Al encontrarlo ves la **llamada entrante estática de «La Pala»**; la cuelgas y recuerdas que dejaste la puerta principal abierta.
 7. Al volver a cerrarla ves **4 palas acercándose por el jardín**: si **no cierras la puerta a tiempo** (o te quedas parado enfrente), **las palas entran a la casa y pierdes** (*¡¡AGARRASTE LA PALA!!*). Si alcanzas a cerrarla, se dispara la animación de portazo... **¡y se va la luz en toda la casa!**
 8. Una **hoja PNG de Solicitud de Empleo** se mete por la ventana de la sala y te persigue **respetando paredes y rodeando muebles**. Usa el botón **`CORRER`** (con barra de energía) para abrir una ventana y escapar antes de que te atrape.
-9. **Al salir por la ventana** comienza una **cinemática** donde corres por la calle, **te tropiezas accidentalmente** y la **Solicitud de Empleo** te alcanza con un **jumpscare aterrador** (flash estroboscópico, primer plano y grito). Al despertar descubres que estás atrapado en una **ciudad extensa de pesadilla** —en secreto, todo es un sueño— con **Tu casa**, **negocios cerrados** con persianas metálicas, **tiendas abiertas con estantes** (Almacén 24H, Ferretería Nocturna, Café de Madrugada), **casas vecinas en las que puedes entrar** y un parque nocturno.
+9. **Al abrir una ventana de escape** se ejecuta una **animación física de apertura de doble hoja (`window_sash.glb`)** y salto al exterior, seguida de una **cinemática realista (`6,45 s`)** donde corres con balanceo/inclinación de cámara y vistazo hacia atrás, **te tropiezas y caes con gravedad, impacto y rebote al asfalto**, y la **Solicitud de Empleo** te alcanza con un **jumpscare aterrador** (flash estroboscópico, primer plano y grito). Al despertar descubres que estás atrapado en una **ciudad extensa de pesadilla** —en secreto, todo es un sueño— con **Tu casa**, **negocios cerrados** con persianas metálicas, **tiendas abiertas con estantes** (Almacén 24H, Ferretería Nocturna, Café de Madrugada), **casas vecinas en las que puedes entrar** y un parque nocturno.
 10. Dentro de tu casa ahora también hay un **ático habitable** (3.er nivel, `Y = 6.00..9.35 m`) con puerta, escalera, interruptor propio, cajas, baúl y una pala polvorienta escondida.
 
 ## Tecnologías y versiones objetivo
@@ -55,20 +55,25 @@ python3 -m unittest tools/test_assets.py -v
    - `cargo check --all-targets`, `cargo test --lib` y `cargo clean`.
    - `cargo ndk -t arm64-v8a --platform 29 -o ../android/app/src/main/jniLibs build --release`.
    - Generación del wrapper `9.9.4` y `./gradlew assembleDebug`.
-4. Descarga el artefacto `ElGolpeDeLaPala-arm64-vulkan11-apk`.
+4. Descarga el artefacto `LaPala-arm64-vulkan11-apk`.
 
 ## Pantallas del juego
-La interfaz está separada en **6 pantallas declarativas** definidas en `assets/ui/layout.lua`:
-- **Inicio (`title`):** logo de cartón y acero, subtítulo, `JUGAR`, `AJUSTES` y `CONTROLES` sobre el cuarto gamer a las 3:33 AM.
+La interfaz está separada en **7 pantallas declarativas** definidas en `assets/ui/layout.lua`:
+- **Inicio (`title`):** logo **«LA PALA»** de cartón y acero, subtítulo, `JUGAR`, `AJUSTES`, `CONTROLES` y `MÁS DEL JUEGO` sobre el cuarto gamer a las 3:33 AM.
 - **Juego (`hud`):** objetivo con icono dinámico, barra de energía (`stamina`), botón exclusivo de linterna (`btn_flash`, bloqueado tras el susto de la pala), botón mantener para correr (`btn_run`), pausa, **retícula reactiva** (se colorea en ámbar/rojo al apuntar a un objeto interactuable y muestra su nombre debajo), joystick virtual izquierdo, cámara derecha, botón contextual `USAR` / `COLGAR`, **subtítulos con efecto máquina de escribir** (letra por letra) y panel con **3 finales** (`¡¡CONTRATADO!!` / `¡¡AGARRASTE LA PALA!!` / `¡ESCAPASTE!`) con reinicio.
 - **Pausa (`pause`):** continuar, ajustes, reiniciar o volver al inicio.
 - **Ajustes (`settings`):** botón silenciar audio + **barra de volumen (`0%..100%`)** conectada en tiempo real a `cpal`, sensibilidad de cámara, calidad gráfica (`PATATA`..`MAX`), acceso a filtros Vulkan y detalles técnicos.
 - **Filtros (`filters`):** filtro fijo *Terror 3:33* más extras activables (VHS, Bloom, Visión Nocturna, Contraste cine).
 - **Controles (`controls`):** guía rápida de movimiento, cámara, uso, linterna y carrera (`row_run`).
+- **Más del juego (`more`):** apartado dedicado que indica que actualmente apenas estamos en la **v1.0**, que más adelante se irán añadiendo más cosas y el aviso de derechos reservados.
+
+## Licencia
+El código propio, arte 3D, texturas, SVGs, guión y textos de **La pala** están protegidos bajo **todos los derechos reservados** (ver [`LICENSE`](LICENSE)). Las dependencias de terceros del motor mantienen sus licencias permisivas originales (`MIT / Apache-2.0 / BSD / Zlib`).
 
 ## Documentación del proyecto
 | Archivo | Propósito |
 | --- | --- |
+| [`LICENSE`](LICENSE) | Licencia de todos los derechos reservados del juego **La pala**. |
 | [`ROADMAP.md`](ROADMAP.md) | Plan de mejoras y próximas versiones del juego. |
 | [`STRUCTURE.md`](STRUCTURE.md) | Árbol completo de archivos y función de cada módulo. |
 | [`MEME_AGARRAR_LA_PALA.md`](MEME_AGARRAR_LA_PALA.md) | Investigación detallada y contexto cultural del meme. |

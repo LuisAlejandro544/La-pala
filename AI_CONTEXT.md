@@ -1,8 +1,8 @@
 # AI Context (`AI_CONTEXT.md`)
 
-Contexto técnico consolidado del proyecto **El Golpe de la Pala** para que cualquier asistente de IA pueda continuar el desarrollo con precisión sin reintroducir errores previos.
+Contexto técnico consolidado del proyecto **La pala** para que cualquier asistente de IA pueda continuar el desarrollo con precisión sin reintroducir errores previos.
 
-> **Nota clave:** el juego ya funciona en un teléfono Android real (horizontal, 3D Vulkan 1.1, UI Lua/SVG y texto en español), pero **se intentará mejorar continuamente** en próximas iteraciones (`ROADMAP.md`).
+> **Nota clave:** el juego se distribuye bajo derechos reservados ([`LICENSE`](LICENSE)) y se presenta actualmente como **v1.0** en la pantalla **«Más del juego»**. Funciona en Android real (horizontal, 3D Vulkan 1.1, UI Lua/SVG y texto en español) y **se seguirá mejorando continuamente** (`ROADMAP.md`).
 
 ---
 
@@ -15,7 +15,7 @@ Contexto técnico consolidado del proyecto **El Golpe de la Pala** para que cual
 ---
 
 ## 2. Stack exacto y dependencias (licencias permisivas MIT / Apache-2.0)
-- **Rust:** `1.100.1` (`edition = "2024"`, `rust-version = "1.100"`), crate `el_golpe_de_la_pala` (`cdylib` + `rlib`).
+- **Rust:** `1.100.1` (`edition = "2024"`, `rust-version = "1.100"`), crate interno `el_golpe_de_la_pala` (`cdylib` + `rlib`, conservado por compatibilidad binaria con Android; título visible del juego: **«La pala»**, `tag` logcat `LaPala`).
 - **Crates principales (`engine/Cargo.toml`):**
   - `ash = "0.38.0"` — bindings Vulkan 1.1 de bajo nivel (`ash::khr::{surface, android_surface, swapchain}`).
   - `glam = "0.33"` — álgebra lineal (en `renderer.rs` usamos helpers propios `perspective_vk` y `look_at_rh` para evitar deprecaciones y controlar clip-space Vulkan `[0..1]` con Y invertida).
@@ -45,7 +45,7 @@ Contexto técnico consolidado del proyecto **El Golpe de la Pala** para que cual
 7. **Pantalla negra inicial:** `VulkanContext` inicialmente no creaba superficie, swapchain, pipelines ni presentaba frames; hoy `device.rs` + `renderer.rs` ejecutan todo el pipeline real Vulkan 1.1.
 8. **Push constants de Vulkan 1.1:** el límite mínimo garantizado es **128 bytes**. `viewProj` se movió al UBO `SceneLights` (`set = 0, binding = 0`, 208 B) para dejar `ObjectPush` en **96 B**.
 9. **Juego girado 90° en horizontal:** usar `pre_transform = IDENTITY` (cuando esté soportado) y cambiar `extent` de vertical a horizontal si `caps.current_transform` es `ROTATE_90`/`ROTATE_270` y `extent.height > extent.width`.
-10. **Texto invisible en `logo_pala.svg`:** `resvg` no tiene fuentes del sistema cargadas, por lo que `renderer.rs` dibuja `"EL GOLPE"` y `"DE LA PALA"` encima de la tarjeta SVG usando `font.rs`.
+10. **Texto invisible en `logo_pala.svg`:** `resvg` no tiene fuentes del sistema cargadas, por lo que `renderer.rs` dibuja `"LA PALA"` encima de la tarjeta SVG usando `font.rs`.
 11. **Acentos españoles en `font.rs`:** `char::to_ascii_uppercase()` no transforma `á, é, í, ó, ú, ü, ñ`; `normalize_glyph_char()` los normaliza primero.
 12. **Lifetimes en `LuaUiRuntime::text`:** debe tener `pub fn text<'a>(&'a self, key: &'a str) -> &'a str` para coincidir con `TextTable::get`.
 13. **Dirección de giro de puerta principal:** `open_yaw_deg: 102.0` gira hacia adentro del pasillo (`-Z`), evitando golpear la caja del porche (`Z = 5.22`).
@@ -70,6 +70,9 @@ Contexto técnico consolidado del proyecto **El Golpe de la Pala** para que cual
 27. **Ático habitable (3.er nivel) y ventana oeste del hastial:** `build_house.py` añade el ático en `Y = 6.00..9.35` con rampa `attic_stairs`, puerta `attic_hatch` (reutiliza `door_bedroom.glb`, bisagra `[2.78, 3.0, 1.40]`, `open_yaw_deg: 98.0`), interruptor `"attic"`, bombilla (luz 12, 13 luces totales), cajas, baúl y pala polvorienta. En el hastial oeste (`X0`), las bandas 0 y 1 se dividen alrededor de `Z: 0.0..1.2` con dintel en `Y = ATTIC_Y + 1.98` para evitar huecos en T o tapar el cristal.
 28. **Cinemática de escape, tropiezo, jumpscare y ciudad de pesadilla (`city.glb`):** al escapar por una ventana (`EscapeWindow`) transiciona a `WindowTripCinematic` (`4.8 s`: carrera → tropiezo → arremetida de `job_app.glb`), luego a `NightmareJumpscare` (`1.65 s`: flash estroboscópico, primer plano y grito) y finalmente despierta en `DreamCityRoam` en `city.wake_up_pos` (`[-8.2, 0.0, 2.2]`), desbloqueando `city.glb`, `city.lights` (16), `city.colliders` (65) y `city.pois` (11).
 29. **Pool de descriptores ampliado para ciudad + casa:** `renderer.rs` amplía el `descriptor_pool` a `512` samplers / `520` sets, ajusta `z_far = 155.0` y `fog_density = 0.022` en exterior, libera `self.city.take()` en `Drop` y deriva `Copy` en `physics::Aabb` para `rebuild_world_collision()`.
+30. **Renombre a «La pala», pantalla «Más del juego» y `LICENSE`:** el título visible se actualizó a **«La pala»** (`AndroidManifest.xml`, `logo_pala.svg`, `renderer.rs`, `device.rs`, `es_ui.txt`, `settings.gradle.kts`, `android-build.yml`, `index.html` y documentación `.md`). Se añadió la 7.ª pantalla `more` (`ScreenId::More`, acción `open_more`) indicando que apenas estamos en la **v1.0** y que más adelante se añadirán mejoras, y se creó [`LICENSE`](LICENSE) con derechos reservados.
+31. **Ventanas de escape con apertura animada (`window_sash.glb`):** se retiró el cristal estático de las ventanas oeste (`living_west` y `bedroom_west`) en `build_house.py` y se exportó `window_sash.glb` (doble hoja batiente con marco blanco, cruceta, cristal nocturno y picaporte). Al escapar, las hojas giran físicamente hacia afuera (`-90° -> -198°` y `+90° -> +198°`) guiadas por `window_open_progress` antes del salto.
+32. **Carrera y caída cinemática realistas con roll 3D (`look_at_rh_roll`):** `compute_camera` ahora devuelve un 5.º ángulo `roll_rad` usado por `look_at_rh_roll`. Correr usa zancada asimétrica figura-8 (`run_bob_phase` + `sprint_blend`), roll lateral, FOV progresivo y respiración agitada. `WindowTripCinematic` (`6.45 s`) encadena 4 fases: abrir ventana y saltar con arco parabólico (`0..1.35 s`), sprint con vistazo rápido atrás (`1.35..3.65 s`), tropiezo + caída libre cuadrática + impacto seco con rebote (`3.65..5.25 s`) y arremetida final (`5.25..6.45 s`).
 
 ---
 

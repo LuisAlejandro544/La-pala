@@ -1,6 +1,6 @@
 # Investigación y Documentación del Meme «Agarrar la Pala»
 
-Este documento recoge el origen, significado, evolución digital y variantes culturales del meme viral **«agarrar la pala»**, junto con la forma en que **El Golpe de la Pala** lo adapta a una experiencia 3D interactiva (y cómo **el juego se intentará mejorar** alrededor de este humor).
+Este documento recoge el origen, significado, evolución digital y variantes culturales del meme viral **«agarrar la pala»**, junto con la forma en que **La pala** lo adapta a una experiencia 3D interactiva (y cómo **el juego se seguirá mejorando** alrededor de este humor).
 
 ---
 
@@ -33,7 +33,7 @@ En **TikTok, Instagram Reels, YouTube Shorts y comunidades de *shitpost***, el m
 
 ---
 
-## 4. Cómo lo adapta *El Golpe de la Pala*
+## 4. Cómo lo adapta *La pala*
 La estructura narrativa del juego sigue exactamente el ritmo cómico de un *jumpscare* memético:
 
 | Momento en el juego | Recurso del meme / comedia |
@@ -56,7 +56,7 @@ Aunque en internet suelen circular fotos reales de herramientas o teléfonos de 
 ## 5. Cómo planeamos mejorar la adaptación del meme
 El proyecto está abierto a mejoras continuas (`ROADMAP.md`), entre ellas:
 - **Tipografía y feedback háptico:** fuente SDF/TTF permisiva y vibración real sincronizada con la llamada entrante y el susto.
-- **Animaciones físicas de escape:** ventanas que se abren visualmente al huir y solapas de caja animadas.
+- **Animaciones de caja:** solapas animadas al abrir la caja misteriosa (las ventanas batientes de escape ya tienen apertura física con `window_sash.glb` y caída realista).
 - **Variantes de diálogo editables:** aprovechar los archivos `assets/ui/texts/*.txt` para facilitar variantes regionales (argentino/rioplatense, neutro, etc.) sin recompilar el motor.
 
 ---

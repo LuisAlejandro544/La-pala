@@ -27,6 +27,7 @@ dlg_wardrobe_open=Solo ropa... ni rastro de una pala aquí adentro.
 dlg_wardrobe_close=Armario cerrado. Mejor prevenir.
 dlg_attic_open=¡Se abrió el ático! Hay cajas viejas y algo brillante arriba...
 dlg_attic_close=Escotilla del ático cerrada.
+dlg_window_open=¡Abre la ventana! ¡Rápido, antes de que me alcance!
 dlg_window_trip=¡Corro, corro, corro!... ¿¡Qué fue eso en la acera!? ¡Me tropecé!
 dlg_trip_fall=¡Ay, no! ¡Viene directo hacia mí!
 dlg_jumpscare=¡¡¡FIRMA AQUÍ!!!

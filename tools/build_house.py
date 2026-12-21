@@ -1,5 +1,5 @@
 """
-Generador 3D de la casa de 2 PISOS con atmósfera de terror (3:33 AM) para "El Golpe de la Pala":
+Generador 3D de la casa de 2 PISOS con atmósfera de terror (3:33 AM) para "La pala":
 
 PLANTA ALTA (Y = 3.00 .. 5.80):
 - Dormitorio gamer ampliado (X: -4.8 a 1.0, Z: -0.8 a 4.6 — 5.8m x 5.4m):
@@ -188,6 +188,39 @@ def build_wardrobe_door(
     # Tirador metálico en el borde libre (X cercano a width)
     for sz in (-1.0, 1.0):
         model.add_box("brass_mat", (width - 0.07, 1.02, sz * 0.030), (0.022, 0.18, 0.022))
+    return model
+
+
+def build_window_sash(
+    tex: Dict[str, str],
+    width: float = 0.80,
+    height: float = 1.24,
+) -> SceneModel:
+    """
+    Hoja reutilizable de ventana batiente con bisagra en X=0, Z=0 (se extiende hacia +X).
+    Permite animar la apertura física de las ventanas de escape desde Rust/Vulkan 1.1.
+    """
+    model = SceneModel("hoja_ventana")
+    _register_house_materials(model, tex)
+    frame_t = 0.055
+    frame_d = 0.055
+    # Marco blanco perimetral (montantes verticales y travesaños)
+    model.add_box("trim_white_mat", (frame_t * 0.5, height * 0.5, 0.0), (frame_t, height, frame_d))
+    model.add_box("trim_white_mat", (width - frame_t * 0.5, height * 0.5, 0.0), (frame_t, height, frame_d))
+    model.add_box("trim_white_mat", (width * 0.5, frame_t * 0.5, 0.0), (width, frame_t, frame_d))
+    model.add_box("trim_white_mat", (width * 0.5, height - frame_t * 0.5, 0.0), (width, frame_t, frame_d))
+    # Cruceta central horizontal para lectura clara al abrir
+    model.add_box("trim_white_mat", (width * 0.5, height * 0.5, 0.0), (width - frame_t * 1.4, 0.038, 0.042))
+    # Cristal nocturno embebido en el centro de la hoja
+    model.add_box(
+        "glass_night_mat",
+        (width * 0.5, height * 0.5, 0.0),
+        (width - frame_t * 1.6, height - frame_t * 1.6, 0.018),
+        uv_per_face=True,
+    )
+    # Picaporte de latón en el borde libre (lado interior +Z y exterior -Z)
+    for sz in (-1.0, 1.0):
+        model.add_box("brass_mat", (width - 0.06, height * 0.46, sz * 0.036), (0.020, 0.11, 0.020))
     return model
 
 
@@ -393,12 +426,11 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
     model.add_box("walnut_mat", (-2.44, 2.14, Z0), (1.04, 0.07, 0.22))
     _add_wall_segment(model, -0.60, Z0, X1, Z0, 0.0, WALL_H_GF, WALL_T, "wall_kitchen_mat", colliders)
 
-    # Oeste (X = -4.8) con ventana oscura de madrugada en la sala
+    # Oeste (X = -4.8) con ventana oscura de madrugada en la sala (hojas animadas en window_sash.glb)
     _add_wall_segment(model, X0, Z0, X0, 0.2, 0.0, WALL_H_GF, WALL_T, "wall_plaster_mat", colliders)
     _add_wall_segment(model, X0, 1.8, X0, Z1, 0.0, WALL_H_GF, WALL_T, "wall_plaster_mat", colliders)
     _add_wall_segment(model, X0, 0.2, X0, 1.8, 0.0, 0.92, WALL_T, "wall_plaster_mat", colliders)
     _add_wall_segment(model, X0, 0.2, X0, 1.8, 2.15, WALL_H_GF, WALL_T, "wall_plaster_mat", colliders, add_baseboard=False)
-    model.add_box("glass_night_mat", (X0 - 0.02, 1.54, 1.0), (0.04, 1.24, 1.60), uv_per_face=True)
     model.add_box("trim_white_mat", (X0 + 0.08, 0.92, 1.0), (0.24, 0.05, 1.68))
 
     # Este (X = 6.0) con ventana oscura junto a la escalera
@@ -466,12 +498,11 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         _add_wall_segment(model, 4.05, Z1, X1, Z1, WALL_H_GF, top_y, WALL_T, "wall_plaster_mat", colliders, add_baseboard=False, floor_base=Y1)
         # Norte (Z = -3.4)
         _add_wall_segment(model, X0, Z0, X1, Z0, Y1, top_y, WALL_T, "wall_plaster_mat", colliders, floor_base=Y1)
-        # Oeste (X = -4.8) con ventana oscura de madrugada del dormitorio
+        # Oeste (X = -4.8) con ventana oscura de madrugada del dormitorio (hojas animadas en window_sash.glb)
         _add_wall_segment(model, X0, Z0, X0, 1.0, Y1, top_y, WALL_T, "wall_plaster_mat", colliders, floor_base=Y1)
         _add_wall_segment(model, X0, 2.6, X0, Z1, Y1, top_y, WALL_T, "wall_plaster_mat", colliders, floor_base=Y1)
         _add_wall_segment(model, X0, 1.0, X0, 2.6, Y1, Y1 + 0.92, WALL_T, "wall_plaster_mat", colliders, floor_base=Y1)
         _add_wall_segment(model, X0, 1.0, X0, 2.6, Y1 + 2.18, top_y, WALL_T, "wall_plaster_mat", colliders, add_baseboard=False, floor_base=Y1)
-        model.add_box("glass_night_mat", (X0 - 0.02, Y1 + 1.55, 1.8), (0.04, 1.24, 1.60), uv_per_face=True)
         model.add_box("trim_white_mat", (X0 + 0.08, Y1 + 0.92, 1.8), (0.24, 0.05, 1.68))
 
         # Este (X = 6.0) con hueco REAL para la ventana de la escalera y unión sellada en Y=2.88

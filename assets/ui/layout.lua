@@ -1,6 +1,6 @@
 -- Definición declarativa de pantallas y controles táctiles para Lua 5.5.1.
--- El usuario navega entre 6 pantallas independientes: Inicio, Juego/HUD, Pausa,
--- Ajustes, Filtros Vulkan y Controles.
+-- El usuario navega entre 7 pantallas independientes: Inicio, Juego/HUD, Pausa,
+-- Ajustes, Filtros Vulkan, Controles y Más del juego.
 -- Nota: el motor Rust corrige automáticamente la proporción de cada SVG para
 -- que los círculos, iconos y botones NUNCA se vean estirados en pantallas anchas.
 
@@ -14,8 +14,9 @@ global Layout = {
                 { id = "logo",        kind = "svg",    asset = "svg/logo_pala.svg",    x = 0.50, y = 0.27, w = 0.42, h = 0.34, keep_aspect = true },
                 { id = "subtitle",    kind = "text",   key = "title_tagline",          x = 0.50, y = 0.49, size = 0.030 },
                 { id = "btn_play",    kind = "button", key = "btn_play",               svg = "svg/btn_play.svg",     x = 0.50, y = 0.64, w = 0.30, h = 0.115, action = "start_game", keep_aspect = true },
-                { id = "btn_opts",    kind = "button", key = "btn_settings",           svg = "svg/btn_settings.svg", x = 0.36, y = 0.81, w = 0.26, h = 0.105, action = "open_settings", keep_aspect = true },
-                { id = "btn_ctrl",    kind = "button", key = "btn_controls",           svg = "svg/btn_controls.svg", x = 0.64, y = 0.81, w = 0.26, h = 0.105, action = "open_controls", keep_aspect = true },
+                { id = "btn_opts",    kind = "button", key = "btn_settings",           svg = "svg/btn_settings.svg", x = 0.24, y = 0.81, w = 0.23, h = 0.102, action = "open_settings", keep_aspect = true },
+                { id = "btn_ctrl",    kind = "button", key = "btn_controls",           svg = "svg/btn_controls.svg", x = 0.50, y = 0.81, w = 0.23, h = 0.102, action = "open_controls", keep_aspect = true },
+                { id = "btn_more",    kind = "button", key = "btn_more",               svg = "svg/btn_settings.svg", x = 0.76, y = 0.81, w = 0.23, h = 0.102, action = "open_more", keep_aspect = true },
             },
         },
 
@@ -109,6 +110,21 @@ global Layout = {
                 { id = "row_flash",   kind = "text",   key = "ctrl_flash",             x = 0.50, y = 0.61, size = 0.029 },
                 { id = "row_run",     kind = "text",   key = "ctrl_run",               x = 0.50, y = 0.72, size = 0.029 },
                 { id = "btn_back",    kind = "button", key = "btn_back",               svg = "svg/btn_back.svg",     x = 0.50, y = 0.87, w = 0.26, h = 0.10, action = "back_screen", keep_aspect = true },
+            },
+        },
+
+        -- Pantalla 7: Más del juego (estado v1.0, próximas novedades y derechos reservados)
+        more = {
+            id = "more",
+            backdrop = "dim_dark",
+            elements = {
+                { id = "more_panel",   kind = "panel",  x = 0.12, y = 0.11, w = 0.76, h = 0.67 },
+                { id = "heading",      kind = "text",   key = "more_title",             x = 0.50, y = 0.19, size = 0.042 },
+                { id = "more_version", kind = "text",   key = "more_version",           x = 0.50, y = 0.29, size = 0.032 },
+                { id = "more_body",    kind = "text",   key = "more_body",              x = 0.50, y = 0.45, size = 0.029 },
+                { id = "more_roadmap", kind = "text",   key = "more_roadmap",           x = 0.50, y = 0.60, size = 0.026 },
+                { id = "more_license", kind = "text",   key = "more_license",           x = 0.50, y = 0.71, size = 0.024 },
+                { id = "btn_back",     kind = "button", key = "btn_back",               svg = "svg/btn_back.svg",     x = 0.50, y = 0.88, w = 0.26, h = 0.10, action = "back_screen", keep_aspect = true },
             },
         },
     },

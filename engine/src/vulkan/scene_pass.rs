@@ -2,7 +2,7 @@
 //! matrices Vulkan y empaquetado dinámico de hasta 12 luces (casa + ciudad nocturna).
 
 #[cfg(target_os = "android")]
-use crate::game::{GameSimulation, ScreenId, StoryStage};
+use crate::game::{tick, GameSimulation, ScreenId, StoryStage};
 #[cfg(target_os = "android")]
 use glam::{Mat4, Vec3, Vec4};
 
@@ -156,17 +156,17 @@ pub(crate) fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32) {
+pub(crate) fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32, f32) {
     if matches!(
         sim.screen,
-        ScreenId::Title | ScreenId::Settings | ScreenId::Filters | ScreenId::Controls
+        ScreenId::Title | ScreenId::Settings | ScreenId::Filters | ScreenId::Controls | ScreenId::More
     ) {
         // Encuadre cinematográfico dentro del cuarto gamer a las 3:33 AM
         let sway = (sim.time_sec * 0.28).sin() * 0.22;
         let eye = Vec3::new(-3.80 + sway * 0.35, 4.35, 3.30 + sway * 0.20);
         let target = Vec3::new(-1.35, 3.92, 0.25);
         let dir = (target - eye).normalize_or_zero();
-        return (eye, target, dir.x.atan2(dir.z), dir.y.asin());
+        return (eye, target, dir.x.atan2(dir.z), dir.y.asin(), 0.0);
     }
     let mut eye = if sim.sitting_on_chair {
         sim.chair_eye_pos()
@@ -180,6 +180,7 @@ pub(crate) fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32) {
         pitch.sin(),
         yaw.cos() * pitch.cos(),
     );
+    let right = Vec3::new(-yaw.cos(), 0.0, yaw.sin());
     let mut target = eye + forward;
 
     if sim.story.stage == StoryStage::SpadeShock {
@@ -194,8 +195,9 @@ pub(crate) fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32) {
         let to_spade = (spade_pos - eye).normalize_or_zero();
         let blend = (sim.spade_zoom_timer / 2.4).clamp(0.0, 1.0);
         let aim = forward.lerp(to_spade, blend * 0.85).normalize_or_zero();
+        let roll = (sim.time_sec * 24.0).sin() * amp * 1.4;
         target = eye + aim;
-        return (eye, target, aim.x.atan2(aim.z), aim.y.clamp(-0.98, 0.98).asin());
+        return (eye, target, aim.x.atan2(aim.z), aim.y.clamp(-0.98, 0.98).asin(), roll);
     }
 
     if sim.story.stage == StoryStage::DoorCloseCutscene {
@@ -208,32 +210,138 @@ pub(crate) fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32) {
             .map(|m| Vec3::from_array(m.doors.front.hinge) + Vec3::new(0.46, 1.12, 0.55))
             .unwrap_or(Vec3::new(0.80, 1.12, 5.15));
         let aim = (door_pos - eye).normalize_or_zero();
+        let roll = (sim.time_sec * 29.0).sin() * amp * 1.2;
         target = eye + aim;
-        return (eye, target, aim.x.atan2(aim.z), aim.y.clamp(-0.98, 0.98).asin());
+        return (eye, target, aim.x.atan2(aim.z), aim.y.clamp(-0.98, 0.98).asin(), roll);
     }
 
     if sim.story.stage == StoryStage::WindowTripCinematic {
         let t = sim.trip_timer;
-        if t < 2.15 {
-            // Carrera desesperada por la calle con sacudida
-            eye.y += (t * 14.5).sin().abs() * 0.085;
-            eye.x += (t * 9.0).sin() * 0.03;
-            let aim = Vec3::new(0.0, -0.05, 1.0).normalize();
-            return (eye, eye + aim, aim.x.atan2(aim.z), aim.y.asin());
-        } else if t < 3.4 {
-            // Tropiezo y caída al asfalto girando hacia atrás
-            let p = ((t - 2.15) / 1.25).clamp(0.0, 1.0);
-            eye.y = sim.player_pos.y + sim.eye_height * (1.0 - p * 0.64);
-            eye.x += (t * 26.0).sin() * 0.045 * (1.0 - p);
-            let aim = (sim.job_pos + Vec3::Y * 0.95 - eye).normalize_or_zero();
-            let dir = Vec3::new(0.0, -0.1, 1.0).lerp(aim, p).normalize_or_zero();
-            return (eye, eye + dir, dir.x.atan2(dir.z), dir.y.clamp(-0.95, 0.95).asin());
+        if t < tick::WINDOW_OPEN_SECS {
+            // Fase A: abrir físicamente las hojas de la ventana (tirones) y saltar afuera
+            let p = (t / tick::WINDOW_OPEN_SECS).clamp(0.0, 1.0);
+            let win_glass = sim
+                .window_open
+                .and_then(|idx| {
+                    sim.manifest
+                        .as_ref()
+                        .and_then(|m| m.props.escape_windows.get(idx))
+                        .map(|w| Vec3::from_array(w.glass_pos))
+                })
+                .unwrap_or(Vec3::new(-4.82, 1.54, 1.0));
+            if p < 0.62 {
+                // Doble tirón realista al destrabar el marco y empujar hacia afuera
+                let tug = (p * std::f32::consts::PI * 3.0).sin() * (1.0 - p) * 0.032;
+                let heave_pitch = (p * std::f32::consts::PI * 2.0).sin() * 0.04;
+                eye.y += heave_pitch - (p * std::f32::consts::PI).sin() * 0.05;
+                eye.z += tug * 0.7;
+                let start_yaw = sim.window_start_yaw_deg.to_radians();
+                let start_pitch = sim.window_start_pitch_deg.to_radians();
+                let start_dir = Vec3::new(
+                    start_yaw.sin() * start_pitch.cos(),
+                    start_pitch.sin(),
+                    start_yaw.cos() * start_pitch.cos(),
+                );
+                let to_win = (win_glass + Vec3::Y * 0.06 - eye).normalize_or_zero();
+                let aim_t = (p / 0.35).clamp(0.0, 1.0);
+                let aim = start_dir.lerp(to_win, aim_t * aim_t * (3.0 - 2.0 * aim_t)).normalize_or_zero();
+                let roll = (p * std::f32::consts::PI * 2.0).sin() * 0.065;
+                return (eye, eye + aim, aim.x.atan2(aim.z), aim.y.clamp(-0.95, 0.95).asin(), roll);
+            } else {
+                // Impulso sobre el alféizar, caída con inclinación hacia el suelo y golpe al aterrizar
+                let k = ((p - 0.62) / 0.38).clamp(0.0, 1.0);
+                let land_jolt = if k > 0.80 {
+                    -((k - 0.80) / 0.20 * std::f32::consts::PI).sin() * 0.16
+                } else {
+                    0.0
+                };
+                eye.y += land_jolt - k * 0.18;
+                let aim_out = Vec3::new(-0.94, -0.22 - k * 0.14, 0.26).normalize();
+                let aim_street = Vec3::new(0.0, -0.10, 1.0).normalize();
+                let aim = aim_out.lerp(aim_street, k * k).normalize_or_zero();
+                let roll = -(k * std::f32::consts::PI).sin() * 0.13;
+                return (eye, eye + aim, aim.x.atan2(aim.z), aim.y.clamp(-0.95, 0.95).asin(), roll);
+            }
+        } else if t < tick::SPRINT_END_SECS {
+            // Fase B: sprint realista con curva de zancada, balanceo lateral, roll y vistazo atrás
+            let st = t - tick::WINDOW_OPEN_SECS;
+            let s_dur = (tick::SPRINT_END_SECS - tick::WINDOW_OPEN_SECS).max(0.01);
+            let sp = (st / s_dur).clamp(0.0, 1.0);
+            let accel = 1.0 - (-st * 2.8).exp();
+            let ph = sim.run_bob_phase;
+            // Onda asimétrica de talón: impacto seco abajo y arco suave arriba
+            let step_v = (ph * 2.0).sin() - 0.28 * (ph * 4.0).sin();
+            let step_h = ph.cos();
+            eye.y += step_v * (0.048 + accel * 0.036);
+            eye.x += step_h * (0.028 + accel * 0.018);
+
+            // Vistazo rápido de pánico hacia atrás (1.05..1.55 s del sprint)
+            let glance_env = if st > 0.95 && st < 1.62 {
+                let g = ((st - 0.95) / 0.67).clamp(0.0, 1.0);
+                (g * std::f32::consts::PI).sin().max(0.0).powf(1.2)
+            } else {
+                0.0
+            };
+            let look_yaw = glance_env * 2.35 + (ph * 0.5).sin() * 0.03;
+            let look_pitch = -0.08 - accel * 0.03 + (ph * 2.0).cos() * 0.024 + glance_env * 0.08;
+            let aim = Vec3::new(
+                look_yaw.sin() * look_pitch.cos(),
+                look_pitch.sin(),
+                look_yaw.cos() * look_pitch.cos(),
+            )
+            .normalize_or_zero();
+            let roll = step_h * (0.035 + accel * 0.028) + glance_env * 0.14 + sp * 0.015;
+            return (eye, eye + aim, aim.x.atan2(aim.z), aim.y.clamp(-0.95, 0.95).asin(), roll);
+        } else if t < tick::FALL_END_SECS {
+            // Fase C: tropiezo en el borde -> caída acelerada por gravedad -> rebote en el asfalto -> giro
+            let p = ((t - tick::SPRINT_END_SECS) / (tick::FALL_END_SECS - tick::SPRINT_END_SECS)).clamp(0.0, 1.0);
+            if p < 0.17 {
+                // Enganche del pie y latigazo hacia adelante
+                let k = (p / 0.17).clamp(0.0, 1.0);
+                eye.y = sim.player_pos.y + sim.eye_height + (k * std::f32::consts::PI).sin() * 0.08 - k * 0.14;
+                eye.x += (k * 18.0).sin() * 0.035;
+                let aim = Vec3::new(0.08 * k, -0.18 - k * 0.42, 0.96).normalize();
+                let roll = k * 0.18 + (k * 12.0).sin() * 0.04;
+                return (eye, eye + aim, aim.x.atan2(aim.z), aim.y.clamp(-0.95, 0.95).asin(), roll);
+            } else if p < 0.44 {
+                // Caída libre cuadrática mirando el asfalto que se acerca rápido y ladeando el cuerpo
+                let k = ((p - 0.17) / 0.27).clamp(0.0, 1.0);
+                let g = k * k;
+                eye.y = sim.player_pos.y + (sim.eye_height - 0.14) * (1.0 - g) + 0.34 * g;
+                eye.x += g * 0.16;
+                let aim = Vec3::new(0.28 * g, -0.60 - 0.26 * (1.0 - k * 0.45), 0.72).normalize();
+                let roll = 0.18 + g * 0.48;
+                return (eye, eye + aim, aim.x.atan2(aim.z), aim.y.clamp(-0.95, 0.95).asin(), roll);
+            } else if p < 0.58 {
+                // Impacto fuerte contra el asfalto: pequeño rebote elástico y sacudida de aturdimiento
+                let k = ((p - 0.44) / 0.14).clamp(0.0, 1.0);
+                let damp = 1.0 - k;
+                let bounce = (k * std::f32::consts::PI).sin() * 0.085;
+                eye.y = sim.player_pos.y + 0.34 + bounce;
+                eye.x += (sim.time_sec * 52.0).sin() * 0.055 * damp;
+                let aim = Vec3::new(0.26, -0.40 + k * 0.22, 0.88).normalize();
+                let roll = 0.66 - k * 0.14 + (sim.time_sec * 38.0).cos() * 0.08 * damp;
+                return (eye, eye + aim, aim.x.atan2(aim.z), aim.y.clamp(-0.95, 0.95).asin(), roll);
+            } else {
+                // Rueda boca arriba en el suelo viendo cómo se acerca la Solicitud de Empleo
+                let k = ((p - 0.58) / 0.42).clamp(0.0, 1.0);
+                let smooth = k * k * (3.0 - 2.0 * k);
+                eye.y = sim.player_pos.y + 0.36 + smooth * 0.16;
+                eye.x += (sim.time_sec * 16.0).sin() * 0.018 * (1.0 - smooth);
+                let aim_fwd = Vec3::new(0.24, -0.18, 0.95).normalize();
+                let aim_job = (sim.job_pos + Vec3::Y * 0.92 - eye).normalize_or_zero();
+                let aim = aim_fwd.lerp(aim_job, smooth).normalize_or_zero();
+                let roll = 0.52 * (1.0 - smooth) - 0.10 * smooth + (sim.time_sec * 7.5).sin() * 0.025;
+                return (eye, eye + aim, aim.x.atan2(aim.z), aim.y.clamp(-0.95, 0.95).asin(), roll);
+            }
         } else {
-            // En el suelo mirando cómo la solicitud se lanza encima
-            eye.y = sim.player_pos.y + 0.56;
-            eye.x += (sim.time_sec * 34.0).sin() * 0.035;
-            let aim = (sim.job_pos + Vec3::Y * 0.95 - eye).normalize_or_zero();
-            return (eye, eye + aim, aim.x.atan2(aim.z), aim.y.clamp(-0.95, 0.95).asin());
+            // Fase D: tirado en el suelo mientras la solicitud se lanza encima
+            let p = ((t - tick::FALL_END_SECS) / (tick::TRIP_CINEMATIC_SECS - tick::FALL_END_SECS)).clamp(0.0, 1.0);
+            eye.y = sim.player_pos.y + 0.52 + (sim.time_sec * 24.0).sin() * 0.015;
+            eye.x += (sim.time_sec * 34.0).sin() * (0.022 + p * 0.024);
+            let aim = (sim.job_pos + Vec3::Y * 0.92 - eye).normalize_or_zero();
+            let roll = -0.10 + (sim.time_sec * 22.0).sin() * (0.03 + p * 0.05);
+            return (eye, eye + aim, aim.x.atan2(aim.z), aim.y.clamp(-0.95, 0.95).asin(), roll);
         }
     }
 
@@ -242,15 +350,34 @@ pub(crate) fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32) {
         eye.y = sim.player_pos.y + 0.72 + (sim.time_sec * 62.0).sin() * 0.08;
         eye.x += (sim.time_sec * 78.0).cos() * 0.09;
         let forward_js = Vec3::new(0.0, 0.12, -1.0).normalize();
-        return (eye, eye + forward_js, forward_js.x.atan2(forward_js.z), forward_js.y.asin());
+        let roll = (sim.time_sec * 44.0).sin() * 0.095;
+        return (eye, eye + forward_js, forward_js.x.atan2(forward_js.z), forward_js.y.asin(), roll);
     }
 
-    if sim.running {
-        eye.y += (sim.time_sec * 12.5).sin().abs() * 0.042;
-        target.y += (sim.time_sec * 12.5).sin().abs() * 0.042;
+    // Balanceo biomecánico en primera persona: caminar suave, correr con figura-8 y roll real
+    let mut cam_roll = 0.0_f32;
+    let moving = !sim.sitting_on_chair && sim.move_input.length_squared() > 0.01;
+    if moving {
+        let ph = sim.run_bob_phase;
+        let sb = sim.sprint_blend;
+        // Onda vertical asimétrica (impacto más marcado al pisar)
+        let bob_v = ((ph * 2.0).sin() - 0.22 * (ph * 4.0).sin()) * (0.014 + sb * 0.044);
+        let bob_h = ph.cos() * (0.008 + sb * 0.024);
+        let lean_pitch = -sb * 0.022 + (ph * 2.0).cos() * sb * 0.012;
+        eye += Vec3::Y * bob_v + right * bob_h;
+        target += Vec3::Y * (bob_v * 0.85 + lean_pitch) + right * (bob_h * 0.65);
+        cam_roll = ph.cos() * (0.005 + sb * 0.028);
+    }
+    // Respiración agitada cuando la energía baja o estás agotado
+    if !sim.sitting_on_chair && (sim.exhausted || sim.stamina < 0.35) {
+        let fatigue = if sim.exhausted { 1.0 } else { (0.35 - sim.stamina) / 0.35 };
+        let breath = (sim.time_sec * (3.2 + fatigue * 2.6)).sin();
+        eye.y += breath * 0.010 * fatigue;
+        target.y += breath * 0.016 * fatigue;
+        cam_roll += (sim.time_sec * 1.9).cos() * 0.010 * fatigue;
     }
 
-    (eye, target, yaw, pitch)
+    (eye, target, yaw, pitch, cam_roll)
 }
 
 
@@ -277,5 +404,20 @@ pub(crate) fn look_at_rh(eye: Vec3, center: Vec3, up: Vec3) -> Mat4 {
         Vec4::new(s.z, u.z, -f.z, 0.0),
         Vec4::new(-s.dot(eye), -u.dot(eye), f.dot(eye), 1.0),
     )
+}
+
+/// Variante con rotación lateral (`roll_rad`) alrededor de la mirada para
+/// inclinación realista al correr, saltar ventanas, tropezar y caer al piso.
+#[cfg(target_os = "android")]
+pub(crate) fn look_at_rh_roll(eye: Vec3, center: Vec3, roll_rad: f32) -> Mat4 {
+    if roll_rad.abs() < 1e-4 {
+        return look_at_rh(eye, center, Vec3::Y);
+    }
+    let f = (center - eye).normalize_or_zero();
+    let base_right = f.cross(Vec3::Y).normalize_or_zero();
+    let base_up = base_right.cross(f).normalize_or_zero();
+    let (s, c) = roll_rad.sin_cos();
+    let rolled_up = (base_up * c + base_right * s).normalize_or_zero();
+    look_at_rh(eye, center, rolled_up)
 }
 

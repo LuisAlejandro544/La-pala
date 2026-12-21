@@ -16,6 +16,10 @@ pub(crate) fn element_wrap_chars(id: &str) -> usize {
         "subtitle_txt" => 48,
         "prompt_text" => 26,
         "ending_desc" => 34,
+        "more_version" => 32,
+        "more_body" => 44,
+        "more_roadmap" => 44,
+        "more_license" => 42,
         _ => DEFAULT_TEXT_WRAP,
     }
 }

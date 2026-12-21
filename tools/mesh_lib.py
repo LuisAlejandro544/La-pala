@@ -1,7 +1,7 @@
 """
 Librería modular de geometría 3D y exportación glTF 2.0 (.glb) / Wavefront (.obj/.mtl).
 Diseñada específicamente para el pipeline sin dependencias externas en Python 3.11+
-de "El Golpe de la Pala".
+de "La pala".
 
 Convenciones:
 - Sistema de coordenadas derecho, eje Y hacia arriba (+Y up).
@@ -695,7 +695,7 @@ class SceneModel:
 
         align4()
         gltf = {
-            "asset": {"version": "2.0", "generator": "El Golpe de la Pala Python 3D Pipeline"},
+            "asset": {"version": "2.0", "generator": "La pala Python 3D Pipeline"},
             "scene": 0,
             "scenes": [{"nodes": [0]}],
             "nodes": [{"name": self.name, "mesh": 0}],

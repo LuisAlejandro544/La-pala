@@ -1,5 +1,5 @@
 """
-Orquestador principal del pipeline Python 3D para "El Golpe de la Pala".
+Orquestador principal del pipeline Python 3D para "La pala".
 Genera todas las texturas PNG procedurales, todos los modelos 3D en formato
 glTF 2.0 binario (.glb) para el motor Rust/Vulkan 1.1 y en (.obj/.mtl) para
 previsualización y edición externa, además de `assets/scene_manifest.json`.
@@ -16,7 +16,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from build_boxes import build_box_closed, build_box_open
 from build_city import build_city
-from build_house import build_attic_ladder, build_door, build_house, build_wardrobe_door
+from build_house import (
+    build_attic_ladder,
+    build_door,
+    build_house,
+    build_wardrobe_door,
+    build_window_sash,
+)
 from build_phone import build_job_app, build_phone
 from build_spade import build_spade
 from textures import generate_all_textures
@@ -75,6 +81,10 @@ def main() -> None:
     door_wardrobe = build_wardrobe_door(tex, width=0.65, height=2.04)
     door_wardrobe.export_glb(models_dir, "door_wardrobe")
     door_wardrobe.export_obj(models_dir, "door_wardrobe")
+
+    window_sash = build_window_sash(tex, width=0.80, height=1.24)
+    window_sash.export_glb(models_dir, "window_sash")
+    window_sash.export_obj(models_dir, "window_sash")
 
     attic_ladder = build_attic_ladder(tex)
     attic_ladder.export_glb(models_dir, "attic_ladder")

@@ -1,6 +1,6 @@
-# Hoja de Ruta (ROADMAP) — El Golpe de la Pala
+# Hoja de Ruta (ROADMAP) — La pala
 
-Este documento describe la evolución planificada del juego. **El juego se intentará mejorar de forma continua**, iterando sobre gráficos, sonido, jugabilidad, rendimiento en Android de 64 bits y fidelidad cómica al meme de **«agarrar la pala»**.
+Este documento describe la evolución planificada del juego. **Actualmente apenas estamos en la v1.0** para jugadores (como indica la pantalla **«Más del juego»**), y **el juego se seguirá mejorando de forma continua**, iterando sobre gráficos, sonido, jugabilidad, rendimiento en Android de 64 bits y fidelidad cómica al meme de **«agarrar la pala»**.
 
 ---
 
@@ -52,6 +52,8 @@ Este documento describe la evolución planificada del juego. **El juego se inten
 - **Ático habitable (3.er nivel, `Y = 6.00..9.35 m`):** escalera `attic_stairs`, puerta `attic_hatch`, interruptor `"attic"`, bombilla (luz 12), ventana oeste del hastial, cajas, baúl y pala polvorienta.
 - **Cinemática de escape y jumpscare:** al salir por la ventana (`WindowTripCinematic`, `4.8 s`), el jugador corre, se tropieza accidentalmente y la Solicitud de Empleo lo alcanza con un jumpscare aterrador (`NightmareJumpscare`, `1.65 s` con flash estroboscópico, primer plano y grito).
 - **Ciudad extensa de pesadilla (`city.glb`, `124 × 120 m`):** tras el susto despiertas en el exterior —en secreto, todo es un sueño— con **Tu casa**, **3 tiendas abiertas con estantes** (Almacén 24H, Ferretería Nocturna, Café de Madrugada), **7 negocios cerrados** con persianas metálicas, **3 casas vecinas accesibles** y parque nocturno.
+- **Identidad «La pala», licencia y pantalla «Más del juego»:** juego renombrado a **«La pala»** (`logo_pala.svg`, `renderer.rs`, `AndroidManifest.xml`, documentación `.md`), archivo [`LICENSE`](LICENSE) con derechos reservados y 7.ª pantalla `more` informando que apenas estamos en la **v1.0**.
+- **Ventanas batientes animadas y cinemática realista:** `window_sash.glb` anima las dos hojas al escapar, y `look_at_rh_roll` aporta zancada figura-8 con inclinación al correr, vistazo atrás, tropiezo, caída libre con gravedad y rebote al impactar el asfalto (`6.45 s`).
 
 ---
 
@@ -59,7 +61,7 @@ Este documento describe la evolución planificada del juego. **El juego se inten
 - **Tipografía de mayor resolución:** reemplazar el mapa de bits `5×7` por una fuente rasterizada más nítida (atlas SDF o TTF embebido con licencia permisiva SIL OFL/Apache-2.0).
 - **Icono oficial del APK y splash:** agregar `mipmap-*` y `ic_launcher` sin marcas registradas.
 - **Feedback táctil y vibración:** pulso háptico opcional al tocar la puerta, abrir la caja, vibración real cuando suena el celular y en el susto final.
-- **Animación de solapas y ventanas:** apertura física animada de las hojas de ventana al escapar y transición suave de solapas en `box_closed` → `box_open`.
+- **Animación de solapas de caja:** transición suave de solapas en `box_closed` → `box_open`.
 - **Botones de diagnóstico y localización extra:** variantes regionales de `.txt` (rioplatense, neutro, etc.).
 - **Completar `assets/audio/LICENSES.txt`** documentando `phone_ring.wav` y `power_out.wav`.
 - **Detalles urbanos:** eliminar el solapamiento de líneas amarillas discontinuas en los cruces de `build_city.py`, añadir más interiores interactivos en las tiendas y eventos de pesadilla dentro del sueño.

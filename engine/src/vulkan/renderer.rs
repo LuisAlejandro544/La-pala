@@ -74,6 +74,7 @@ pub struct VulkanRenderer {
     door_front: Option<GpuModel>,
     door_patio: Option<GpuModel>,
     door_wardrobe: Option<GpuModel>,
+    window_sash: Option<GpuModel>,
     attic_ladder: Option<GpuModel>,
     box_closed: Option<GpuModel>,
     box_open: Option<GpuModel>,
@@ -390,6 +391,10 @@ impl VulkanRenderer {
             .door_wardrobe
             .as_ref()
             .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
+        let window_sash = models
+            .window_sash
+            .as_ref()
+            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
         let attic_ladder = models
             .attic_ladder
             .as_ref()
@@ -517,6 +522,7 @@ impl VulkanRenderer {
             door_front,
             door_patio,
             door_wardrobe,
+            window_sash,
             attic_ladder,
             box_closed,
             box_open,
@@ -694,8 +700,7 @@ impl VulkanRenderer {
                     continue;
                 }
                 if el.id == "logo" {
-                    needed_texts.push(("EL GOLPE".to_string(), DEFAULT_TEXT_WRAP));
-                    needed_texts.push(("DE LA PALA".to_string(), DEFAULT_TEXT_WRAP));
+                    needed_texts.push(("LA PALA".to_string(), DEFAULT_TEXT_WRAP));
                 }
                 if let Some(t) = resolve_element_text(el, sim, ui) {
                     needed_texts.push((t, element_wrap_chars(&el.id)));
@@ -750,7 +755,7 @@ impl VulkanRenderer {
         let extent = self.ctx.swapchain.extent;
         let off_extent = self.offscreen.extent;
         let aspect = (extent.width.max(1) as f32) / (extent.height.max(1) as f32);
-        let (eye, target, cam_yaw_rad, cam_pitch_rad) = compute_camera(sim);
+        let (eye, target, cam_yaw_rad, cam_pitch_rad, cam_roll_rad) = compute_camera(sim);
         let cam_forward = (target - eye).normalize_or_zero();
         let zoom_in = if sim.story.stage == StoryStage::SpadeShock && sim.spade_zoom_timer > 0.0 {
             let progress = (1.0 - sim.spade_zoom_timer / 2.4).clamp(0.0, 1.0);
@@ -763,9 +768,17 @@ impl VulkanRenderer {
         } else {
             0.0
         };
-        let sprint_fov = if sim.running { 4.5 } else { 0.0 };
+        let sprint_fov = sim.sprint_blend * 5.8
+            + if sim.story.stage == StoryStage::WindowTripCinematic
+                && sim.trip_timer >= crate::game::tick::WINDOW_OPEN_SECS
+                && sim.trip_timer < crate::game::tick::SPRINT_END_SECS
+            {
+                5.5
+            } else {
+                0.0
+            };
         let fov_deg = (sim.fov_deg + sim.camera_fov_boost + sprint_fov - zoom_in).clamp(36.0, 130.0);
-        let view = look_at_rh(eye, target, Vec3::Y);
+        let view = look_at_rh_roll(eye, target, cam_roll_rad);
         // En la ciudad nocturna ampliamos z_far y suavizamos la niebla para ver calles y letreros
         let in_city_view = sim.city_unlocked
             || matches!(
@@ -963,6 +976,33 @@ impl VulkanRenderer {
                         * Mat4::from_rotation_y(r_yaw.to_radians());
                     self.draw_model(cb, d_ward, lm);
                     self.draw_model(cb, d_ward, rm);
+                }
+            }
+            // Ventanas oeste de escape con doble hoja animada hacia afuera (-X)
+            if let Some(sash) = &self.window_sash {
+                let win_specs: [(usize, f32, f32, f32, f32); 2] = [
+                    // (idx, hinge_x, bottom_y, z_min, z_max)
+                    (0, -4.82, 0.92, 0.20, 1.80),
+                    (1, -4.82, 3.92, 1.00, 2.60),
+                ];
+                for (idx, hx, by, z_min, z_max) in win_specs {
+                    let center = Vec3::new(hx, by + 0.62, (z_min + z_max) * 0.5);
+                    if !in_front_or_close(eye, cam_forward, center, 3.6) {
+                        continue;
+                    }
+                    let open_p = if sim.window_open == Some(idx) {
+                        sim.window_open_progress.clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let yaw_n = (-90.0_f32 - 108.0 * open_p).to_radians();
+                    let yaw_s = (90.0_f32 + 108.0 * open_p).to_radians();
+                    let mn = Mat4::from_translation(Vec3::new(hx, by, z_min))
+                        * Mat4::from_rotation_y(yaw_n);
+                    let ms = Mat4::from_translation(Vec3::new(hx, by, z_max))
+                        * Mat4::from_rotation_y(yaw_s);
+                    self.draw_model(cb, sash, mn);
+                    self.draw_model(cb, sash, ms);
                 }
             }
 
@@ -1591,20 +1631,10 @@ impl VulkanRenderer {
                         unsafe {
                             self.draw_text_centered_fit(
                                 cb,
-                                "EL GOLPE",
+                                "LA PALA",
                                 el.x + draw_w * 0.14,
-                                el.y - el.h * 0.10,
-                                el.h * 0.21,
-                                draw_w * 0.56,
-                                aspect,
-                                [0.16, 0.10, 0.06, 1.0],
-                            );
-                            self.draw_text_centered_fit(
-                                cb,
-                                "DE LA PALA",
-                                el.x + draw_w * 0.14,
-                                el.y + el.h * 0.13,
-                                el.h * 0.24,
+                                el.y + el.h * 0.02,
+                                el.h * 0.30,
                                 draw_w * 0.58,
                                 aspect,
                                 [1.0, 0.96, 0.87, 1.0],
@@ -1823,10 +1853,16 @@ impl VulkanRenderer {
                             "obj_text" => (0.044, 0.395, 0.098),
                             "prompt_text" => (0.032, 0.22, 0.044),
                             "ending_desc" => (0.046, 0.52, 0.145),
+                            "more_version" => (0.042, 0.62, 0.075),
+                            "more_body" => (0.044, 0.68, 0.195),
+                            "more_roadmap" => (0.038, 0.68, 0.135),
+                            "more_license" => (0.034, 0.66, 0.075),
                             _ => ((el.size * 1.65).max(0.038), 0.88, 0.22),
                         };
-                        let tint = if el.id == "prompt_text" {
-                            [1.0, 0.93, 0.72, 1.0]
+                        let tint = if el.id == "prompt_text" || el.id == "more_version" {
+                            [1.0, 0.90, 0.54, 1.0]
+                        } else if el.id == "more_license" {
+                            [0.80, 0.74, 0.65, 0.95]
                         } else {
                             [0.97, 0.94, 0.88, 1.0]
                         };
@@ -2000,6 +2036,7 @@ impl Drop for VulkanRenderer {
                 self.door_front.take(),
                 self.door_patio.take(),
                 self.door_wardrobe.take(),
+                self.window_sash.take(),
                 self.attic_ladder.take(),
                 self.box_closed.take(),
                 self.box_open.take(),

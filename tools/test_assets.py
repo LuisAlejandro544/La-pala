@@ -1,6 +1,6 @@
 """
 Suite de pruebas unitarias para validar los assets 3D (.glb, .obj, scene_manifest.json),
-scripts Lua 5.5.1, gráficos SVG 2 y archivos de texto .txt de "El Golpe de la Pala".
+scripts Lua 5.5.1, gráficos SVG 2 y archivos de texto .txt de "La pala".
 """
 
 from __future__ import annotations
@@ -40,6 +40,7 @@ class TestGeneratedAssets(unittest.TestCase):
             "door_front.glb",
             "door_patio.glb",
             "door_wardrobe.glb",
+            "window_sash.glb",
             "attic_ladder.glb",
             "house.glb",
             "city.glb",
@@ -165,6 +166,22 @@ class TestGeneratedAssets(unittest.TestCase):
         self.assertIn("cycle_fps", layout)
         self.assertIn("sld_fov", layout)
         self.assertIn("set_fov", layout)
+        self.assertIn("more", layout)
+        self.assertIn("btn_more", layout)
+        self.assertIn("open_more", layout)
+
+        with open(os.path.join(ui_dir, "texts", "es_ui.txt"), "r", encoding="utf-8") as f:
+            es_ui = f.read()
+        self.assertIn("title_name=La pala", es_ui)
+        self.assertIn("more_title=MÁS DEL JUEGO", es_ui)
+        self.assertIn("v1.0", es_ui)
+
+        license_path = os.path.join(ROOT, "LICENSE")
+        self.assertTrue(os.path.exists(license_path), "Falta archivo LICENSE")
+        with open(license_path, "r", encoding="utf-8") as f:
+            lic = f.read().lower()
+        self.assertIn("derechos reservados", lic)
+        self.assertIn("la pala", lic)
 
     def test_shaders_vulkan_y_android_64_bits(self):
         shader_dir = os.path.join(ROOT, "engine", "shaders")

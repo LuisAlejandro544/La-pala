@@ -59,7 +59,7 @@ impl VulkanContext {
         let entry =
             unsafe { Entry::load() }.map_err(|e| format!("libvulkan.so no disponible: {e}"))?;
 
-        let app_name = CString::new("El Golpe de la Pala").unwrap();
+        let app_name = CString::new("La pala").unwrap();
         let eng_name = CString::new("PalaEngineVulkan11").unwrap();
         let app_info = vk::ApplicationInfo::default()
             .application_name(&app_name)

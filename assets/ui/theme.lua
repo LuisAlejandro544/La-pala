@@ -1,4 +1,4 @@
--- Tema visual centralizado para "El Golpe de la Pala"
+-- Tema visual centralizado para "La pala"
 -- Versión objetivo: Lua 5.5.1 (sintaxis compatible con declaraciones globales claras).
 -- Este archivo define paleta, tamaños táctiles y estilos compartidos entre todas las pantallas.
 

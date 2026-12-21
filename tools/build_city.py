@@ -1,6 +1,6 @@
 """
 Generador 3D modular de la ciudad extensa de pesadilla (124 m × 120 m)
-para "El Golpe de la Pala":
+para "La pala":
 - Avenida 3:33 (N-S) y Calle Principal (E-W) rodeando la casa del protagonista.
 - 3 negocios ABIERTOS a los que puedes entrar con estantes llenos (Almacén 24H,
   Ferretería Nocturna con estante de palas y Café de Madrugada).

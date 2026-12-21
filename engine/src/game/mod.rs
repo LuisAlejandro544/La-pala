@@ -28,6 +28,7 @@ pub fn screen_lua_name(screen: ScreenId) -> &'static str {
         ScreenId::Settings => "settings",
         ScreenId::Filters => "filters",
         ScreenId::Controls => "controls",
+        ScreenId::More => "more",
     }
 }
 
@@ -81,9 +82,17 @@ pub struct GameSimulation {
     pub job_active: bool,
     pub stamina: f32,
     pub running: bool,
+    pub sprint_blend: f32,
+    pub run_bob_phase: f32,
     pub exhausted: bool,
     pub run_held: bool,
     pub window_open: Option<usize>,
+    pub window_open_progress: f32,
+    pub window_start_pos: Vec3,
+    pub window_start_yaw_deg: f32,
+    pub window_start_pitch_deg: f32,
+    pub(crate) vault_thud_played: bool,
+    pub(crate) trip_thud_played: bool,
     pub scare_flash: f32,
     pub camera_fov_boost: f32,
     pub time_sec: f32,
@@ -172,9 +181,17 @@ impl GameSimulation {
             job_active: false,
             stamina: 1.0,
             running: false,
+            sprint_blend: 0.0,
+            run_bob_phase: 0.0,
             exhausted: false,
             run_held: false,
             window_open: None,
+            window_open_progress: 0.0,
+            window_start_pos: Vec3::ZERO,
+            window_start_yaw_deg: -90.0,
+            window_start_pitch_deg: 0.0,
+            vault_thud_played: false,
+            trip_thud_played: false,
             scare_flash: 0.0,
             camera_fov_boost: 0.0,
             time_sec: 0.0,
@@ -349,9 +366,17 @@ impl GameSimulation {
         self.job_active = false;
         self.stamina = 1.0;
         self.running = false;
+        self.sprint_blend = 0.0;
+        self.run_bob_phase = 0.0;
         self.exhausted = false;
         self.run_held = false;
         self.window_open = None;
+        self.window_open_progress = 0.0;
+        self.window_start_pos = self.player_pos;
+        self.window_start_yaw_deg = self.player_yaw_deg;
+        self.window_start_pitch_deg = self.player_pitch_deg;
+        self.vault_thud_played = false;
+        self.trip_thud_played = false;
         self.scare_flash = 0.0;
         self.camera_fov_boost = 0.0;
         self.backstep_timer = 0.0;
@@ -459,6 +484,10 @@ impl GameSimulation {
             "open_controls" => {
                 self.prev_screen = self.screen;
                 self.screen = ScreenId::Controls;
+            }
+            "open_more" => {
+                self.prev_screen = self.screen;
+                self.screen = ScreenId::More;
             }
             "back_screen" => {
                 let target =

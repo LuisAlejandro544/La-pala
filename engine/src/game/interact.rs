@@ -461,15 +461,18 @@ impl GameSimulation {
                 None
             }
             InteractTarget::EscapeWindow(idx) => {
-                // Inicia la cinemática de salida por ventana -> tropiezo -> jumpscare -> ciudad
+                // Inicia la animación física de abrir la ventana y saltar -> correr -> tropezar -> jumpscare -> ciudad
                 self.sitting_on_chair = false;
                 self.window_open = Some(idx);
+                self.window_open_progress = 0.0;
+                self.window_start_pos = self.player_pos;
+                self.window_start_yaw_deg = self.player_yaw_deg;
+                self.window_start_pitch_deg = self.player_pitch_deg;
                 self.trip_timer = 0.0;
+                self.vault_thud_played = false;
+                self.trip_thud_played = false;
                 self.city_unlocked = true;
                 self.rebuild_world_collision();
-                self.player_pos = Vec3::new(-10.8, 0.0, 4.0);
-                self.player_yaw_deg = 0.0;
-                self.player_pitch_deg = -4.0;
                 self.job_pos = Vec3::new(-10.6, 0.25, -0.8);
                 self.job_active = true;
                 self.move_input = Vec2::ZERO;
@@ -478,13 +481,14 @@ impl GameSimulation {
                 self.running = false;
                 self.run_held = false;
                 self.run_pointer = None;
+                self.sprint_blend = 0.0;
                 if self.audio_enabled {
                     if let Some(a) = &self.audio {
                         a.play_door_creak();
                     }
                 }
                 if self.story.apply_event(StoryEvent::WindowEscaped) {
-                    self.set_dialogue(Some("dlg_window_trip"), 3.2);
+                    self.set_dialogue(Some("dlg_window_open"), 3.0);
                     return Some(StoryEvent::WindowEscaped);
                 }
                 None

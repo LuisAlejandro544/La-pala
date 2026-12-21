@@ -1,12 +1,15 @@
-//! Bucle de simulación por frame (`tick`) para "El Golpe de la Pala".
-//! Gestiona animaciones de puertas y ático, audios ambientales con atenuación,
-//! cinemática de tropiezo al escapar por la ventana, jumpscare de la solicitud
-//! de empleo y exploración de la ciudad de pesadilla (sueño secreto).
+//! Bucle de simulación por frame (`tick`) para "La pala".
+//! Gestiona animaciones de puertas, ventanas y ático, audios ambientales con atenuación,
+//! cinemática realista de apertura de ventana, carrera y caída al asfalto, jumpscare
+//! de la solicitud de empleo y exploración de la ciudad de pesadilla (sueño secreto).
 
 use super::{audio, physics, state, GameSimulation, ScreenId, StoryEvent, StoryStage};
 use glam::{Vec2, Vec3};
 
-pub const TRIP_CINEMATIC_SECS: f32 = 4.8;
+pub const WINDOW_OPEN_SECS: f32 = 1.35;
+pub const SPRINT_END_SECS: f32 = 3.65;
+pub const FALL_END_SECS: f32 = 5.25;
+pub const TRIP_CINEMATIC_SECS: f32 = 6.45;
 pub const JUMPSCARE_SECS: f32 = 1.65;
 
 impl GameSimulation {
@@ -168,19 +171,82 @@ impl GameSimulation {
             return emitted;
         }
 
-        // Cinemática al salir por la ventana: corre -> tropieza -> la solicitud lo alcanza
+        // Cinemática al escapar: abrir ventana + saltar -> correr -> tropezar y caer -> jumpscare
         if self.story.stage == StoryStage::WindowTripCinematic {
             self.trip_timer = (self.trip_timer + dt).min(TRIP_CINEMATIC_SECS);
             self.running = false;
             self.active_prompt = None;
 
             let t = self.trip_timer;
-            if t < 2.15 {
-                // Sprint por la calle frente al porche
-                self.player_pos.z += dt * 4.4;
+            if t < WINDOW_OPEN_SECS {
+                // Fase A: empuja y abre físicamente las dos hojas de la ventana y salta al exterior
+                let p = (t / WINDOW_OPEN_SECS).clamp(0.0, 1.0);
+                // Hojas abriéndose con ligera resistencia inicial al destrabar el pestillo
+                let raw_open = ((p - 0.14) / 0.56).clamp(0.0, 1.0);
+                self.window_open_progress = 1.0 - (1.0 - raw_open).powi(3);
+                let win_pos = self
+                    .window_open
+                    .and_then(|idx| {
+                        self.manifest
+                            .as_ref()
+                            .and_then(|m| m.props.escape_windows.get(idx))
+                            .map(|w| Vec3::from_array(w.position))
+                    })
+                    .unwrap_or(Vec3::new(-4.35, 1.25, 0.65));
+                let outside_land = Vec3::new(-10.8, 0.0, 4.0);
+                if p < 0.62 {
+                    // Se acerca al alféizar mientras abre las hojas
+                    let k = (p / 0.62).clamp(0.0, 1.0);
+                    let smooth = k * k * (3.0 - 2.0 * k);
+                    self.player_pos = self.window_start_pos.lerp(
+                        Vec3::new(win_pos.x + 0.35, (win_pos.y - 1.25).max(0.0), win_pos.z),
+                        smooth,
+                    );
+                    self.player_yaw_deg = -90.0;
+                    self.player_pitch_deg = -2.0;
+                    self.job_active = false;
+                } else {
+                    // Salta fuera hacia el callejón/acera oeste
+                    let k = ((p - 0.62) / 0.38).clamp(0.0, 1.0);
+                    let smooth = k * k * (3.0 - 2.0 * k);
+                    let sill = Vec3::new(win_pos.x - 0.55, (win_pos.y - 0.85).max(0.0), win_pos.z);
+                    let mut pos = sill.lerp(outside_land, smooth);
+                    // Arco parabólico de caída real por gravedad
+                    pos.y += (k * std::f32::consts::PI).sin() * 0.42;
+                    self.player_pos = pos;
+                    self.player_yaw_deg = -90.0 + smooth * 90.0;
+                    self.player_pitch_deg = -10.0 - k * 14.0;
+                    self.job_pos = Vec3::new(-10.6, 0.25, -0.8);
+                    self.job_active = true;
+                    if k > 0.86 && !self.vault_thud_played {
+                        self.vault_thud_played = true;
+                        self.camera_fov_boost = 4.5;
+                        if self.audio_enabled {
+                            if let Some(a) = &self.audio {
+                                a.play_footstep();
+                            }
+                        }
+                    }
+                }
+            } else if t < SPRINT_END_SECS {
+                // Fase B: aceleración y sprint desesperado por la calle con zancada realista
+                self.window_open_progress = 1.0;
+                if self.custom_dialogue_key.as_deref() == Some("dlg_window_open") {
+                    self.set_dialogue(Some("dlg_window_trip"), 3.2);
+                }
+                let st = t - WINDOW_OPEN_SECS;
+                let s_dur = (SPRINT_END_SECS - WINDOW_OPEN_SECS).max(0.01);
+                let sp = (st / s_dur).clamp(0.0, 1.0);
+                // Aceleración realista desde la recepción del salto hasta velocidad máxima
+                let accel = 1.0 - (-st * 2.8).exp();
+                let speed = 2.6 + accel * 2.8;
+                self.player_pos.z += dt * speed;
+                self.player_pos.y = 0.0;
                 self.player_yaw_deg = 0.0;
-                self.player_pitch_deg = -4.0;
-                self.job_pos = self.player_pos + Vec3::new(0.15, 0.25, -4.6 + t * 1.15);
+                self.player_pitch_deg = -4.0 - accel * 3.0;
+                self.run_bob_phase += dt * (8.5 + accel * 4.8);
+                // La solicitud acorta distancia amenazadoramente por detrás
+                self.job_pos = self.player_pos + Vec3::new(0.18 * (st * 2.1).sin(), 0.25, -5.6 + sp * 2.4);
                 self.job_active = true;
                 if self.audio_enabled {
                     self.footstep_timer -= dt;
@@ -188,31 +254,50 @@ impl GameSimulation {
                         if let Some(a) = &self.audio {
                             a.play_footstep();
                         }
-                        self.footstep_timer = 0.22;
+                        self.footstep_timer = (0.31 - accel * 0.10).max(0.19);
                     }
                 }
-            } else if t < 3.4 {
-                // Tropiezo accidental y caída al asfalto
-                let p = ((t - 2.15) / 1.25).clamp(0.0, 1.0);
+            } else if t < FALL_END_SECS {
+                // Fase C: tropiezo en el borde -> caída libre acelerada -> impacto duro -> giro en el piso
+                let p = ((t - SPRINT_END_SECS) / (FALL_END_SECS - SPRINT_END_SECS)).clamp(0.0, 1.0);
                 if self.custom_dialogue_key.as_deref() != Some("dlg_trip_fall") {
-                    self.set_dialogue(Some("dlg_trip_fall"), 2.6);
+                    self.set_dialogue(Some("dlg_trip_fall"), 2.8);
+                }
+                // La inercia te sigue arrastrando hacia adelante antes del golpe contra el asfalto
+                let slide_speed = if p < 0.44 {
+                    3.2 * (1.0 - p * 0.9)
+                } else {
+                    1.2 * (1.0 - ((p - 0.44) / 0.56).clamp(0.0, 1.0)).powi(2)
+                };
+                self.player_pos.z += dt * slide_speed;
+                self.player_pos.y = 0.0;
+
+                // Sonido de golpe seco exacto al impactar el asfalto
+                if p >= 0.44 && !self.trip_thud_played {
+                    self.trip_thud_played = true;
+                    self.scare_flash = 0.28;
+                    self.camera_fov_boost = 7.5;
                     if self.audio_enabled {
                         if let Some(a) = &self.audio {
-                            a.play_door_knock(0.95);
+                            a.play_door_knock(1.0);
                         }
                     }
                 }
-                self.player_pos.z += dt * 1.6 * (1.0 - p);
-                self.player_yaw_deg = p * 175.0; // gira en el piso para ver la solicitud venir
-                self.job_pos = self.player_pos + Vec3::new(0.0, 0.35, -3.2 * (1.0 - p * 0.65));
+
+                // Gira boca arriba después del impacto para ver cómo se acerca la solicitud
+                let turn_p = ((p - 0.42) / 0.58).clamp(0.0, 1.0);
+                let turn_smooth = turn_p * turn_p * (3.0 - 2.0 * turn_p);
+                self.player_yaw_deg = turn_smooth * 176.0;
+                self.job_pos = self.player_pos + Vec3::new(0.08 * (1.0 - p), 0.34, -3.2 * (1.0 - p * 0.62));
                 self.job_active = true;
             } else {
-                // La solicitud de empleo se lanza directo hacia la cara del jugador
-                let p = ((t - 3.4) / (TRIP_CINEMATIC_SECS - 3.4)).clamp(0.0, 1.0);
+                // Fase D: tirado en el asfalto mientras la solicitud se abalanza directo hacia la cara
+                let p = ((t - FALL_END_SECS) / (TRIP_CINEMATIC_SECS - FALL_END_SECS)).clamp(0.0, 1.0);
+                let lunge = p * p;
                 self.player_yaw_deg = 178.0;
-                self.job_pos = self.player_pos + Vec3::new(0.0, 0.55, -1.12 * (1.0 - p * 0.72));
+                self.job_pos = self.player_pos + Vec3::new(0.0, 0.55 - lunge * 0.08, -1.24 * (1.0 - lunge * 0.76));
                 self.job_active = true;
-                self.scare_flash = p * 0.45;
+                self.scare_flash = lunge * 0.55;
             }
 
             if self.trip_timer >= TRIP_CINEMATIC_SECS {
@@ -360,13 +445,15 @@ impl GameSimulation {
             }
         }
 
+        let target_sprint = if self.running && is_moving { 1.0 } else { 0.0 };
+        let sprint_rate = if target_sprint > self.sprint_blend { 6.5 } else { 8.0 };
+        self.sprint_blend += (target_sprint - self.sprint_blend) * (dt * sprint_rate).min(1.0);
+
         if is_moving {
-            let speed = if self.running {
-                self.walk_speed * 1.75
-            } else {
-                self.walk_speed
-            };
-            let proposed = self.player_pos + wish.clamp_length_max(1.0) * (speed * dt);
+            // Velocidad con rampa de aceleración suave entre caminar y correr
+            let speed = self.walk_speed * (1.0 + 0.78 * self.sprint_blend);
+            let mag = wish.clamp_length_max(1.0);
+            let proposed = self.player_pos + mag * (speed * dt);
             let mut next =
                 physics::resolve_horizontal(proposed, self.player_radius, &self.colliders);
             if self.city_unlocked {
@@ -380,13 +467,17 @@ impl GameSimulation {
             next.y += (target_y - next.y) * (dt * rate).min(1.0);
             self.player_pos = next;
 
+            // Fase continua de zancada sincronizada con los pasos reales
+            let cadence = (6.8 + self.sprint_blend * 4.6) * mag.length().clamp(0.35, 1.0);
+            self.run_bob_phase += dt * cadence;
+
             if self.audio_enabled {
                 self.footstep_timer -= dt;
                 if self.footstep_timer <= 0.0 {
                     if let Some(a) = &self.audio {
                         a.play_footstep();
                     }
-                    self.footstep_timer = if self.running { 0.27 } else { 0.46 };
+                    self.footstep_timer = 0.46 - self.sprint_blend * 0.20;
                 }
             }
         } else if !self.sitting_on_chair {

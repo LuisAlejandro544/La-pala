@@ -127,6 +127,7 @@ pub struct SceneModels {
     pub door_front: Option<LoadedModel>,
     pub door_patio: Option<LoadedModel>,
     pub door_wardrobe: Option<LoadedModel>,
+    pub window_sash: Option<LoadedModel>,
     pub attic_ladder: Option<LoadedModel>,
     pub box_closed: Option<LoadedModel>,
     pub box_open: Option<LoadedModel>,

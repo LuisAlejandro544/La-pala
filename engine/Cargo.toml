@@ -1,4 +1,4 @@
-# Motor propio 3D para "El Golpe de la Pala"
+# Motor propio 3D para "La pala"
 # Toolchain objetivo: Rust 1.100.1 (edición 2024)
 # Arquitectura exclusiva: 64 bits (aarch64-linux-android / x86_64 para tests)
 # API gráfica obligatoria: Vulkan 1.1 (SIN respaldo OpenGL ES)

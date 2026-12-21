@@ -1,4 +1,4 @@
-//! Máquina de estados pura para "El Golpe de la Pala" (casa de 2 pisos, 3:33 AM).
+//! Máquina de estados pura para "La pala" (casa de 3 niveles incl. ático, 3:33 AM).
 //! Desacoplada de Vulkan y Android para permitir pruebas unitarias rápidas.
 
 use glam::Vec3;
@@ -11,6 +11,7 @@ pub enum ScreenId {
     Settings,
     Filters,
     Controls,
+    More,
 }
 
 /// Presets de calidad gráfica seleccionables en Ajustes.

@@ -121,7 +121,7 @@ global Story = {
             objective_key = "obj_window_trip",
             dialogue_key  = "dlg_window_trip",
             power_out = true,
-            cinematic_duration_s = 4.8,
+            cinematic_duration_s = 6.45,
             objective_icon = "svg/icon_window.svg",
             on_enter = "start_window_trip",
         },

@@ -1,4 +1,4 @@
-//! Motor propio 3D "El Golpe de la Pala"
+//! Motor propio 3D "La pala"
 //! Arquitectura modular en Rust 1.100.1 (edición 2024):
 //! - `vulkan`: renderizado real y estricto en Vulkan 1.1 (sin OpenGL).
 //! - `lua_ui`: VM de Lua 5.5.1, tablas de texto `.txt` y rasterización SVG 2 (`resvg`).
@@ -53,6 +53,7 @@ fn load_scene_models(app: &AndroidApp) -> vulkan::renderer::SceneModels {
         door_front: load("models/door_front.glb"),
         door_patio: load("models/door_patio.glb"),
         door_wardrobe: load("models/door_wardrobe.glb"),
+        window_sash: load("models/window_sash.glb"),
         attic_ladder: load("models/attic_ladder.glb"),
         box_closed: load("models/box_closed.glb"),
         box_open: load("models/box_open.glb"),
@@ -97,7 +98,7 @@ fn load_audio_bank(app: &AndroidApp) -> game::audio::AudioBank {
 pub fn android_main(app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
-            .with_tag("ElGolpeDeLaPala")
+            .with_tag("LaPala")
             .with_max_level(log::LevelFilter::Info),
     );
     log::info!("Iniciando motor Rust + Vulkan 1.1 + Lua 5.5.1 + SVG 2 (64 bits)...");

@@ -1,6 +1,6 @@
 # Estructura del Proyecto (`STRUCTURE.md`)
 
-Mapa real de carpetas y archivos del repositorio **El Golpe de la Pala**, explicando la responsabilidad de cada módulo.
+Mapa real de carpetas y archivos del repositorio **La pala**, explicando la responsabilidad de cada módulo.
 
 ```text
 .
@@ -37,6 +37,7 @@ Mapa real de carpetas y archivos del repositorio **El Golpe de la Pala**, explic
 │   │   ├── door_front.glb / .obj / .mtl
 │   │   ├── door_patio.glb / .obj / .mtl
 │   │   ├── door_wardrobe.glb / .obj / .mtl # Hoja reutilizable de armario (dormitorio y pasillo)
+│   │   ├── window_sash.glb / .obj / .mtl # Hoja batiente animada para ventanas oeste de escape
 │   │   ├── box_closed.glb / .obj / .mtl
 │   │   ├── box_open.glb / .obj / .mtl
 │   │   ├── phone.glb / .obj / .mtl    # Celular azul cobalto 3D (sin marcas comerciales)
@@ -55,7 +56,7 @@ Mapa real de carpetas y archivos del repositorio **El Golpe de la Pala**, explic
 │   │   └── ...                        # Resto de texturas PBR de la casa, muebles, caja, PC y pala
 │   └── ui/
 │       ├── theme.lua                  # Paleta de colores, métricas táctiles y tiempos (Lua 5.5.1)
-│       ├── layout.lua                 # 6 pantallas (title, hud, pause, settings, filters, controls)
+│       ├── layout.lua                 # 7 pantallas (title, hud, pause, settings, filters, controls, more)
 │       ├── story_flow.lua             # Flujo completo hasta llamada, apagón, persecución y finales
 │       ├── svg/                       # 21 archivos SVG 2 (incl. linterna ON/OFF, correr ON/OFF, teléfono, ventana)
 │       │   ├── logo_pala.svg
@@ -99,9 +100,9 @@ Mapa real de carpetas y archivos del repositorio **El Golpe de la Pala**, explic
 │           ├── types.rs               # Uniformes std140, push constants <= 128 B, SceneModels y recursos GPU
 │           ├── gpu_resources.rs       # Creación/subida de buffers, texturas, offscreen/bloom targets y modelos GLB
 │           ├── pipelines.rs           # Layouts y pipelines Vulkan 1.1 (mesh CCW, bloom, post, UI)
-│           ├── scene_pass.rs          # Cámaras de cinemática/jumpscare y empaquetado de luces casa/ciudad
-│           ├── ui_text.rs             # Construcción de textos dinámicos (prompts ático/ciudad y % volumen)
-│           ├── renderer.rs            # Grabación de comandos, city.glb, puerta del ático, jumpscare flash y sliders
+│           ├── scene_pass.rs          # Cámaras con roll 3D (correr, abrir ventana, caída y jumpscare) y luces
+│           ├── ui_text.rs             # Construcción de textos dinámicos (prompts, volumen y Más del juego)
+│           ├── renderer.rs            # Grabación de comandos, city.glb, window_sash.glb, ático, flash y sliders
 │           └── font.rs                # Fuente bitmap 5×7 UTF-8 con acentos españoles
 ├── tools/
 │   ├── mesh_lib.py                    # Geometría procedural + exportadores OBJ/MTL y glTF 2.0 binario (.glb)
@@ -127,6 +128,7 @@ Mapa real de carpetas y archivos del repositorio **El Golpe de la Pala**, explic
 ├── index.html                         # Entrada web mínima
 ├── metadata.json                      # Metadatos del entorno
 ├── package.json                       # Configuración Vite/React del entorno web
+├── LICENSE                            # Licencia de todos los derechos reservados de "La pala"
 ├── README.md                          # Guía general y arranque rápido
 ├── ROADMAP.md                         # Plan de mejoras futuras
 ├── STRUCTURE.md                       # Este documento
@@ -137,7 +139,7 @@ Mapa real de carpetas y archivos del repositorio **El Golpe de la Pala**, explic
 ```
 
 ## Separación de responsabilidades
-- **Rust (`engine/`):** lógica pesada, física, cámara, Vulkan 1.1, entrada multitáctil y audio.
-- **Lua + SVG + `.txt` (`assets/ui/`):** diseño visual, estructura de 6 pantallas (`title`, `hud`, `pause`, `settings`, `filters`, `controls`), colores, diálogos y flujo narrativo.
+- **Rust (`engine/`):** lógica pesada, física, cámara con roll 3D, Vulkan 1.1, entrada multitáctil y audio.
+- **Lua + SVG + `.txt` (`assets/ui/`):** diseño visual, estructura de 7 pantallas (`title`, `hud`, `pause`, `settings`, `filters`, `controls`, `more`), colores, diálogos y flujo narrativo.
 - **Python + C11 (`tools/`):** creación y validación visual de los modelos 3D antes de subir a compilación Android.
 - **Kotlin mínimo (`android/`):** contenedor `NativeActivity` con corrutinas para barras inmersivas y recorte de cámara.
