@@ -144,7 +144,7 @@ class TestGeneratedAssets(unittest.TestCase):
 
     def test_shaders_vulkan_y_android_64_bits(self):
         shader_dir = os.path.join(ROOT, "engine", "shaders")
-        for sh in ("mesh.vert", "mesh.frag", "post.vert", "post.frag", "ui.vert", "ui.frag"):
+        for sh in ("mesh.vert", "mesh.frag", "bloom.frag", "post.vert", "post.frag", "ui.vert", "ui.frag"):
             self.assertTrue(os.path.exists(os.path.join(shader_dir, sh)), f"Falta shader {sh}")
 
         with open(os.path.join(ROOT, "android", "app", "build.gradle.kts"), "r", encoding="utf-8") as f:

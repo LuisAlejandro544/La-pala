@@ -49,20 +49,20 @@ impl GraphicsQuality {
     pub fn render_scale(self) -> f32 {
         match self {
             Self::Patata => 0.48,
-            Self::Bajos => 0.68,
-            Self::Medio => 0.85,
-            Self::Altos => 1.00,
+            Self::Bajos => 0.60,
+            Self::Medio => 0.72,
+            Self::Altos => 0.86,
             Self::Max => 1.00,
         }
     }
 
-    /// Cantidad de luces dinámicas evaluadas por píxel en `mesh.frag`.
+    /// Cantidad máxima de luces dinámicas activas evaluadas por píxel en `mesh.frag`.
     pub fn max_lights(self) -> u32 {
         match self {
             Self::Patata => 3,
-            Self::Bajos => 6,
-            Self::Medio => 9,
-            Self::Altos => 12,
+            Self::Bajos => 4,
+            Self::Medio => 6,
+            Self::Altos => 9,
             Self::Max => 12,
         }
     }

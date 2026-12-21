@@ -15,7 +15,7 @@ use crate::lua_ui::{LuaUiRuntime, UiKind, normalize_asset_key};
 #[cfg(target_os = "android")]
 use crate::vulkan::device::VulkanContext;
 #[cfg(target_os = "android")]
-use crate::vulkan::font::rasterize_text;
+use crate::vulkan::font::rasterize_text_wrapped;
 #[cfg(target_os = "android")]
 use ash::vk;
 #[cfg(target_os = "android")]
@@ -29,6 +29,8 @@ use std::ffi::CString;
 const MESH_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mesh.vert.spv"));
 #[cfg(target_os = "android")]
 const MESH_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mesh.frag.spv"));
+#[cfg(target_os = "android")]
+const BLOOM_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/bloom.frag.spv"));
 #[cfg(target_os = "android")]
 const POST_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/post.vert.spv"));
 #[cfg(target_os = "android")]
@@ -63,6 +65,14 @@ struct ObjectPush {
     model: [[f32; 4]; 4],
     base_color: [f32; 4],
     params: [f32; 4],
+}
+
+/// Push constants de bloom en 1/4 de resolución (16 bytes <= 128 B).
+#[cfg(target_os = "android")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct BloomPush {
+    texel_and_thresh: [f32; 4],
 }
 
 /// Push constants de post-procesado (48 bytes <= 128 B garantizados por Vulkan 1.1).
@@ -135,6 +145,15 @@ struct OffscreenTarget {
 }
 
 #[cfg(target_os = "android")]
+struct BloomTarget {
+    color_image: vk::Image,
+    color_memory: vk::DeviceMemory,
+    color_view: vk::ImageView,
+    framebuffer: vk::Framebuffer,
+    extent: vk::Extent2D,
+}
+
+#[cfg(target_os = "android")]
 #[derive(Default)]
 pub struct SceneModels {
     pub house: Option<LoadedModel>,
@@ -151,15 +170,21 @@ pub struct SceneModels {
 #[cfg(target_os = "android")]
 pub struct VulkanRenderer {
     pub ctx: VulkanContext,
+    pipeline_cache: vk::PipelineCache,
     descriptor_pool: vk::DescriptorPool,
     scene_set_layout: vk::DescriptorSetLayout,
     tex_set_layout: vk::DescriptorSetLayout,
     offscreen_render_pass: vk::RenderPass,
     offscreen: OffscreenTarget,
     offscreen_color_set: vk::DescriptorSet,
+    bloom_render_pass: vk::RenderPass,
+    bloom_target: BloomTarget,
+    bloom_color_set: vk::DescriptorSet,
     last_render_scale: f32,
     mesh_pipeline_layout: vk::PipelineLayout,
     mesh_pipeline: vk::Pipeline,
+    bloom_pipeline_layout: vk::PipelineLayout,
+    bloom_pipeline: vk::Pipeline,
     post_pipeline_layout: vk::PipelineLayout,
     post_pipeline: vk::Pipeline,
     ui_pipeline_layout: vk::PipelineLayout,
@@ -185,7 +210,7 @@ pub struct VulkanRenderer {
     phone: Option<GpuModel>,
     job_app: Option<GpuModel>,
     svg_textures: HashMap<String, GpuTexture>,
-    text_cache: HashMap<String, GpuTexture>,
+    text_cache: HashMap<String, (GpuTexture, usize)>,
     command_buffers: [vk::CommandBuffer; FRAMES_IN_FLIGHT],
     image_available: [vk::Semaphore; FRAMES_IN_FLIGHT],
     in_flight_fences: [vk::Fence; FRAMES_IN_FLIGHT],
@@ -204,6 +229,7 @@ impl VulkanRenderer {
     ) -> Result<Self, String> {
         if MESH_VERT_SPV.is_empty()
             || MESH_FRAG_SPV.is_empty()
+            || BLOOM_FRAG_SPV.is_empty()
             || POST_VERT_SPV.is_empty()
             || POST_FRAG_SPV.is_empty()
             || UI_VERT_SPV.is_empty()
@@ -243,7 +269,7 @@ impl VulkanRenderer {
         }
         .map_err(|e| format!("Error creando tex_set_layout: {e}"))?;
 
-        // Descriptor pool ampliado para texturas de casa de 2 pisos, 3 puertas, SVG, texto y render offscreen
+        // Pool de descriptores para escena 3D, texturas, bloom en 1/4 res, SVGs y texto
         let pool_sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::UNIFORM_BUFFER,
@@ -251,39 +277,53 @@ impl VulkanRenderer {
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-                descriptor_count: 384,
+                descriptor_count: 416,
             },
         ];
         let descriptor_pool = unsafe {
             dev.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
                     .pool_sizes(&pool_sizes)
-                    .max_sets(392),
+                    .max_sets(424),
                 None,
             )
         }
         .map_err(|e| format!("Error creando descriptor pool: {e}"))?;
 
+        let pipeline_cache = unsafe {
+            dev.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None)
+        }
+        .unwrap_or(vk::PipelineCache::null());
+
         let sampler_repeat = create_sampler(dev, vk::SamplerAddressMode::REPEAT)?;
         let sampler_clamp = create_sampler(dev, vk::SamplerAddressMode::CLAMP_TO_EDGE)?;
 
-        // Render pass y target offscreen para el pase 3D con resolución escalable y post-procesado
+        // Render pass y target offscreen para el pase 3D con resolución escalable
         let offscreen_render_pass = create_offscreen_render_pass(dev, ctx.swapchain.depth_format)?;
-        let initial_scale = 0.85_f32; // Preset MEDIO por defecto
+        let initial_scale = 0.72_f32; // Preset MEDIO optimizado por defecto
         let off_extent = calc_offscreen_extent(ctx.swapchain.extent, initial_scale);
         let offscreen = create_offscreen_target(&ctx, offscreen_render_pass, off_extent)?;
 
-        let offscreen_color_set = unsafe {
+        // Render pass y target de bloom en 1/4 de resolución (ultra-ligero para GPUs TBDR)
+        let bloom_render_pass = create_bloom_render_pass(dev)?;
+        let bloom_extent = calc_bloom_extent(off_extent);
+        let bloom_target = create_bloom_target(&ctx, bloom_render_pass, bloom_extent)?;
+
+        let tex_pair_layouts = [tex_set_layout, tex_set_layout];
+        let off_sets = unsafe {
             dev.allocate_descriptor_sets(
                 &vk::DescriptorSetAllocateInfo::default()
                     .descriptor_pool(descriptor_pool)
-                    .set_layouts(std::slice::from_ref(&tex_set_layout)),
+                    .set_layouts(&tex_pair_layouts),
             )
         }
-        .map_err(|e| format!("Error asignando descriptor offscreen: {e}"))?[0];
+        .map_err(|e| format!("Error asignando descriptores offscreen/bloom: {e}"))?;
+        let offscreen_color_set = off_sets[0];
+        let bloom_color_set = off_sets[1];
         update_texture_descriptor(dev, offscreen_color_set, sampler_clamp, offscreen.color_view);
+        update_texture_descriptor(dev, bloom_color_set, sampler_clamp, bloom_target.color_view);
 
-        // Pipeline layouts (96B 3D, 48B Post, 32B UI — todos <= 128B garantizados por Vulkan 1.1)
+        // Pipeline layouts (96B 3D, 16B Bloom, 48B Post, 32B UI — todos <= 128B Vulkan 1.1)
         let mesh_push_range = vk::PushConstantRange {
             stage_flags: vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
             offset: 0,
@@ -300,15 +340,31 @@ impl VulkanRenderer {
         }
         .map_err(|e| format!("Error creando mesh_pipeline_layout: {e}"))?;
 
+        let bloom_push_range = vk::PushConstantRange {
+            stage_flags: vk::ShaderStageFlags::FRAGMENT,
+            offset: 0,
+            size: std::mem::size_of::<BloomPush>() as u32,
+        };
+        let bloom_pipeline_layout = unsafe {
+            dev.create_pipeline_layout(
+                &vk::PipelineLayoutCreateInfo::default()
+                    .set_layouts(std::slice::from_ref(&tex_set_layout))
+                    .push_constant_ranges(std::slice::from_ref(&bloom_push_range)),
+                None,
+            )
+        }
+        .map_err(|e| format!("Error creando bloom_pipeline_layout: {e}"))?;
+
         let post_push_range = vk::PushConstantRange {
             stage_flags: vk::ShaderStageFlags::FRAGMENT,
             offset: 0,
             size: std::mem::size_of::<PostPush>() as u32,
         };
+        let post_layouts = [tex_set_layout, tex_set_layout];
         let post_pipeline_layout = unsafe {
             dev.create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default()
-                    .set_layouts(std::slice::from_ref(&tex_set_layout))
+                    .set_layouts(&post_layouts)
                     .push_constant_ranges(std::slice::from_ref(&post_push_range)),
                 None,
             )
@@ -330,10 +386,15 @@ impl VulkanRenderer {
         }
         .map_err(|e| format!("Error creando ui_pipeline_layout: {e}"))?;
 
-        // Pipelines (3D -> offscreen, Post + UI -> swapchain)
-        let mesh_pipeline = create_mesh_pipeline(dev, offscreen_render_pass, mesh_pipeline_layout)?;
-        let post_pipeline = create_post_pipeline(dev, ctx.render_pass, post_pipeline_layout)?;
-        let ui_pipeline = create_ui_pipeline(dev, ctx.render_pass, ui_pipeline_layout)?;
+        // Pipelines con PipelineCache compartido (3D -> offscreen, Bloom -> 1/4 res, Post+UI -> swapchain)
+        let mesh_pipeline =
+            create_mesh_pipeline(dev, offscreen_render_pass, mesh_pipeline_layout, pipeline_cache)?;
+        let bloom_pipeline =
+            create_bloom_pipeline(dev, bloom_render_pass, bloom_pipeline_layout, pipeline_cache)?;
+        let post_pipeline =
+            create_post_pipeline(dev, ctx.render_pass, post_pipeline_layout, pipeline_cache)?;
+        let ui_pipeline =
+            create_ui_pipeline(dev, ctx.render_pass, ui_pipeline_layout, pipeline_cache)?;
 
         // Scene UBOs (512 bytes cada uno)
         let ubo_size = std::mem::size_of::<SceneUniform>() as vk::DeviceSize;
@@ -411,9 +472,17 @@ impl VulkanRenderer {
             height: 1,
             pixels: vec![255, 255, 255, 255],
         };
-        let white_tex = upload_texture(&ctx, descriptor_pool, tex_set_layout, sampler_clamp, &white_img)?;
+        let white_tex = upload_texture(
+            &ctx,
+            descriptor_pool,
+            tex_set_layout,
+            sampler_clamp,
+            &white_img,
+            vk::Format::R8G8B8A8_UNORM,
+            false,
+        )?;
 
-        // Sube los 7 modelos .glb reales (incluyendo puerta al patio trasero)
+        // Sube los 9 modelos .glb con texturas SRGB hardware y mipmaps GPU (mayor cache hit rate)
         let house = models
             .house
             .as_ref()
@@ -451,7 +520,7 @@ impl VulkanRenderer {
             .as_ref()
             .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_clamp, m).ok());
 
-        // Sube texturas SVG 2 rasterizadas por resvg
+        // Sube texturas SVG 2 rasterizadas por resvg (UNORM sin mipmaps para máxima nitidez 2D)
         let mut svg_textures = HashMap::new();
         for (k, img) in &ui.svg_textures {
             let decoded = DecodedImage {
@@ -459,7 +528,15 @@ impl VulkanRenderer {
                 height: img.height,
                 pixels: img.pixels.clone(),
             };
-            match upload_texture(&ctx, descriptor_pool, tex_set_layout, sampler_clamp, &decoded) {
+            match upload_texture(
+                &ctx,
+                descriptor_pool,
+                tex_set_layout,
+                sampler_clamp,
+                &decoded,
+                vk::Format::R8G8B8A8_UNORM,
+                false,
+            ) {
                 Ok(tex) => {
                     svg_textures.insert(k.clone(), tex);
                 }
@@ -506,15 +583,21 @@ impl VulkanRenderer {
 
         Ok(Self {
             ctx,
+            pipeline_cache,
             descriptor_pool,
             scene_set_layout,
             tex_set_layout,
             offscreen_render_pass,
             offscreen,
             offscreen_color_set,
+            bloom_render_pass,
+            bloom_target,
+            bloom_color_set,
             last_render_scale: initial_scale,
             mesh_pipeline_layout,
             mesh_pipeline,
+            bloom_pipeline_layout,
+            bloom_pipeline,
             post_pipeline_layout,
             post_pipeline,
             ui_pipeline_layout,
@@ -579,6 +662,20 @@ impl VulkanRenderer {
             self.sampler_clamp,
             self.offscreen.color_view,
         );
+
+        let next_bloom_ext = calc_bloom_extent(next_extent);
+        let new_bloom = create_bloom_target(&self.ctx, self.bloom_render_pass, next_bloom_ext)?;
+        let old_bloom = std::mem::replace(&mut self.bloom_target, new_bloom);
+        unsafe {
+            destroy_bloom_target(&self.ctx.device, &old_bloom);
+        }
+        update_texture_descriptor(
+            &self.ctx.device,
+            self.bloom_color_set,
+            self.sampler_clamp,
+            self.bloom_target.color_view,
+        );
+
         self.last_render_scale = scale;
         Ok(())
     }
@@ -602,14 +699,19 @@ impl VulkanRenderer {
         Ok(())
     }
 
-    fn ensure_text_texture(&mut self, text: &str) {
-        if text.is_empty() || self.text_cache.contains_key(text) {
+    fn ensure_text_texture(&mut self, text: &str, wrap_chars: usize) {
+        if text.is_empty() {
+            return;
+        }
+        let key = text_cache_key(text, wrap_chars);
+        if self.text_cache.contains_key(&key) {
             return;
         }
         if self.text_cache.len() >= 96 {
             return;
         }
-        let img = rasterize_text(text, 2);
+        // Escala 3x para letras nítidas y grandes en pantallas móviles de alta densidad
+        let (img, line_count) = rasterize_text_wrapped(text, 3, wrap_chars);
         let decoded = DecodedImage {
             width: img.width,
             height: img.height,
@@ -621,8 +723,10 @@ impl VulkanRenderer {
             self.tex_set_layout,
             self.sampler_clamp,
             &decoded,
+            vk::Format::R8G8B8A8_UNORM,
+            false,
         ) {
-            self.text_cache.insert(text.to_string(), tex);
+            self.text_cache.insert(key, (tex, line_count));
         }
     }
 
@@ -637,23 +741,23 @@ impl VulkanRenderer {
 
         // Pre-genera texturas de texto necesarias antes de abrir los render passes
         let scr_name = screen_lua_name(sim.screen);
-        let mut needed_texts = Vec::new();
+        let mut needed_texts: Vec<(String, usize)> = Vec::new();
         if let Some(scr) = ui.screens.get(scr_name) {
             for el in &scr.elements {
                 if !sim.is_visible(el.visible_if.as_deref()) {
                     continue;
                 }
                 if el.id == "logo" {
-                    needed_texts.push("EL GOLPE".to_string());
-                    needed_texts.push("DE LA PALA".to_string());
+                    needed_texts.push(("EL GOLPE".to_string(), DEFAULT_TEXT_WRAP));
+                    needed_texts.push(("DE LA PALA".to_string(), DEFAULT_TEXT_WRAP));
                 }
                 if let Some(t) = resolve_element_text(el, sim, ui) {
-                    needed_texts.push(t);
+                    needed_texts.push((t, element_wrap_chars(&el.id)));
                 }
             }
         }
-        for t in needed_texts {
-            self.ensure_text_texture(&t);
+        for (t, wrap) in needed_texts {
+            self.ensure_text_texture(&t, wrap);
         }
 
         let frame = self.current_frame;
@@ -711,10 +815,12 @@ impl VulkanRenderer {
         let sprint_fov = if sim.running { 4.5 } else { 0.0 };
         let fov_deg = (64.0 + sim.camera_fov_boost + sprint_fov - zoom_in).clamp(36.0, 80.0);
         let view = look_at_rh(eye, target, Vec3::Y);
-        let proj = perspective_vk(fov_deg.to_radians(), aspect, 0.08, 48.0);
+        // z_near=0.14 / z_far=38.0 mejora precisión de profundidad y early-Z en interiores
+        let proj = perspective_vk(fov_deg.to_radians(), aspect, 0.14, 38.0);
         let view_proj = proj * view;
 
-        let (light_pos, light_col) = pack_scene_lights(sim, eye);
+        let (light_pos, light_col, active_lights) = pack_scene_lights(sim, eye);
+        let effective_lights = active_lights.min(sim.quality.max_lights() as usize);
 
         let ubo = SceneUniform {
             view_proj: view_proj.to_cols_array_2d(),
@@ -722,7 +828,7 @@ impl VulkanRenderer {
             cam_dir: [cam_forward.x, cam_forward.y, cam_forward.z, 0.0],
             fog_params: [0.015, 0.020, 0.036, 0.068],
             render_flags: [
-                sim.quality.max_lights() as f32,
+                effective_lights as f32,
                 sim.quality.shader_level(),
                 sim.time_sec,
                 if sim.flashlight_on && sim.flashlight_available { 1.0 } else { 0.0 },
@@ -834,28 +940,36 @@ impl VulkanRenderer {
                 };
 
             if let Some(d_bed) = &self.door_bedroom {
-                let m = Mat4::from_translation(bed_hinge)
-                    * Mat4::from_rotation_y(sim.bedroom_door_yaw_deg.to_radians());
-                self.draw_model(cb, d_bed, m);
+                if in_front_or_close(eye, cam_forward, bed_hinge + Vec3::new(0.0, 1.0, 0.45), 2.5) {
+                    let m = Mat4::from_translation(bed_hinge)
+                        * Mat4::from_rotation_y(sim.bedroom_door_yaw_deg.to_radians());
+                    self.draw_model(cb, d_bed, m);
+                }
             }
             if let Some(d_front) = &self.door_front {
-                let m = Mat4::from_translation(front_hinge)
-                    * Mat4::from_rotation_y(sim.front_door_yaw_deg.to_radians());
-                self.draw_model(cb, d_front, m);
+                if in_front_or_close(eye, cam_forward, front_hinge + Vec3::new(0.45, 1.0, 0.0), 2.5) {
+                    let m = Mat4::from_translation(front_hinge)
+                        * Mat4::from_rotation_y(sim.front_door_yaw_deg.to_radians());
+                    self.draw_model(cb, d_front, m);
+                }
             }
             if let Some(d_patio) = &self.door_patio {
-                let m = Mat4::from_translation(patio_hinge)
-                    * Mat4::from_rotation_y(sim.patio_door_yaw_deg.to_radians());
-                self.draw_model(cb, d_patio, m);
+                if in_front_or_close(eye, cam_forward, patio_hinge + Vec3::new(0.45, 1.0, 0.0), 2.5) {
+                    let m = Mat4::from_translation(patio_hinge)
+                        * Mat4::from_rotation_y(sim.patio_door_yaw_deg.to_radians());
+                    self.draw_model(cb, d_patio, m);
+                }
             }
 
             // Caja cerrada / abierta + pala en la isla de la cocina
             match sim.story.stage {
                 StoryStage::WakeUpKnock | StoryStage::OpenFrontDoor | StoryStage::PickupBox => {
                     if let Some(bc) = &self.box_closed {
-                        let m = Mat4::from_translation(porch_pos)
-                            * Mat4::from_rotation_y(porch_yaw.to_radians());
-                        self.draw_model(cb, bc, m);
+                        if in_front_or_close(eye, cam_forward, porch_pos, 2.0) {
+                            let m = Mat4::from_translation(porch_pos)
+                                * Mat4::from_rotation_y(porch_yaw.to_radians());
+                            self.draw_model(cb, bc, m);
+                        }
                     }
                 }
                 StoryStage::GoToKitchen => {
@@ -1006,6 +1120,61 @@ impl VulkanRenderer {
 
             dev.cmd_end_render_pass(cb);
 
+            // === PASE 1.5 (OPCIONAL): BLOOM EN 1/4 DE RESOLUCIÓN (ultra-barato en Mali/Adreno) ===
+            let use_bloom = sim.filters.bloom && sim.quality.shader_level() >= 1.0;
+            if use_bloom {
+                let bloom_ext = self.bloom_target.extent;
+                let rp_bloom = vk::RenderPassBeginInfo::default()
+                    .render_pass(self.bloom_render_pass)
+                    .framebuffer(self.bloom_target.framebuffer)
+                    .render_area(vk::Rect2D {
+                        offset: vk::Offset2D { x: 0, y: 0 },
+                        extent: bloom_ext,
+                    });
+                dev.cmd_begin_render_pass(cb, &rp_bloom, vk::SubpassContents::INLINE);
+
+                let vp_bloom = vk::Viewport {
+                    x: 0.0,
+                    y: 0.0,
+                    width: bloom_ext.width as f32,
+                    height: bloom_ext.height as f32,
+                    min_depth: 0.0,
+                    max_depth: 1.0,
+                };
+                let sc_bloom = vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: bloom_ext,
+                };
+                dev.cmd_set_viewport(cb, 0, &[vp_bloom]);
+                dev.cmd_set_scissor(cb, 0, &[sc_bloom]);
+                dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.bloom_pipeline);
+                dev.cmd_bind_descriptor_sets(
+                    cb,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.bloom_pipeline_layout,
+                    0,
+                    &[self.offscreen_color_set],
+                    &[],
+                );
+                let bloom_push = BloomPush {
+                    texel_and_thresh: [
+                        1.0 / (off_extent.width.max(1) as f32),
+                        1.0 / (off_extent.height.max(1) as f32),
+                        0.45,
+                        0.43,
+                    ],
+                };
+                dev.cmd_push_constants(
+                    cb,
+                    self.bloom_pipeline_layout,
+                    vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    as_bytes(&[bloom_push]),
+                );
+                dev.cmd_draw(cb, 3, 1, 0, 0);
+                dev.cmd_end_render_pass(cb);
+            }
+
             // === PASE 2: POST-PROCESADO VULKAN 1.1 + UI 2D NÍTIDA EN RESOLUCIÓN NATIVA ===
             let clear_swap = [
                 vk::ClearValue {
@@ -1045,14 +1214,19 @@ impl VulkanRenderer {
             dev.cmd_set_viewport(cb, 0, &[vp_swap]);
             dev.cmd_set_scissor(cb, 0, &[sc_swap]);
 
-            // Post-procesado (Terror 3:33 fijo + filtros opcionales VHS / Bloom / Visión Nocturna / Cine)
+            // Post-procesado (Terror 3:33 fijo + bloom 1/4 res + extras opcionales)
             dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.post_pipeline);
+            let bloom_desc = if use_bloom {
+                self.bloom_color_set
+            } else {
+                self.white_tex.desc_set
+            };
             dev.cmd_bind_descriptor_sets(
                 cb,
                 vk::PipelineBindPoint::GRAPHICS,
                 self.post_pipeline_layout,
                 0,
-                &[self.offscreen_color_set],
+                &[self.offscreen_color_set, bloom_desc],
                 &[],
             );
             let post_push = PostPush {
@@ -1133,6 +1307,8 @@ impl VulkanRenderer {
 
     unsafe fn draw_model(&self, cb: vk::CommandBuffer, model: &GpuModel, transform: Mat4) {
         let dev = &self.ctx.device;
+        let model_arr = transform.to_cols_array_2d();
+        let mut last_tex_set = vk::DescriptorSet::null();
         for prim in &model.primitives {
             let tex_set = prim
                 .texture_idx
@@ -1140,16 +1316,19 @@ impl VulkanRenderer {
                 .map(|t| t.desc_set)
                 .unwrap_or(self.white_tex.desc_set);
             unsafe {
-                dev.cmd_bind_descriptor_sets(
-                    cb,
-                    vk::PipelineBindPoint::GRAPHICS,
-                    self.mesh_pipeline_layout,
-                    1,
-                    &[tex_set],
-                    &[],
-                );
+                if tex_set != last_tex_set {
+                    dev.cmd_bind_descriptor_sets(
+                        cb,
+                        vk::PipelineBindPoint::GRAPHICS,
+                        self.mesh_pipeline_layout,
+                        1,
+                        &[tex_set],
+                        &[],
+                    );
+                    last_tex_set = tex_set;
+                }
                 let push = ObjectPush {
-                    model: transform.to_cols_array_2d(),
+                    model: model_arr,
                     base_color: prim.base_color,
                     params: [prim.metallic, prim.roughness, prim.emissive_strength, 0.0],
                 };
@@ -1404,9 +1583,9 @@ impl VulkanRenderer {
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
                         if el.id == "btn_use" || el.id == "btn_flash" || el.id == "btn_run" {
                             // Coloca la etiqueta debajo del botón circular para no tapar el icono
-                            let badge_y = el.y + el.h * 0.60;
-                            let badge_h = if el.id == "btn_use" { 0.044 } else { 0.038 };
-                            let badge_w = (base_w * 1.15).max(0.082);
+                            let badge_y = el.y + el.h * 0.61;
+                            let badge_h = if el.id == "btn_use" { 0.052 } else { 0.046 };
+                            let badge_w = (base_w * 1.24).max(0.098);
                             let border = if el.id == "btn_flash" && !sim.flashlight_on {
                                 [0.46, 0.44, 0.42, 0.92]
                             } else if el.id == "btn_run" {
@@ -1430,8 +1609,8 @@ impl VulkanRenderer {
                                     &txt,
                                     el.x,
                                     badge_y,
-                                    if el.id == "btn_use" { 0.032 } else { 0.026 },
-                                    badge_w * 0.88,
+                                    if el.id == "btn_use" { 0.038 } else { 0.032 },
+                                    badge_w * 0.90,
                                     aspect,
                                     [1.0, 0.95, 0.84, 1.0],
                                 );
@@ -1534,21 +1713,39 @@ impl VulkanRenderer {
                 }
                 UiKind::Text => {
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
-                        let line_h = (el.size * 1.55).max(0.030);
+                        let wrap = element_wrap_chars(&el.id);
+                        let (per_line_h, max_w, max_h) = match el.id.as_str() {
+                            "obj_text" => (0.044, 0.395, 0.098),
+                            "subtitle_txt" => (0.048, 0.545, 0.132),
+                            "ending_desc" => (0.046, 0.52, 0.145),
+                            _ => ((el.size * 1.65).max(0.038), 0.88, 0.22),
+                        };
                         if el.align == "left" {
                             unsafe {
-                                self.draw_text_left(cb, &txt, el.x, el.y, line_h, aspect, [0.97, 0.94, 0.88, 1.0]);
-                            }
-                        } else {
-                            let max_w = if el.id == "subtitle_txt" { 0.50 } else { 0.88 };
-                            unsafe {
-                                self.draw_text_centered_fit(
+                                self.draw_text_left_box(
                                     cb,
                                     &txt,
+                                    wrap,
                                     el.x,
                                     el.y,
-                                    line_h,
+                                    per_line_h,
                                     max_w,
+                                    max_h,
+                                    aspect,
+                                    [0.97, 0.94, 0.88, 1.0],
+                                );
+                            }
+                        } else {
+                            unsafe {
+                                self.draw_text_centered_box(
+                                    cb,
+                                    &txt,
+                                    wrap,
+                                    el.x,
+                                    el.y,
+                                    per_line_h,
+                                    max_w,
+                                    max_h,
                                     aspect,
                                     [0.97, 0.94, 0.88, 1.0],
                                 );
@@ -1572,9 +1769,40 @@ impl VulkanRenderer {
         aspect: f32,
         tint: [f32; 4],
     ) {
-        if let Some(tex) = self.text_cache.get(text) {
+        unsafe {
+            self.draw_text_centered_box(
+                cb,
+                text,
+                DEFAULT_TEXT_WRAP,
+                cx,
+                cy,
+                height_norm,
+                max_w,
+                height_norm * 2.5,
+                aspect,
+                tint,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_text_centered_box(
+        &self,
+        cb: vk::CommandBuffer,
+        text: &str,
+        wrap_chars: usize,
+        cx: f32,
+        cy: f32,
+        per_line_h: f32,
+        max_w: f32,
+        max_h: f32,
+        aspect: f32,
+        tint: [f32; 4],
+    ) {
+        let key = text_cache_key(text, wrap_chars);
+        if let Some((tex, line_count)) = self.text_cache.get(&key) {
             let tex_aspect = (tex.width.max(1) as f32) / (tex.height.max(1) as f32);
-            let mut h = height_norm;
+            let mut h = (per_line_h * (*line_count).max(1) as f32).min(max_h);
             let mut w = h * tex_aspect / aspect.max(0.5);
             if w > max_w {
                 let s = max_w / w.max(0.001);
@@ -1587,21 +1815,25 @@ impl VulkanRenderer {
         }
     }
 
-    unsafe fn draw_text_left(
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_text_left_box(
         &self,
         cb: vk::CommandBuffer,
         text: &str,
+        wrap_chars: usize,
         left_x: f32,
         cy: f32,
-        height_norm: f32,
+        per_line_h: f32,
+        max_w: f32,
+        max_h: f32,
         aspect: f32,
         tint: [f32; 4],
     ) {
-        if let Some(tex) = self.text_cache.get(text) {
+        let key = text_cache_key(text, wrap_chars);
+        if let Some((tex, line_count)) = self.text_cache.get(&key) {
             let tex_aspect = (tex.width.max(1) as f32) / (tex.height.max(1) as f32);
-            let mut h = height_norm;
+            let mut h = (per_line_h * (*line_count).max(1) as f32).min(max_h);
             let mut w = h * tex_aspect / aspect.max(0.5);
-            let max_w = 0.35;
             if w > max_w {
                 let s = max_w / w.max(0.001);
                 w = max_w;
@@ -1620,7 +1852,7 @@ impl Drop for VulkanRenderer {
         let dev = &self.ctx.device;
         unsafe {
             let _ = dev.device_wait_idle();
-            for tex in self.text_cache.values() {
+            for (tex, _) in self.text_cache.values() {
                 destroy_texture(dev, tex);
             }
             for tex in self.svg_textures.values() {
@@ -1653,6 +1885,8 @@ impl Drop for VulkanRenderer {
                 }
             }
 
+            destroy_bloom_target(dev, &self.bloom_target);
+            dev.destroy_render_pass(self.bloom_render_pass, None);
             destroy_offscreen_target(dev, &self.offscreen);
             dev.destroy_render_pass(self.offscreen_render_pass, None);
 
@@ -1675,15 +1909,38 @@ impl Drop for VulkanRenderer {
             dev.destroy_sampler(self.sampler_clamp, None);
             dev.destroy_pipeline(self.mesh_pipeline, None);
             dev.destroy_pipeline_layout(self.mesh_pipeline_layout, None);
+            dev.destroy_pipeline(self.bloom_pipeline, None);
+            dev.destroy_pipeline_layout(self.bloom_pipeline_layout, None);
             dev.destroy_pipeline(self.post_pipeline, None);
             dev.destroy_pipeline_layout(self.post_pipeline_layout, None);
             dev.destroy_pipeline(self.ui_pipeline, None);
             dev.destroy_pipeline_layout(self.ui_pipeline_layout, None);
+            if self.pipeline_cache != vk::PipelineCache::null() {
+                dev.destroy_pipeline_cache(self.pipeline_cache, None);
+            }
             dev.destroy_descriptor_pool(self.descriptor_pool, None);
             dev.destroy_descriptor_set_layout(self.scene_set_layout, None);
             dev.destroy_descriptor_set_layout(self.tex_set_layout, None);
         }
     }
+}
+
+#[cfg(target_os = "android")]
+const DEFAULT_TEXT_WRAP: usize = 38;
+
+#[cfg(target_os = "android")]
+fn element_wrap_chars(id: &str) -> usize {
+    match id {
+        "obj_text" => 28,
+        "subtitle_txt" => 48,
+        "ending_desc" => 34,
+        _ => DEFAULT_TEXT_WRAP,
+    }
+}
+
+#[cfg(target_os = "android")]
+fn text_cache_key(text: &str, wrap_chars: usize) -> String {
+    format!("{wrap_chars}|{text}")
 }
 
 #[cfg(target_os = "android")]
@@ -1809,10 +2066,21 @@ fn resolve_element_text(
     None
 }
 
-/// Prioriza hasta 12 luces dinámicas (la linterna siempre va primero en slot 0 con `w = 2.0`
-/// para garantizar que incluso en calidad PATATA nunca se apague la linterna del jugador).
+/// Descarta objetos claramente detrás de la cámara y lejanos para ahorrar draw calls/vértices.
 #[cfg(target_os = "android")]
-fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 12], [[f32; 4]; 12]) {
+fn in_front_or_close(eye: Vec3, forward: Vec3, pos: Vec3, radius: f32) -> bool {
+    let to_obj = pos - eye;
+    let dist_sq = to_obj.length_squared();
+    if dist_sq <= radius * radius {
+        return true;
+    }
+    to_obj.dot(forward) > -radius
+}
+
+/// Prioriza hasta 12 luces dinámicas y devuelve el conteo exacto de luces activas
+/// para que `mesh.frag` no pierda ciclos recorriendo slots vacíos.
+#[cfg(target_os = "android")]
+fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 12], [[f32; 4]; 12], usize) {
     let mut out_pos = [[0.0_f32; 4]; 12];
     let mut out_col = [[0.0_f32; 4]; 12];
     let mut slot = 0usize;
@@ -1912,13 +2180,15 @@ fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 12], [[f32;
         // Respaldo mínimo si faltara scene_manifest.json: reloj rojo 3:33 + brillo PC gamer
         out_pos[slot] = [-4.02, 3.72, 2.52, 1.0];
         out_col[slot] = [1.0, 0.14, 0.12, 2.2];
-        if slot + 1 < 12 {
-            out_pos[slot + 1] = [-1.68, 4.12, 0.10, 1.0];
-            out_col[slot + 1] = [0.42, 0.78, 1.0, 2.8];
+        slot += 1;
+        if slot < 12 {
+            out_pos[slot] = [-1.68, 4.12, 0.10, 1.0];
+            out_col[slot] = [0.42, 0.78, 1.0, 2.8];
+            slot += 1;
         }
     }
 
-    (out_pos, out_col)
+    (out_pos, out_col, slot)
 }
 
 #[cfg(target_os = "android")]
@@ -1992,6 +2262,14 @@ fn calc_offscreen_extent(swap_extent: vk::Extent2D, scale: f32) -> vk::Extent2D 
 }
 
 #[cfg(target_os = "android")]
+fn calc_bloom_extent(off_extent: vk::Extent2D) -> vk::Extent2D {
+    vk::Extent2D {
+        width: (off_extent.width / 4).max(64),
+        height: (off_extent.height / 4).max(36),
+    }
+}
+
+#[cfg(target_os = "android")]
 fn perspective_vk(fov_y_rad: f32, aspect: f32, z_near: f32, z_far: f32) -> Mat4 {
     let f = 1.0 / (fov_y_rad * 0.5).tan();
     let nf = 1.0 / (z_near - z_far);
@@ -2051,7 +2329,9 @@ fn create_sampler(
         .mipmap_mode(vk::SamplerMipmapMode::LINEAR)
         .address_mode_u(address_mode)
         .address_mode_v(address_mode)
-        .address_mode_w(address_mode);
+        .address_mode_w(address_mode)
+        .min_lod(0.0)
+        .max_lod(vk::LOD_CLAMP_NONE);
     unsafe { dev.create_sampler(&info, None) }
         .map_err(|e| format!("Error creando VkSampler: {e}"))
 }
@@ -2182,22 +2462,16 @@ fn create_offscreen_target(
         .array_layers(1)
         .samples(vk::SampleCountFlags::TYPE_1)
         .tiling(vk::ImageTiling::OPTIMAL)
-        .usage(vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT)
+        .usage(
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
+                | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
+        )
         .sharing_mode(vk::SharingMode::EXCLUSIVE)
         .initial_layout(vk::ImageLayout::UNDEFINED);
     let depth_image = unsafe { dev.create_image(&depth_info, None) }
         .map_err(|e| format!("Error creando depth offscreen: {e}"))?;
     let d_reqs = unsafe { dev.get_image_memory_requirements(depth_image) };
-    let d_mem_idx = ctx.find_memory_type(d_reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
-    let depth_memory = unsafe {
-        dev.allocate_memory(
-            &vk::MemoryAllocateInfo::default()
-                .allocation_size(d_reqs.size)
-                .memory_type_index(d_mem_idx),
-            None,
-        )
-    }
-    .map_err(|e| format!("Error reservando memoria offscreen depth: {e}"))?;
+    let depth_memory = ctx.allocate_depth_memory(d_reqs.memory_type_bits, d_reqs.size)?;
     unsafe { dev.bind_image_memory(depth_image, depth_memory, 0) }
         .map_err(|e| format!("Error enlazando offscreen depth: {e}"))?;
     let depth_view = ctx.create_image_view(depth_image, depth_format, vk::ImageAspectFlags::DEPTH)?;
@@ -2238,6 +2512,117 @@ unsafe fn destroy_offscreen_target(dev: &ash::Device, t: &OffscreenTarget) {
 }
 
 #[cfg(target_os = "android")]
+fn create_bloom_render_pass(dev: &ash::Device) -> Result<vk::RenderPass, String> {
+    let color_att = vk::AttachmentDescription::default()
+        .format(vk::Format::R8G8B8A8_UNORM)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .load_op(vk::AttachmentLoadOp::DONT_CARE)
+        .store_op(vk::AttachmentStoreOp::STORE)
+        .stencil_load_op(vk::AttachmentLoadOp::DONT_CARE)
+        .stencil_store_op(vk::AttachmentStoreOp::DONT_CARE)
+        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .final_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL);
+    let color_ref = vk::AttachmentReference {
+        attachment: 0,
+        layout: vk::ImageLayout::COLOR_ATTACHMENT_OPTIMAL,
+    };
+    let subpass = vk::SubpassDescription::default()
+        .pipeline_bind_point(vk::PipelineBindPoint::GRAPHICS)
+        .color_attachments(std::slice::from_ref(&color_ref));
+    let deps = [
+        vk::SubpassDependency::default()
+            .src_subpass(vk::SUBPASS_EXTERNAL)
+            .dst_subpass(0)
+            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+            .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
+            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+            .dst_access_mask(vk::AccessFlags::SHADER_READ),
+        vk::SubpassDependency::default()
+            .src_subpass(0)
+            .dst_subpass(vk::SUBPASS_EXTERNAL)
+            .src_stage_mask(vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT)
+            .dst_stage_mask(vk::PipelineStageFlags::FRAGMENT_SHADER)
+            .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
+            .dst_access_mask(vk::AccessFlags::SHADER_READ),
+    ];
+    let info = vk::RenderPassCreateInfo::default()
+        .attachments(std::slice::from_ref(&color_att))
+        .subpasses(std::slice::from_ref(&subpass))
+        .dependencies(&deps);
+    unsafe { dev.create_render_pass(&info, None) }
+        .map_err(|e| format!("Error creando bloom render pass: {e}"))
+}
+
+#[cfg(target_os = "android")]
+fn create_bloom_target(
+    ctx: &VulkanContext,
+    render_pass: vk::RenderPass,
+    extent: vk::Extent2D,
+) -> Result<BloomTarget, String> {
+    let dev = &ctx.device;
+    let color_info = vk::ImageCreateInfo::default()
+        .image_type(vk::ImageType::TYPE_2D)
+        .format(vk::Format::R8G8B8A8_UNORM)
+        .extent(vk::Extent3D {
+            width: extent.width.max(1),
+            height: extent.height.max(1),
+            depth: 1,
+        })
+        .mip_levels(1)
+        .array_layers(1)
+        .samples(vk::SampleCountFlags::TYPE_1)
+        .tiling(vk::ImageTiling::OPTIMAL)
+        .usage(vk::ImageUsageFlags::COLOR_ATTACHMENT | vk::ImageUsageFlags::SAMPLED)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE)
+        .initial_layout(vk::ImageLayout::UNDEFINED);
+    let color_image = unsafe { dev.create_image(&color_info, None) }
+        .map_err(|e| format!("Error creando color bloom: {e}"))?;
+    let c_reqs = unsafe { dev.get_image_memory_requirements(color_image) };
+    let c_mem_idx = ctx.find_memory_type(c_reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+    let color_memory = unsafe {
+        dev.allocate_memory(
+            &vk::MemoryAllocateInfo::default()
+                .allocation_size(c_reqs.size)
+                .memory_type_index(c_mem_idx),
+            None,
+        )
+    }
+    .map_err(|e| format!("Error reservando memoria bloom: {e}"))?;
+    unsafe { dev.bind_image_memory(color_image, color_memory, 0) }
+        .map_err(|e| format!("Error enlazando bloom color: {e}"))?;
+    let color_view = ctx.create_image_view(
+        color_image,
+        vk::Format::R8G8B8A8_UNORM,
+        vk::ImageAspectFlags::COLOR,
+    )?;
+    let fb_info = vk::FramebufferCreateInfo::default()
+        .render_pass(render_pass)
+        .attachments(std::slice::from_ref(&color_view))
+        .width(extent.width.max(1))
+        .height(extent.height.max(1))
+        .layers(1);
+    let framebuffer = unsafe { dev.create_framebuffer(&fb_info, None) }
+        .map_err(|e| format!("Error creando framebuffer bloom: {e}"))?;
+    Ok(BloomTarget {
+        color_image,
+        color_memory,
+        color_view,
+        framebuffer,
+        extent,
+    })
+}
+
+#[cfg(target_os = "android")]
+unsafe fn destroy_bloom_target(dev: &ash::Device, t: &BloomTarget) {
+    unsafe {
+        dev.destroy_framebuffer(t.framebuffer, None);
+        dev.destroy_image_view(t.color_view, None);
+        dev.destroy_image(t.color_image, None);
+        dev.free_memory(t.color_memory, None);
+    }
+}
+
+#[cfg(target_os = "android")]
 fn update_texture_descriptor(
     dev: &ash::Device,
     desc_set: vk::DescriptorSet,
@@ -2264,6 +2649,7 @@ fn create_mesh_pipeline(
     dev: &ash::Device,
     render_pass: vk::RenderPass,
     layout: vk::PipelineLayout,
+    pipeline_cache: vk::PipelineCache,
 ) -> Result<vk::Pipeline, String> {
     let vert = create_shader_module(dev, MESH_VERT_SPV)?;
     let frag = create_shader_module(dev, MESH_FRAG_SPV)?;
@@ -2312,11 +2698,13 @@ fn create_mesh_pipeline(
     let viewport_state = vk::PipelineViewportStateCreateInfo::default()
         .viewport_count(1)
         .scissor_count(1);
+    // Back-face culling activo: perspective_vk invierte Y (-f), por lo que las caras CCW
+    // en espacio mundo quedan CW en framebuffer Vulkan (~2x menos overdraw).
     let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
         .polygon_mode(vk::PolygonMode::FILL)
         .line_width(1.0)
-        .cull_mode(vk::CullModeFlags::NONE)
-        .front_face(vk::FrontFace::COUNTER_CLOCKWISE);
+        .cull_mode(vk::CullModeFlags::BACK)
+        .front_face(vk::FrontFace::CLOCKWISE);
     let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
         .rasterization_samples(vk::SampleCountFlags::TYPE_1);
     let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
@@ -2346,7 +2734,7 @@ fn create_mesh_pipeline(
         .render_pass(render_pass)
         .subpass(0);
 
-    let res = unsafe { dev.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) };
+    let res = unsafe { dev.create_graphics_pipelines(pipeline_cache, &[info], None) };
     unsafe {
         dev.destroy_shader_module(vert, None);
         dev.destroy_shader_module(frag, None);
@@ -2356,10 +2744,78 @@ fn create_mesh_pipeline(
 }
 
 #[cfg(target_os = "android")]
+fn create_bloom_pipeline(
+    dev: &ash::Device,
+    render_pass: vk::RenderPass,
+    layout: vk::PipelineLayout,
+    pipeline_cache: vk::PipelineCache,
+) -> Result<vk::Pipeline, String> {
+    let vert = create_shader_module(dev, POST_VERT_SPV)?;
+    let frag = create_shader_module(dev, BLOOM_FRAG_SPV)?;
+    let entry = CString::new("main").unwrap();
+    let stages = [
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::VERTEX)
+            .module(vert)
+            .name(&entry),
+        vk::PipelineShaderStageCreateInfo::default()
+            .stage(vk::ShaderStageFlags::FRAGMENT)
+            .module(frag)
+            .name(&entry),
+    ];
+    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default();
+    let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
+        .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+    let viewport_state = vk::PipelineViewportStateCreateInfo::default()
+        .viewport_count(1)
+        .scissor_count(1);
+    let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .line_width(1.0)
+        .cull_mode(vk::CullModeFlags::NONE);
+    let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
+        .depth_test_enable(false)
+        .depth_write_enable(false);
+    let blend_att = vk::PipelineColorBlendAttachmentState::default()
+        .color_write_mask(vk::ColorComponentFlags::RGBA)
+        .blend_enable(false);
+    let color_blend = vk::PipelineColorBlendStateCreateInfo::default()
+        .attachments(std::slice::from_ref(&blend_att));
+    let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dynamic_state =
+        vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
+
+    let info = vk::GraphicsPipelineCreateInfo::default()
+        .stages(&stages)
+        .vertex_input_state(&vertex_input)
+        .input_assembly_state(&input_assembly)
+        .viewport_state(&viewport_state)
+        .rasterization_state(&rasterizer)
+        .multisample_state(&multisampling)
+        .depth_stencil_state(&depth_stencil)
+        .color_blend_state(&color_blend)
+        .dynamic_state(&dynamic_state)
+        .layout(layout)
+        .render_pass(render_pass)
+        .subpass(0);
+
+    let res = unsafe { dev.create_graphics_pipelines(pipeline_cache, &[info], None) };
+    unsafe {
+        dev.destroy_shader_module(vert, None);
+        dev.destroy_shader_module(frag, None);
+    }
+    res.map(|v| v[0])
+        .map_err(|(_, e)| format!("Error creando bloom pipeline Vulkan 1.1: {e}"))
+}
+
+#[cfg(target_os = "android")]
 fn create_post_pipeline(
     dev: &ash::Device,
     render_pass: vk::RenderPass,
     layout: vk::PipelineLayout,
+    pipeline_cache: vk::PipelineCache,
 ) -> Result<vk::Pipeline, String> {
     let vert = create_shader_module(dev, POST_VERT_SPV)?;
     let frag = create_shader_module(dev, POST_FRAG_SPV)?;
@@ -2413,7 +2869,7 @@ fn create_post_pipeline(
         .render_pass(render_pass)
         .subpass(0);
 
-    let res = unsafe { dev.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) };
+    let res = unsafe { dev.create_graphics_pipelines(pipeline_cache, &[info], None) };
     unsafe {
         dev.destroy_shader_module(vert, None);
         dev.destroy_shader_module(frag, None);
@@ -2427,6 +2883,7 @@ fn create_ui_pipeline(
     dev: &ash::Device,
     render_pass: vk::RenderPass,
     layout: vk::PipelineLayout,
+    pipeline_cache: vk::PipelineCache,
 ) -> Result<vk::Pipeline, String> {
     let vert = create_shader_module(dev, UI_VERT_SPV)?;
     let frag = create_shader_module(dev, UI_FRAG_SPV)?;
@@ -2507,7 +2964,7 @@ fn create_ui_pipeline(
         .render_pass(render_pass)
         .subpass(0);
 
-    let res = unsafe { dev.create_graphics_pipelines(vk::PipelineCache::null(), &[info], None) };
+    let res = unsafe { dev.create_graphics_pipelines(pipeline_cache, &[info], None) };
     unsafe {
         dev.destroy_shader_module(vert, None);
         dev.destroy_shader_module(frag, None);
@@ -2565,10 +3022,18 @@ fn upload_texture(
     layout: vk::DescriptorSetLayout,
     sampler: vk::Sampler,
     img: &DecodedImage,
+    format: vk::Format,
+    generate_mips: bool,
 ) -> Result<GpuTexture, String> {
     let width = img.width.max(1);
     let height = img.height.max(1);
     let size = img.pixels.len().max(4) as vk::DeviceSize;
+    let can_mip = generate_mips && (width > 1 || height > 1) && ctx.supports_linear_blit(format);
+    let mip_levels = if can_mip {
+        (width.max(height) as f32).log2().floor() as u32 + 1
+    } else {
+        1
+    };
 
     let (staging, staging_mem) = ctx.create_buffer(
         size,
@@ -2584,6 +3049,10 @@ fn upload_texture(
         ctx.device.unmap_memory(staging_mem);
     }
 
+    let mut usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
+    if can_mip {
+        usage |= vk::ImageUsageFlags::TRANSFER_SRC;
+    }
     let img_info = vk::ImageCreateInfo::default()
         .image_type(vk::ImageType::TYPE_2D)
         .extent(vk::Extent3D {
@@ -2591,12 +3060,12 @@ fn upload_texture(
             height,
             depth: 1,
         })
-        .mip_levels(1)
+        .mip_levels(mip_levels)
         .array_layers(1)
-        .format(vk::Format::R8G8B8A8_UNORM)
+        .format(format)
         .tiling(vk::ImageTiling::OPTIMAL)
         .initial_layout(vk::ImageLayout::UNDEFINED)
-        .usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED)
+        .usage(usage)
         .sharing_mode(vk::SharingMode::EXCLUSIVE)
         .samples(vk::SampleCountFlags::TYPE_1);
     let image = unsafe { ctx.device.create_image(&img_info, None) }
@@ -2612,12 +3081,14 @@ fn upload_texture(
         .map_err(|e| format!("Error enlazando memoria de textura: {e}"))?;
 
     let cb = ctx.begin_single_time_commands()?;
-    transition_image_layout(
+    transition_image_layout_mips(
         &ctx.device,
         cb,
         image,
         vk::ImageLayout::UNDEFINED,
         vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+        0,
+        mip_levels,
     );
     let region = vk::BufferImageCopy {
         buffer_offset: 0,
@@ -2645,20 +3116,38 @@ fn upload_texture(
             &[region],
         );
     }
-    transition_image_layout(
-        &ctx.device,
-        cb,
-        image,
-        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-    );
+    if mip_levels > 1 {
+        generate_mipmaps(&ctx.device, cb, image, width as i32, height as i32, mip_levels);
+    } else {
+        transition_image_layout_mips(
+            &ctx.device,
+            cb,
+            image,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+            0,
+            1,
+        );
+    }
     ctx.end_single_time_commands(cb)?;
     unsafe {
         ctx.device.destroy_buffer(staging, None);
         ctx.device.free_memory(staging_mem, None);
     }
 
-    let view = ctx.create_image_view(image, vk::Format::R8G8B8A8_UNORM, vk::ImageAspectFlags::COLOR)?;
+    let view_info = vk::ImageViewCreateInfo::default()
+        .image(image)
+        .view_type(vk::ImageViewType::TYPE_2D)
+        .format(format)
+        .subresource_range(vk::ImageSubresourceRange {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            base_mip_level: 0,
+            level_count: mip_levels,
+            base_array_layer: 0,
+            layer_count: 1,
+        });
+    let view = unsafe { ctx.device.create_image_view(&view_info, None) }
+        .map_err(|e| format!("Error creando VkImageView de textura: {e}"))?;
     let desc_set = unsafe {
         ctx.device.allocate_descriptor_sets(
             &vk::DescriptorSetAllocateInfo::default()
@@ -2689,7 +3178,15 @@ fn upload_model(
 ) -> Result<GpuModel, String> {
     let mut textures = Vec::with_capacity(model.images.len());
     for img in &model.images {
-        textures.push(upload_texture(ctx, pool, layout, sampler, img)?);
+        textures.push(upload_texture(
+            ctx,
+            pool,
+            layout,
+            sampler,
+            img,
+            vk::Format::R8G8B8A8_SRGB,
+            true,
+        )?);
     }
     let mut primitives = Vec::with_capacity(model.primitives.len());
     for p in &model.primitives {
@@ -2726,12 +3223,14 @@ fn upload_model(
 }
 
 #[cfg(target_os = "android")]
-fn transition_image_layout(
+fn transition_image_layout_mips(
     dev: &ash::Device,
     cb: vk::CommandBuffer,
     image: vk::Image,
     old_layout: vk::ImageLayout,
     new_layout: vk::ImageLayout,
+    base_mip: u32,
+    level_count: u32,
 ) {
     let (src_access, dst_access, src_stage, dst_stage) =
         if old_layout == vk::ImageLayout::UNDEFINED
@@ -2759,8 +3258,8 @@ fn transition_image_layout(
         .image(image)
         .subresource_range(vk::ImageSubresourceRange {
             aspect_mask: vk::ImageAspectFlags::COLOR,
-            base_mip_level: 0,
-            level_count: 1,
+            base_mip_level: base_mip,
+            level_count,
             base_array_layer: 0,
             layer_count: 1,
         })
@@ -2775,6 +3274,125 @@ fn transition_image_layout(
             &[],
             &[],
             &[barrier],
+        );
+    }
+}
+
+#[cfg(target_os = "android")]
+fn generate_mipmaps(
+    dev: &ash::Device,
+    cb: vk::CommandBuffer,
+    image: vk::Image,
+    width: i32,
+    height: i32,
+    mip_levels: u32,
+) {
+    let mut mip_w = width;
+    let mut mip_h = height;
+    for level in 1..mip_levels {
+        let mut barrier = vk::ImageMemoryBarrier::default()
+            .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+            .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+            .image(image)
+            .subresource_range(vk::ImageSubresourceRange {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                base_mip_level: level - 1,
+                level_count: 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            })
+            .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+            .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
+        unsafe {
+            dev.cmd_pipeline_barrier(
+                cb,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[barrier],
+            );
+        }
+        let next_w = (mip_w / 2).max(1);
+        let next_h = (mip_h / 2).max(1);
+        let blit = vk::ImageBlit {
+            src_subresource: vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: level - 1,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            src_offsets: [
+                vk::Offset3D { x: 0, y: 0, z: 0 },
+                vk::Offset3D { x: mip_w, y: mip_h, z: 1 },
+            ],
+            dst_subresource: vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: level,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            dst_offsets: [
+                vk::Offset3D { x: 0, y: 0, z: 0 },
+                vk::Offset3D { x: next_w, y: next_h, z: 1 },
+            ],
+        };
+        unsafe {
+            dev.cmd_blit_image(
+                cb,
+                image,
+                vk::ImageLayout::TRANSFER_SRC_OPTIMAL,
+                image,
+                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                &[blit],
+                vk::Filter::LINEAR,
+            );
+        }
+        barrier.old_layout = vk::ImageLayout::TRANSFER_SRC_OPTIMAL;
+        barrier.new_layout = vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL;
+        barrier.src_access_mask = vk::AccessFlags::TRANSFER_READ;
+        barrier.dst_access_mask = vk::AccessFlags::SHADER_READ;
+        unsafe {
+            dev.cmd_pipeline_barrier(
+                cb,
+                vk::PipelineStageFlags::TRANSFER,
+                vk::PipelineStageFlags::FRAGMENT_SHADER,
+                vk::DependencyFlags::empty(),
+                &[],
+                &[],
+                &[barrier],
+            );
+        }
+        mip_w = next_w;
+        mip_h = next_h;
+    }
+    let last_barrier = vk::ImageMemoryBarrier::default()
+        .old_layout(vk::ImageLayout::TRANSFER_DST_OPTIMAL)
+        .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+        .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+        .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+        .image(image)
+        .subresource_range(vk::ImageSubresourceRange {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            base_mip_level: mip_levels - 1,
+            level_count: 1,
+            base_array_layer: 0,
+            layer_count: 1,
+        })
+        .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+        .dst_access_mask(vk::AccessFlags::SHADER_READ);
+    unsafe {
+        dev.cmd_pipeline_barrier(
+            cb,
+            vk::PipelineStageFlags::TRANSFER,
+            vk::PipelineStageFlags::FRAGMENT_SHADER,
+            vk::DependencyFlags::empty(),
+            &[],
+            &[],
+            &[last_barrier],
         );
     }
 }

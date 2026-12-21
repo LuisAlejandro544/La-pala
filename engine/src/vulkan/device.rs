@@ -291,6 +291,30 @@ impl VulkanContext {
         Ok((buffer, memory))
     }
 
+    /// Indica si un formato soporta `vkCmdBlitImage` con filtrado lineal para mipmaps en GPU.
+    pub fn supports_linear_blit(&self, format: vk::Format) -> bool {
+        let props = unsafe {
+            self.instance
+                .get_physical_device_format_properties(self.physical_device, format)
+        };
+        let req = vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR
+            | vk::FormatFeatureFlags::BLIT_SRC
+            | vk::FormatFeatureFlags::BLIT_DST;
+        props.optimal_tiling_features.contains(req)
+    }
+
+    /// Reserva memoria GPU priorizando `LAZILY_ALLOCATED` (TBDR SRAM) con respaldo `DEVICE_LOCAL`.
+    pub fn allocate_depth_memory(&self, type_bits: u32, size: vk::DeviceSize) -> Result<vk::DeviceMemory, String> {
+        let mem_idx = self
+            .find_memory_type(type_bits, vk::MemoryPropertyFlags::LAZILY_ALLOCATED)
+            .or_else(|_| self.find_memory_type(type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL))?;
+        let alloc = vk::MemoryAllocateInfo::default()
+            .allocation_size(size)
+            .memory_type_index(mem_idx);
+        unsafe { self.device.allocate_memory(&alloc, None) }
+            .map_err(|e| format!("Error reservando memoria de profundidad: {e}"))
+    }
+
     pub fn create_image_view(
         &self,
         image: vk::Image,
@@ -445,9 +469,11 @@ fn pick_surface_format(formats: &[vk::SurfaceFormatKHR]) -> vk::SurfaceFormatKHR
 
 #[cfg(target_os = "android")]
 fn find_depth_format(instance: &Instance, pd: vk::PhysicalDevice) -> vk::Format {
+    // D24_UNORM_S8_UINT ofrece excelente compresión ZS en GPUs móviles TBDR (Mali/Adreno)
+    // sin z-fighting en escenas interiores de 2 pisos.
     for fmt in [
-        vk::Format::D32_SFLOAT,
         vk::Format::D24_UNORM_S8_UINT,
+        vk::Format::D32_SFLOAT,
         vk::Format::D16_UNORM,
     ] {
         let props = unsafe { instance.get_physical_device_format_properties(pd, fmt) };
@@ -687,7 +713,7 @@ fn create_swapchain_bundle(
         )?);
     }
 
-    // Imagen de profundidad matching swapchain extent
+    // Imagen de profundidad transitoria (permanece en SRAM de tile en GPUs móviles TBDR)
     let depth_info = vk::ImageCreateInfo::default()
         .image_type(vk::ImageType::TYPE_2D)
         .format(depth_format)
@@ -700,7 +726,10 @@ fn create_swapchain_bundle(
         .array_layers(1)
         .samples(vk::SampleCountFlags::TYPE_1)
         .tiling(vk::ImageTiling::OPTIMAL)
-        .usage(vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT)
+        .usage(
+            vk::ImageUsageFlags::DEPTH_STENCIL_ATTACHMENT
+                | vk::ImageUsageFlags::TRANSIENT_ATTACHMENT,
+        )
         .sharing_mode(vk::SharingMode::EXCLUSIVE)
         .initial_layout(vk::ImageLayout::UNDEFINED);
     let depth_image = unsafe { device.create_image(&depth_info, None) }
@@ -709,8 +738,15 @@ fn create_swapchain_bundle(
     let d_mem_idx = find_memory_type_from_props(
         mem_props,
         d_reqs.memory_type_bits,
-        vk::MemoryPropertyFlags::DEVICE_LOCAL,
-    )?;
+        vk::MemoryPropertyFlags::LAZILY_ALLOCATED,
+    )
+    .or_else(|_| {
+        find_memory_type_from_props(
+            mem_props,
+            d_reqs.memory_type_bits,
+            vk::MemoryPropertyFlags::DEVICE_LOCAL,
+        )
+    })?;
     let d_alloc = vk::MemoryAllocateInfo::default()
         .allocation_size(d_reqs.size)
         .memory_type_index(d_mem_idx);

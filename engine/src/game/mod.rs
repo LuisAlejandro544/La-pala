@@ -607,7 +607,8 @@ impl GameSimulation {
                 physics::resolve_horizontal(proposed, self.player_radius, &self.colliders);
             if let Some(m) = &self.manifest {
                 let target_y = physics::sample_floor_height(next, &m.walk_surfaces);
-                next.y += (target_y - next.y) * (dt * 12.0).min(1.0);
+                let rate = if target_y > next.y { 18.0 } else { 12.0 };
+                next.y += (target_y - next.y) * (dt * rate).min(1.0);
             }
             self.player_pos = next;
 

@@ -205,16 +205,17 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         "y0": Y1,
         "y1": Y1,
     })
-    # Escalera rampa: Z = -1.50 -> Y = 3.00 ; Z = 3.00 -> Y = 0.00
+    # Escalera rampa: alineada con la cara superior de cada escalón
+    # (Z = -1.52..-1.35 -> Y = 3.00 ; Z = 3.15 -> Y = 0.00)
     walk_surfaces.append({
         "name": "main_stairs",
         "kind": "ramp_z",
         "min_x": 4.06,
         "max_x": 5.92,
         "min_z": -1.52,
-        "max_z": 3.02,
+        "max_z": 3.15,
         "y0": Y1,  # altura en min_z (-1.52)
-        "y1": 0.0, # altura en max_z (3.02)
+        "y1": 0.0, # altura en max_z (3.15)
     })
 
     # ==================================================================
@@ -309,11 +310,14 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
     for i in range(num_steps):
         top_y = Y1 - i * step_h
         sz = -1.50 + (i + 0.5) * step_d
-        model.add_box("walnut_mat", (sx_center, top_y * 0.5, sz), (sw, top_y, step_d + 0.02))
+        riser_h = max(top_y - 0.04, 0.01)
+        model.add_box("walnut_mat", (sx_center, riser_h * 0.5, sz), (sw, riser_h, step_d + 0.02))
         model.add_box("floor_wood_mat", (sx_center, top_y - 0.02, sz), (sw + 0.02, 0.04, step_d + 0.04))
     # Pared/baranda lateral de la escalera abajo
     model.add_box("walnut_mat", (4.05, 1.5, -1.50), (0.12, 3.0, 0.12))
     model.add_box("walnut_mat", (4.05, 0.55, 3.00), (0.12, 1.1, 0.12))
+    # Evita entrar de lado bajo la parte alta sólida de la escalera desde planta baja
+    colliders.append({"min": [3.98, 0.0, -1.52], "max": [4.12, Y1, 2.20]})
     # Baranda superior rodeando el hueco (evita caer al vacío)
     model.add_box("walnut_mat", (4.05, Y1 + 0.92, 1.52), (0.10, 0.08, 6.05))
     for bz in (-1.2, -0.2, 0.8, 1.8, 2.8, 3.8):

@@ -443,8 +443,8 @@ class SceneModel:
                 b = grid[r + 1][s]
                 c = grid[r + 1][s + 1]
                 d = grid[r][s + 1]
-                sm.add_tri(a, b, c)
-                sm.add_tri(a, c, d)
+                sm.add_tri(a, c, b)
+                sm.add_tri(a, d, c)
 
     def add_swept_tube(
         self,

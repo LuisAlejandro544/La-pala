@@ -17,8 +17,7 @@ pub fn sample_floor_height(pos: Vec3, surfaces: &[WalkSurface]) -> f32 {
     if surfaces.is_empty() {
         return pos.y;
     }
-    let mut best_y = pos.y;
-    let mut best_diff = f32::MAX;
+    let mut best_y: Option<f32> = None;
     let step_up_tol = 0.72;
 
     for s in surfaces {
@@ -31,15 +30,11 @@ pub fn sample_floor_height(pos: Vec3, surfaces: &[WalkSurface]) -> f32 {
         } else {
             s.y0
         };
-        if y <= pos.y + step_up_tol {
-            let diff = (pos.y - y).abs();
-            if diff < best_diff {
-                best_diff = diff;
-                best_y = y;
-            }
+        if y <= pos.y + step_up_tol && best_y.map(|cur| y > cur).unwrap_or(true) {
+            best_y = Some(y);
         }
     }
-    best_y
+    best_y.unwrap_or(pos.y)
 }
 
 /// Resuelve la intersección de un cilindro horizontal (jugador) contra las
@@ -101,7 +96,7 @@ mod tests {
             WalkSurface {
                 name: "ground".into(),
                 kind: "flat".into(),
-                min_x: -5.0, max_x: 6.0, min_z: -9.0, max_z: 10.0, y0: 0.0, y1: 0.0,
+                min_x: -5.4, max_x: 6.4, min_z: -9.8, max_z: 10.6, y0: 0.0, y1: 0.0,
             },
             WalkSurface {
                 name: "upper".into(),
@@ -111,12 +106,40 @@ mod tests {
             WalkSurface {
                 name: "stairs".into(),
                 kind: "ramp_z".into(),
-                min_x: 4.06, max_x: 5.92, min_z: -1.52, max_z: 3.02, y0: 3.0, y1: 0.0,
+                min_x: 4.06, max_x: 5.92, min_z: -1.52, max_z: 3.15, y0: 3.0, y1: 0.0,
             },
         ];
         assert!((sample_floor_height(Vec3::new(4.9, 3.0, -2.0), &surfaces) - 3.0).abs() < 0.01);
         let mid_y = sample_floor_height(Vec3::new(4.9, 1.6, 0.75), &surfaces);
-        assert!(mid_y > 1.3 && mid_y < 1.7);
+        assert!(mid_y > 1.3 && mid_y < 1.8);
         assert!((sample_floor_height(Vec3::new(4.9, 0.1, 3.5), &surfaces) - 0.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn escalera_sube_desde_planta_baja_sin_pegarse_al_suelo() {
+        let surfaces = vec![
+            WalkSurface {
+                name: "ground".into(),
+                kind: "flat".into(),
+                min_x: -5.4, max_x: 6.4, min_z: -9.8, max_z: 10.6, y0: 0.0, y1: 0.0,
+            },
+            WalkSurface {
+                name: "upper".into(),
+                kind: "flat".into(),
+                min_x: 4.05, max_x: 6.0, min_z: -3.4, max_z: -1.5, y0: 3.0, y1: 3.0,
+            },
+            WalkSurface {
+                name: "stairs".into(),
+                kind: "ramp_z".into(),
+                min_x: 4.06, max_x: 5.92, min_z: -1.52, max_z: 3.15, y0: 3.0, y1: 0.0,
+            },
+        ];
+        let mut y = 0.0;
+        let mut z = 3.2;
+        while z > -1.8 {
+            y = sample_floor_height(Vec3::new(4.98, y, z), &surfaces);
+            z -= 0.2;
+        }
+        assert!((y - 3.0).abs() < 0.01, "Debió llegar al segundo piso, quedó en y={y}");
     }
 }

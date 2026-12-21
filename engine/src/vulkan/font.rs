@@ -88,39 +88,67 @@ fn is_ene(ch: char) -> bool {
     matches!(ch, 'ñ' | 'Ñ')
 }
 
-/// Rasteriza una línea o varias líneas cortas de texto UTF-8 a una imagen RGBA8 blanca con sombra oscura.
 #[cfg(target_os = "android")]
-pub fn rasterize_text(text: &str, scale: usize) -> RgbaImage {
-    let sc = scale.max(1);
-    let max_chars_per_line = 38;
-    let mut lines: Vec<Vec<char>> = Vec::new();
-    let mut cur: Vec<char> = Vec::new();
+fn wrap_words(text: &str, max_chars: usize) -> Vec<Vec<char>> {
+    let limit = max_chars.max(8);
+    let words: Vec<Vec<char>> = text.split_whitespace().map(|w| w.chars().collect()).collect();
+    if words.is_empty() {
+        return vec![vec![' ']];
+    }
 
-    for word in text.split_whitespace() {
-        let wc: Vec<char> = word.chars().collect();
-        if !cur.is_empty() && cur.len() + 1 + wc.len() > max_chars_per_line {
-            lines.push(cur);
-            cur = wc;
-        } else {
-            if !cur.is_empty() {
-                cur.push(' ');
+    let greedy = |cap: usize| -> Vec<Vec<char>> {
+        let mut lines: Vec<Vec<char>> = Vec::new();
+        let mut cur: Vec<char> = Vec::new();
+        for wc in &words {
+            if !cur.is_empty() && cur.len() + 1 + wc.len() > cap {
+                lines.push(cur);
+                cur = wc.clone();
+            } else {
+                if !cur.is_empty() {
+                    cur.push(' ');
+                }
+                cur.extend_from_slice(wc);
             }
-            cur.extend(wc);
+        }
+        if !cur.is_empty() {
+            lines.push(cur);
+        }
+        lines
+    };
+
+    let initial = greedy(limit);
+    if initial.len() <= 1 {
+        return initial;
+    }
+
+    // Balancea las líneas para evitar una última línea con una sola palabra huérfana
+    let target_lines = initial.len();
+    let total_chars: usize = words.iter().map(|w| w.len()).sum::<usize>() + words.len().saturating_sub(1);
+    let ideal = (total_chars + target_lines - 1) / target_lines;
+    for extra in 0..=8 {
+        let cap = (ideal + extra).min(limit);
+        let cand = greedy(cap);
+        if cand.len() == target_lines {
+            return cand;
         }
     }
-    if !cur.is_empty() {
-        lines.push(cur);
-    }
-    if lines.is_empty() {
-        lines.push(vec![' ']);
-    }
+    initial
+}
+
+/// Rasteriza texto UTF-8 con ancho máximo de línea personalizable y devuelve `(imagen, num_lineas)`.
+#[cfg(target_os = "android")]
+pub fn rasterize_text_wrapped(text: &str, scale: usize, max_chars_per_line: usize) -> (RgbaImage, usize) {
+    let sc = scale.max(1);
+    let lines = wrap_words(text, max_chars_per_line);
+    let line_count = lines.len().max(1);
 
     let cols = lines.iter().map(|l| l.len()).max().unwrap_or(1).max(1);
     let cell_w = 6 * sc;
-    let cell_h = 11 * sc;
-    let pad = 2 * sc;
-    let width = (cols * cell_w + pad * 2) as u32;
-    let height = (lines.len() * cell_h + pad * 2) as u32;
+    let cell_h = 10 * sc;
+    let pad = sc;
+    let shadow_off = sc.min(2);
+    let width = (cols * cell_w + pad * 2 + shadow_off) as u32;
+    let height = (line_count * cell_h + pad * 2 + shadow_off) as u32;
     let mut pixels = vec![0u8; (width * height * 4) as usize];
 
     let mut set_px = |px: usize, py: usize, r: u8, g: u8, b: u8, a: u8| {
@@ -139,7 +167,7 @@ pub fn rasterize_text(text: &str, scale: usize) -> RgbaImage {
 
     for (li, line) in lines.iter().enumerate() {
         let ox = pad + (cols.saturating_sub(line.len()) * cell_w) / 2;
-        let oy = pad + li * cell_h + 2 * sc;
+        let oy = pad + li * cell_h + sc;
         for (ci, &ch) in line.iter().enumerate() {
             let gx = ox + ci * cell_w;
             let rows = glyph_5x7(ch);
@@ -148,8 +176,8 @@ pub fn rasterize_text(text: &str, scale: usize) -> RgbaImage {
                     if (bits >> (4 - rx)) & 1 == 1 {
                         for sy in 0..sc {
                             for sx in 0..sc {
-                                // Sombra sutil desplazada (+1, +1)
-                                set_px(gx + rx * sc + sx + sc.min(2), oy + ry * sc + sy + sc.min(2), 18, 12, 8, 175);
+                                // Sombra sutil desplazada para contraste sobre cualquier fondo
+                                set_px(gx + rx * sc + sx + shadow_off, oy + ry * sc + sy + shadow_off, 18, 12, 8, 185);
                                 set_px(gx + rx * sc + sx, oy + ry * sc + sy, 255, 255, 255, 255);
                             }
                         }
@@ -159,22 +187,32 @@ pub fn rasterize_text(text: &str, scale: usize) -> RgbaImage {
             if has_accent(ch) {
                 for sy in 0..sc {
                     for sx in 0..(sc * 2) {
-                        set_px(gx + 2 * sc + sx, oy.saturating_sub(2 * sc) + sy, 255, 255, 255, 255);
+                        set_px(gx + 2 * sc + sx, oy.saturating_sub(sc) + sy, 255, 255, 255, 255);
                     }
                 }
             } else if is_ene(ch) {
                 for sy in 0..sc {
                     for sx in 0..(sc * 4) {
-                        set_px(gx + sc / 2 + sx, oy.saturating_sub(2 * sc) + sy, 255, 255, 255, 255);
+                        set_px(gx + sc / 2 + sx, oy.saturating_sub(sc) + sy, 255, 255, 255, 255);
                     }
                 }
             }
         }
     }
 
-    RgbaImage {
-        width,
-        height,
-        pixels,
-    }
+    (
+        RgbaImage {
+            width,
+            height,
+            pixels,
+        },
+        line_count,
+    )
+}
+
+/// Compatibilidad: rasteriza usando un ancho por defecto de 38 caracteres por línea.
+#[cfg(target_os = "android")]
+#[allow(dead_code)]
+pub fn rasterize_text(text: &str, scale: usize) -> RgbaImage {
+    rasterize_text_wrapped(text, scale, 38).0
 }
