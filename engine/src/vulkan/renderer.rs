@@ -827,10 +827,11 @@ impl VulkanRenderer {
         }
 
         let frame = self.current_frame;
-        let dev = &self.ctx.device;
         let fence = self.in_flight_fences[frame];
         unsafe {
-            dev.wait_for_fences(&[fence], true, u64::MAX)
+            self.ctx
+                .device
+                .wait_for_fences(&[fence], true, u64::MAX)
                 .map_err(|e| format!("Error esperando fence: {e}"))?;
         }
 
@@ -860,6 +861,7 @@ impl VulkanRenderer {
             Err(e) => return Err(format!("Error en acquire_next_image: {e}")),
         };
 
+        let dev = &self.ctx.device;
         unsafe {
             dev.reset_fences(&[fence])
                 .map_err(|e| format!("Error reseteando fence: {e}"))?;
