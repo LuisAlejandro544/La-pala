@@ -38,14 +38,14 @@ La estructura narrativa del juego sigue exactamente el ritmo cómico de un *jump
 
 | Momento en el juego | Recurso del meme / comedia |
 | --- | --- |
-| **1. Despertar a las 3:33 AM (youtuber)** | El protagonista está en directo en su PC gamer; el chat le manda el meme de *«¡Ey máquina, ¿no pensás agarrarme?!»* justo cuando tocan la puerta. |
+| **1. Despertar a las 3:33 AM (youtuber)** | El protagonista está en directo en su **PC panorámica RGB** con **monitor de oficina de 60 Hz** (biseles gruesos, sin marca y cable VGA) sentado en un **banquito de plástico** —el combo completo del *setup humilde*— con armarios abribles; el chat le manda el meme de *«¡Ey máquina, ¿no pensás agarrarme?!»* justo cuando tocan la puerta. |
 | **2. Abrir la puerta principal vacía** | Tropo clásico de thriller («no hay nadie... solo un paquete»). |
 | **3. Recoger la caja y olvidar cerrar la puerta** | Humor cotidiano y descuido humano que luego pasa factura. |
 | **4. Llevarla a la cocina y abrirla** | Retrasa el remate (*build-up*) para maximizar el contraste. |
 | **5. ¡Es una pala! + zoom + retroceso** | El *jumpscare* cómico con zoom dramático (~2,4 s), grito y retroceso automático. |
-| **6. Llamada entrante de «La Pala»** | Su celular 3D suena bajo la almohada sin linterna; en pantalla aparece la foto estática de la pala llamándolo. |
-| **7. Palas afuera + portazo + apagón** | Al recordar la puerta abierta y cerrarla de golpe, se ven 4 palas acercándose y se corta la luz en toda la casa. |
-| **8. Persecución de la Solicitud de Empleo** | Una hoja PNG de *Job Application* entra por la ventana; debes correr con tu barra de energía y escapar por una ventana antes de que te «contraten». |
+| **6. Llamada entrante de «La Pala» + linterna rota** | Su celular 3D suena bajo la almohada mientras se queja de que **la linterna se dañó por comprarla en Temu**; en pantalla aparece la foto estática de la pala llamándolo. |
+| **7. Palas afuera + portazo o invasión** | Al recordar la puerta abierta ves 4 palas acercándose: si no la cierras a tiempo **entran y pierdes** (*¡¡AGARRASTE LA PALA!!*); si logras dar el portazo se corta la luz. |
+| **8. Persecución de la Solicitud de Empleo** | Una hoja PNG doble cara de *Job Application* entra por la ventana y **rodea paredes** persiguiéndote; debes correr con tu barra de energía y escapar por una ventana antes de que te «contraten». |
 
 ### Regla de identidad visual y marcas
 Aunque en internet suelen circular fotos reales de herramientas o teléfonos de marcas comerciales reconocibles, **el juego evita deliberadamente cualquier marca registrada**. Tanto la pala (hoja oscura curva, nervio central, mango de madera y empuñadura en D con pegatina amarilla genérica), el celular azul cobalto (`phone.glb`, sin logotipos), la caja de cartón como la hoja de solicitud de empleo recortada (`job_app.glb`) cumplen esta regla.

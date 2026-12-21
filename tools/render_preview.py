@@ -20,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from build_boxes import build_box_closed, build_box_open
 from build_house import build_door, build_house
+from build_setup import add_office_monitor, add_pc_tower, add_plastic_stool, register_setup_materials
 from build_spade import build_spade
 from mesh_lib import Material, SceneModel
 from textures import generate_all_textures
@@ -256,6 +257,47 @@ def main() -> None:
     v3 = render_view(make_story_house(True, True, "kitchen_open_spade"), os.path.join(tmp_dir, "fp3_kitchen_spade.png"), 560, 380, (0.45, 1.72, 0.10), (1.55, 1.25, -1.15), 62.0, night_lights, (0.02, 0.03, 0.07), (0.04, 0.04, 0.06), 0.15)
     v4 = render_view(make_story_house(True, True, "porch"), os.path.join(tmp_dir, "fp4_patio_living.png"), 560, 380, (-2.65, 1.55, -2.10), (1.20, 0.65, -6.40), 66.0, night_lights, (0.03, 0.05, 0.11), (0.05, 0.06, 0.10), 0.18)
     make_grid([v1, v2, v3, v4], os.path.join(out_dir, "house_gameplay.png"), "2x2", "#0b0d14")
+
+    # 5. Hoja de detalle 2x2 del BANQUITO DE PLÁSTICO y la TORRE PC GAMER PANORÁMICA RGB
+    print("Renderizando hoja del banquito de plástico y la torre PC gamer...")
+    stool_model = SceneModel("plastic_stool")
+    register_setup_materials(stool_model, tex)
+    add_plastic_stool(stool_model, (0.0, 0.0), 0.0)
+    stool_s = add_studio_floor(stool_model, size=1.8, color=(0.90, 0.90, 0.92, 1.0))
+
+    pc_model = SceneModel("pc_tower")
+    register_setup_materials(pc_model, tex)
+    add_pc_tower(pc_model, (0.0, 0.0), 0.0)
+    pc_s = add_studio_floor(pc_model, size=1.8, color=(0.14, 0.15, 0.19, 1.0))
+
+    pc_lights = [
+        ((-0.95, 0.72, 1.05), (0.95, 0.95, 1.0), 3.0),
+        ((0.90, 0.65, 0.85), (0.85, 0.90, 1.0), 2.2),
+        ((-0.60, 0.45, -0.85), (0.75, 0.82, 1.0), 2.0),
+    ]
+
+    s1 = render_view(stool_s, os.path.join(tmp_dir, "stool_34.png"), 560, 420, (0.58, 0.56, 0.70), (0.0, 0.22, 0.0), 42.0, studio_lights, (0.96, 0.96, 0.97), (0.88, 0.89, 0.91), 0.42)
+    s2 = render_view(stool_s, os.path.join(tmp_dir, "stool_top.png"), 560, 420, (0.34, 0.82, 0.42), (0.0, 0.28, 0.0), 44.0, studio_lights, (0.96, 0.96, 0.97), (0.88, 0.89, 0.91), 0.42)
+    s3 = render_view(pc_s, os.path.join(tmp_dir, "pc_34.png"), 560, 420, (-0.72, 0.36, 0.68), (0.01, 0.26, 0.0), 44.0, pc_lights, (0.10, 0.12, 0.18), (0.05, 0.06, 0.09), 0.30)
+    s4 = render_view(pc_s, os.path.join(tmp_dir, "pc_front_side.png"), 560, 420, (-0.78, 0.31, 0.14), (0.02, 0.27, -0.02), 44.0, pc_lights, (0.10, 0.12, 0.18), (0.05, 0.06, 0.09), 0.30)
+    make_grid([s1, s2, s3, s4], os.path.join(out_dir, "stool_pc_sheet.png"), "2x2", "#161920")
+
+    # 6. Hoja de detalle 2x2 del MONITOR DE OFICINA 60 Hz y el "SETUP HUMILDE" completo
+    print("Renderizando hoja del monitor de oficina 60 Hz y el setup completo...")
+    mon_model = SceneModel("office_monitor")
+    register_setup_materials(mon_model, tex)
+    mon_model.ensure_material(Material("pc_monitor_mat", texture_path=tex["pc_monitor"], roughness=0.22, emissive=(0.18, 0.22, 0.30)))
+    add_office_monitor(mon_model, (0.0, 0.0), 0.0)
+    mon_s = add_studio_floor(mon_model, size=1.8, color=(0.90, 0.90, 0.92, 1.0))
+
+    # Escena del escritorio gamer completo (monitor + torre RGB + banquito plástico juntos)
+    bedroom_story = make_story_house(False, False, "porch")
+
+    m1 = render_view(mon_s, os.path.join(tmp_dir, "mon_front.png"), 560, 420, (0.0, 0.28, 0.94), (0.0, 0.26, 0.0), 42.0, studio_lights, (0.96, 0.96, 0.97), (0.88, 0.89, 0.91), 0.42)
+    m2 = render_view(mon_s, os.path.join(tmp_dir, "mon_34.png"), 560, 420, (0.64, 0.34, 0.72), (0.0, 0.26, 0.0), 42.0, studio_lights, (0.96, 0.96, 0.97), (0.88, 0.89, 0.91), 0.42)
+    m3 = render_view(mon_s, os.path.join(tmp_dir, "mon_back.png"), 560, 420, (-0.52, 0.32, -0.78), (0.0, 0.25, -0.02), 44.0, studio_lights, (0.94, 0.94, 0.96), (0.84, 0.85, 0.88), 0.42)
+    m4 = render_view(bedroom_story, os.path.join(tmp_dir, "setup_trio.png"), 560, 420, (-2.55, 4.38, 1.48), (-1.62, 4.02, -0.34), 60.0, night_lights, (0.02, 0.03, 0.06), (0.03, 0.03, 0.05), 0.22)
+    make_grid([m1, m2, m3, m4], os.path.join(out_dir, "monitor_sheet.png"), "2x2", "#161920")
 
     print("Capturas completadas en:", out_dir)
 

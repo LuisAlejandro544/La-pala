@@ -39,6 +39,7 @@ class TestGeneratedAssets(unittest.TestCase):
             "door_bedroom.glb",
             "door_front.glb",
             "door_patio.glb",
+            "door_wardrobe.glb",
             "house.glb",
         ]
         for name in expected:
@@ -61,6 +62,9 @@ class TestGeneratedAssets(unittest.TestCase):
         self.assertIn("clock_333", m["props"])
         self.assertEqual(m["props"]["clock_333"]["time_text"], "3:33 AM")
         self.assertIn("phone_spot", m["props"])
+        self.assertIn("gaming_chair", m["props"])
+        self.assertIn("wardrobes", m["props"])
+        self.assertGreaterEqual(len(m["props"]["wardrobes"]), 2)
         self.assertIn("escape_windows", m["props"])
         self.assertGreaterEqual(len(m["props"]["escape_windows"]), 2)
         self.assertIn("shovel_horde", m["props"])

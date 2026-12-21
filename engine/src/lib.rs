@@ -52,6 +52,7 @@ fn load_scene_models(app: &AndroidApp) -> vulkan::renderer::SceneModels {
         door_bedroom: load("models/door_bedroom.glb"),
         door_front: load("models/door_front.glb"),
         door_patio: load("models/door_patio.glb"),
+        door_wardrobe: load("models/door_wardrobe.glb"),
         box_closed: load("models/box_closed.glb"),
         box_open: load("models/box_open.glb"),
         spade: load("models/spade.glb"),

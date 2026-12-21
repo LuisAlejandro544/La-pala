@@ -4,8 +4,8 @@ Generador 3D de la casa de 2 PISOS con atmósfera de terror (3:33 AM) para "El G
 PLANTA ALTA (Y = 3.00 .. 5.80):
 - Dormitorio gamer ampliado (X: -4.8 a 1.0, Z: -0.8 a 4.6 — 5.8m x 5.4m):
   cama, velador con reloj digital rojo marcando 3:33 AM (emisivo), escritorio con
-  PC GAMER (torre RGB con ventiladores, monitor con comentarios ragebait, teclado
-  RGB, mouse y silla gamer), póster retro, armario, ventana de noche y puerta.
+  PC GAMER (gabinete panorámico RGB con ventiladores arcoíris, monitor con comentarios
+  ragebait, teclado RGB, mouse y banquito de plástico "verdadera silla gamer"), póster retro, armario, ventana de noche y puerta.
 - Baño superior (cerrado, para realismo de casa común) y pasillo/descanso superior.
 - Escalera de madera amplia (X: 4.10 a 5.86, Z: -1.50 a 3.00) con baranda.
 
@@ -34,6 +34,7 @@ from __future__ import annotations
 
 from typing import Dict, List, Tuple
 
+from build_setup import add_office_monitor, add_pc_tower, add_plastic_stool, register_setup_materials
 from mesh_lib import Material, SceneModel
 
 FLOOR_H = 3.00
@@ -85,6 +86,7 @@ def _register_house_materials(model: SceneModel, tex: Dict[str, str]) -> None:
     ]
     for m in mats:
         model.ensure_material(m)
+    register_setup_materials(model, tex)
 
 
 def _add_wall_segment(
@@ -159,6 +161,30 @@ def build_door(
     return model
 
 
+def build_wardrobe_door(
+    tex: Dict[str, str],
+    width: float = 0.65,
+    height: float = 2.04,
+) -> SceneModel:
+    """
+    Puerta reutilizable de armario con bisagra en X=0, Z=0 (hoja se extiende hacia +X).
+    Permite abrir y cerrar ambos armarios (dormitorio y entrada) desde Rust/Vulkan.
+    """
+    model = SceneModel("puerta_armario")
+    _register_house_materials(model, tex)
+    thick = 0.036
+    model.add_box("walnut_mat", (width * 0.5, height * 0.5, 0.0), (width, height, thick), uv_scale=0.85)
+    # Molduras decorativas sutiles en ambas caras
+    for py, ph in ((0.54, 0.72), (1.46, 0.76)):
+        model.add_box("trim_white_mat", (width * 0.5, py, thick * 0.54), (width * 0.70, ph, 0.008))
+        model.add_box("walnut_mat", (width * 0.5, py, thick * 0.62), (width * 0.60, ph - 0.08, 0.008))
+    # Tirador metálico en el borde libre (X cercano a width)
+    for sz in (-1.0, 1.0):
+        model.add_box("brass_mat", (width - 0.07, 1.02, sz * 0.030), (0.022, 0.18, 0.022))
+    return model
+
+
+
 def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: bool = False) -> Tuple[SceneModel, dict]:
     """Construye la casa de 2 pisos completa y su manifiesto de escena."""
     model = SceneModel("casa_2pisos")
@@ -205,27 +231,27 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         "y0": Y1,
         "y1": Y1,
     })
-    # Escalera rampa: alineada con la cara superior de cada escalón
-    # (Z = -1.52..-1.35 -> Y = 3.00 ; Z = 3.15 -> Y = 0.00)
+    # Escalera rampa: alineada exactamente con la cara superior de cada escalón
+    # (Z = -1.50 -> Y = 3.00 ; Z = 3.00 -> Y = 0.00)
     walk_surfaces.append({
         "name": "main_stairs",
         "kind": "ramp_z",
-        "min_x": 4.06,
+        "min_x": 4.10,
         "max_x": 5.92,
-        "min_z": -1.52,
-        "max_z": 3.15,
-        "y0": Y1,  # altura en min_z (-1.52)
-        "y1": 0.0, # altura en max_z (3.15)
+        "min_z": -1.50,
+        "max_z": 3.00,
+        "y0": Y1,  # altura en min_z (-1.50)
+        "y1": 0.0, # altura en max_z (3.00)
     })
 
     # ==================================================================
-    # PISOS FÍSICOS
+    # PISOS FÍSICOS (sin solapamientos z-fighting)
     # ==================================================================
-    # Planta baja: sala/pasillo madera + cocina baldosa
+    # Planta baja: sala/pasillo madera + cocina baldosa sin superponer caras superiores
     model.add_box("floor_wood_mat", (-2.7, -0.05, 0.6), (4.2, 0.10, 8.0), uv_scale=0.60)
     model.add_box("floor_wood_mat", (1.65, -0.05, 2.9), (4.5, 0.10, 3.4), uv_scale=0.60)
     model.add_box("floor_wood_mat", (4.95, -0.05, 0.6), (2.1, 0.10, 8.0), uv_scale=0.60)
-    model.add_box("floor_tile_mat", (1.65, -0.048, -1.1), (4.5, 0.10, 4.6), uv_scale=0.65)
+    model.add_box("floor_tile_mat", (1.65, -0.046, -1.1), (4.5, 0.10, 4.6), uv_scale=0.65)
 
     # Porche delantero + jardín frontal oscuro + felpudo
     model.add_box("porch_stone_mat", (0.80, -0.06, 5.55), (4.4, 0.12, 1.9), uv_scale=0.55)
@@ -300,20 +326,28 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
     _add_light_switch(model, (-1.66, 1.25, -3.28), axis="z")  # patio
 
     # ==================================================================
-    # ESCALERA DE MADERA (Y: 3.00 en Z=-1.50 -> Y: 0.00 en Z=3.00)
+    # ESCALERA DE MADERA OPTIMIZADA (Y: 3.00 en Z=-1.50 -> Y: 0.00 en Z=3.00)
+    # Escalones individuales sin solaparse en Z/X ni extenderse hasta Y=0
+    # para eliminar z-fighting y reducir drásticamente el overdraw en móvil.
     # ==================================================================
     num_steps = 15
-    sx_center = 4.98
-    sw = 1.72
+    sx_center = 5.015
+    sw = 1.81  # va rasante desde X=4.11 hasta pared este X=5.92
     step_d = 4.50 / num_steps
     step_h = Y1 / num_steps
+    tread_t = 0.042
     for i in range(num_steps):
         top_y = Y1 - i * step_h
         sz = -1.50 + (i + 0.5) * step_d
-        riser_h = max(top_y - 0.04, 0.01)
-        model.add_box("walnut_mat", (sx_center, riser_h * 0.5, sz), (sw, riser_h, step_d + 0.02))
-        model.add_box("floor_wood_mat", (sx_center, top_y - 0.02, sz), (sw + 0.02, 0.04, step_d + 0.04))
-    # Pared/baranda lateral de la escalera abajo
+        # Contrahuelta compacta (solo cubre el salto del escalón, sin cajas gigantes apiladas)
+        riser_bot = max(0.0, top_y - step_h)
+        riser_h = max(top_y - tread_t - riser_bot, 0.01)
+        model.add_box("walnut_mat", (sx_center, riser_bot + riser_h * 0.5, sz), (sw - 0.01, riser_h, step_d), uv_scale=0.8)
+        # Huella superior limpia, exacta en Z (cero z-fighting con escalones vecinos)
+        model.add_box("floor_wood_mat", (sx_center, top_y - tread_t * 0.5, sz), (sw, tread_t, step_d), uv_scale=0.85)
+    # Cierre lateral limpio bajo el hueco oeste (1 sola pared liviana en lugar de 15 cajas)
+    model.add_box("wall_plaster_mat", (4.06, 1.50, 0.35), (0.08, 3.00, 3.70), uv_scale=0.50)
+    # Postes de baranda de la escalera abajo
     model.add_box("walnut_mat", (4.05, 1.5, -1.50), (0.12, 3.0, 0.12))
     model.add_box("walnut_mat", (4.05, 0.55, 3.00), (0.12, 1.1, 0.12))
     # Evita entrar de lado bajo la parte alta sólida de la escalera desde planta baja
@@ -322,6 +356,8 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
     model.add_box("walnut_mat", (4.05, Y1 + 0.92, 1.52), (0.10, 0.08, 6.05))
     for bz in (-1.2, -0.2, 0.8, 1.8, 2.8, 3.8):
         model.add_box("walnut_mat", (4.05, Y1 + 0.46, bz), (0.06, 0.92, 0.06))
+    # Moldura limpia para tapar el canto de la losa sobre el hueco de la escalera
+    model.add_box("trim_white_mat", (4.04, Y1 - SLAB_T * 0.5, 1.52), (0.06, SLAB_T + 0.02, 6.10))
     colliders.append({"min": [3.98, Y1, -1.52], "max": [4.12, Y1 + 1.2, 4.6]})
 
     # ==================================================================
@@ -329,8 +365,9 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
     # ==================================================================
     if not cutaway:
         top_y = Y1 + WALL_H_UF
-        # Sur (Z = 4.6)
-        _add_wall_segment(model, X0, Z1, X1, Z1, Y1, top_y, WALL_T, "wall_plaster_mat", colliders, floor_base=Y1)
+        # Sur (Z = 4.6): extiende el tramo sobre la escalera hasta WALL_H_GF para cerrar grieta de 0.12m
+        _add_wall_segment(model, X0, Z1, 4.05, Z1, Y1, top_y, WALL_T, "wall_plaster_mat", colliders, floor_base=Y1)
+        _add_wall_segment(model, 4.05, Z1, X1, Z1, WALL_H_GF, top_y, WALL_T, "wall_plaster_mat", colliders, add_baseboard=False, floor_base=Y1)
         # Norte (Z = -3.4)
         _add_wall_segment(model, X0, Z0, X1, Z0, Y1, top_y, WALL_T, "wall_plaster_mat", colliders, floor_base=Y1)
         # Oeste (X = -4.8) con ventana oscura de madrugada del dormitorio
@@ -341,9 +378,13 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         model.add_box("glass_night_mat", (X0 - 0.02, Y1 + 1.55, 1.8), (0.04, 1.24, 1.60), uv_per_face=True)
         model.add_box("trim_white_mat", (X0 + 0.08, Y1 + 0.92, 1.8), (0.24, 0.05, 1.68))
 
-        # Este (X = 6.0) con ventana en el hueco de escalera
-        _add_wall_segment(model, X1, Z0, X1, Z1, Y1, top_y, WALL_T, "wall_plaster_mat", colliders, floor_base=Y1)
-        model.add_box("glass_night_mat", (X1 - 0.09, Y1 + 1.62, 0.8), (0.04, 1.30, 1.60), uv_per_face=True)
+        # Este (X = 6.0) con hueco REAL para la ventana de la escalera y unión sellada en Y=2.88
+        _add_wall_segment(model, X1, Z0, X1, 0.0, WALL_H_GF, top_y, WALL_T, "wall_plaster_mat", colliders, add_baseboard=False, floor_base=Y1)
+        _add_wall_segment(model, X1, 1.6, X1, Z1, WALL_H_GF, top_y, WALL_T, "wall_plaster_mat", colliders, add_baseboard=False, floor_base=Y1)
+        _add_wall_segment(model, X1, 0.0, X1, 1.6, WALL_H_GF, Y1 + 0.96, WALL_T, "wall_plaster_mat", colliders, add_baseboard=False, floor_base=Y1)
+        _add_wall_segment(model, X1, 0.0, X1, 1.6, Y1 + 2.26, top_y, WALL_T, "wall_plaster_mat", colliders, add_baseboard=False, floor_base=Y1)
+        model.add_box("glass_night_mat", (X1 + 0.02, Y1 + 1.61, 0.8), (0.04, 1.30, 1.60), uv_per_face=True)
+        model.add_box("trim_white_mat", (X1 - 0.08, Y1 + 0.96, 0.8), (0.24, 0.05, 1.68))
 
         # Tabique dormitorio / baño (Z = -0.8, X: -4.8..1.0)
         _add_wall_segment(model, X0, -0.8, 1.0, -0.8, Y1, top_y, 0.14, "wall_plaster_mat", colliders, floor_base=Y1)
@@ -395,11 +436,15 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         # Alfombra grande en el dormitorio
         model.add_box("rug_mat", (-1.85, Y1 + 0.008, 2.05), (2.30, 0.016, 1.90))
 
-        # Armario en pared oeste del dormitorio
-        model.add_box("walnut_mat", (-4.38, Y1 + 1.06, 0.12), (0.60, 2.12, 1.38))
-        model.add_box("brass_mat", (-4.06, Y1 + 1.08, 0.04), (0.03, 0.20, 0.02))
-        model.add_box("brass_mat", (-4.06, Y1 + 1.08, 0.20), (0.03, 0.20, 0.02))
-        colliders.append({"min": [-4.72, Y1, -0.60], "max": [-4.04, Y1 + 2.15, 0.84]})
+        # Armario hueco abrible en pared oeste del dormitorio (con puertas móviles door_wardrobe.glb)
+        model.add_box("walnut_mat", (-4.69, Y1 + 1.06, 0.12), (0.04, 2.12, 1.38))   # espalda
+        model.add_box("walnut_mat", (-4.39, Y1 + 1.06, -0.55), (0.64, 2.12, 0.04))  # lateral norte
+        model.add_box("walnut_mat", (-4.39, Y1 + 1.06, 0.79), (0.64, 2.12, 0.04))   # lateral sur
+        model.add_box("walnut_mat", (-4.39, Y1 + 2.10, 0.12), (0.64, 0.04, 1.38))   # techo
+        model.add_box("walnut_mat", (-4.39, Y1 + 0.02, 0.12), (0.64, 0.04, 1.38))   # base
+        model.add_box("walnut_mat", (-4.44, Y1 + 1.56, 0.12), (0.52, 0.03, 1.30))   # repisa interior
+        model.add_cylinder("dark_metal_mat", (-4.36, Y1 + 1.42, -0.53), (-4.36, Y1 + 1.42, 0.77), 0.016, 0.016, segments=10)
+        colliders.append({"min": [-4.72, Y1, -0.58], "max": [-4.16, Y1 + 2.15, 0.82]})
 
         # SETUP PC GAMER (escritorio + monitor ragebait + torre RGB + teclado RGB + silla gamer)
         dx, dz = -1.78, -0.32
@@ -410,14 +455,10 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
                 model.add_box("dark_metal_mat", (dx + lx, Y1 + 0.37, dz + lz), (0.05, 0.74, 0.05))
         # Alfombrilla XL
         model.add_box("dark_metal_mat", (dx - 0.14, Y1 + 0.77, dz + 0.10), (0.86, 0.01, 0.34))
-        # Monitor principal ultrawide con comentarios RAGEBAIT (mirando a +Z)
-        model.add_box("dark_metal_mat", (dx - 0.18, Y1 + 0.82, dz - 0.20), (0.18, 0.12, 0.12))
-        model.add_box("dark_metal_mat", (dx - 0.18, Y1 + 1.08, dz - 0.18), (0.84, 0.48, 0.04))
-        model.add_box("pc_monitor_mat", (dx - 0.18, Y1 + 1.08, dz - 0.156), (0.78, 0.42, 0.008), uv_per_face=True)
-        # Torre PC Gamer con vidrio templado y ventiladores RGB
-        model.add_box("dark_metal_mat", (dx + 0.62, Y1 + 1.01, dz - 0.06), (0.28, 0.50, 0.48))
-        model.add_box("rgb_panel_mat", (dx + 0.476, Y1 + 1.01, dz - 0.06), (0.008, 0.44, 0.42), uv_per_face=True)
-        model.add_box("rgb_panel_mat", (dx + 0.62, Y1 + 1.01, dz + 0.184), (0.24, 0.44, 0.008), uv_per_face=True)
+        # Monitor clásico de oficina 60 Hz ("el monitor de los verdaderos gamers", sin marca)
+        add_office_monitor(model, (dx - 0.18, dz - 0.18), Y1 + 0.765)
+        # Torre PC Gamer panorámica tipo pecera con ventiladores RGB (sin marcas)
+        add_pc_tower(model, (dx + 0.62, dz - 0.06), Y1 + 0.765)
         # Teclado mecánico RGB + mouse gamer
         model.add_box("pc_keyboard_mat", (dx - 0.24, Y1 + 0.782, dz + 0.12), (0.44, 0.022, 0.16), uv_per_face=True)
         model.add_box("dark_metal_mat", (dx + 0.12, Y1 + 0.785, dz + 0.12), (0.07, 0.032, 0.11))
@@ -428,15 +469,10 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         model.add_box("poster_gamer_mat", (dx - 0.18, Y1 + 1.76, -0.71), (0.72, 0.90, 0.02), uv_per_face=True)
         colliders.append({"min": [dx - 0.94, Y1, dz - 0.42], "max": [dx + 0.94, Y1 + 1.35, dz + 0.40]})
 
-        # Silla gamer roja y negra desplazada para no tapar el monitor ni la torre RGB
+        # "Verdadera silla gamer": banquito de plástico moldeado desplazado para no tapar el setup
         cx, cz = dx - 0.38, dz + 0.96
-        model.add_cylinder("dark_metal_mat", (cx, Y1 + 0.08, cz), (cx, Y1 + 0.42, cz), 0.04, 0.04, segments=10)
-        model.add_box("dark_metal_mat", (cx, Y1 + 0.06, cz), (0.56, 0.05, 0.10))
-        model.add_box("dark_metal_mat", (cx, Y1 + 0.06, cz), (0.10, 0.05, 0.56))
-        model.add_box("gamer_red_mat", (cx, Y1 + 0.46, cz), (0.50, 0.09, 0.48))
-        model.add_box("gamer_red_mat", (cx, Y1 + 0.88, cz + 0.22), (0.48, 0.78, 0.10))
-        model.add_box("dark_metal_mat", (cx, Y1 + 0.88, cz + 0.165), (0.28, 0.64, 0.02))
-        colliders.append({"min": [cx - 0.30, Y1, cz - 0.28], "max": [cx + 0.30, Y1 + 1.30, cz + 0.30]})
+        add_plastic_stool(model, (cx, cz), Y1)
+        colliders.append({"min": [cx - 0.22, Y1, cz - 0.22], "max": [cx + 0.22, Y1 + 0.50, cz + 0.22]})
 
     # ==================================================================
     # MOBILIARIO DE LA SALA DE ESTAR (Planta baja, X: -4.8..-0.6)
@@ -507,6 +543,16 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
     model.add_cylinder("dark_metal_mat", (0.80, WALL_H_GF, 3.00), (0.80, 2.34, 3.00), 0.012, 0.012, segments=8)
     model.add_cylinder("lamp_shade_mat", (0.80, 2.24, 3.00), (0.80, 2.38, 3.00), 0.19, 0.06, segments=16)
     model.add_sphere("lamp_glow_mat", (0.80, 2.24, 3.00), (0.055, 0.055, 0.055), rings=8, segments=10)
+
+    # Segundo armario hueco abrible en la entrada (pared sur X: 2.07..3.43, Z: 3.92..4.51)
+    model.add_box("walnut_mat", (2.75, 1.06, 4.49), (1.36, 2.12, 0.04))    # espalda
+    model.add_box("walnut_mat", (2.09, 1.06, 4.215), (0.04, 2.12, 0.59))   # lateral oeste
+    model.add_box("walnut_mat", (3.41, 1.06, 4.215), (0.04, 2.12, 0.59))   # lateral este
+    model.add_box("walnut_mat", (2.75, 2.10, 4.215), (1.36, 0.04, 0.59))   # techo
+    model.add_box("walnut_mat", (2.75, 0.02, 4.215), (1.36, 0.04, 0.59))   # base
+    model.add_box("walnut_mat", (2.75, 1.56, 4.26), (1.28, 0.03, 0.48))    # repisa interior
+    model.add_cylinder("dark_metal_mat", (2.11, 1.42, 4.19), (3.39, 1.42, 4.19), 0.016, 0.016, segments=10)
+    colliders.append({"min": [2.06, 0.0, 4.02], "max": [3.44, 2.15, 4.52]})
 
     # ==================================================================
     # PATIO TRASERO CERCADO (Z: -9.4..-3.4)
@@ -631,6 +677,38 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
             "gaming_pc": {
                 "position": [-1.78, Y1 + 1.08, -0.18],
             },
+            "gaming_chair": {
+                "position": [-2.16, Y1 + 0.44, 0.64],
+                "seat_eye_pos": [-2.16, Y1 + 1.08, 0.64],
+                "yaw_deg": 172.0,
+                "interact_radius": 1.65,
+            },
+            "wardrobes": [
+                {
+                    "id": "bedroom_wardrobe",
+                    "label": "Armario del cuarto",
+                    "position": [-4.08, Y1 + 1.05, 0.12],
+                    "interact_radius": 1.85,
+                    "left_hinge": [-4.08, Y1 + 0.04, -0.53],
+                    "left_closed_yaw_deg": -90.0,
+                    "left_open_yaw_deg": 20.0,
+                    "right_hinge": [-4.08, Y1 + 0.04, 0.77],
+                    "right_closed_yaw_deg": 90.0,
+                    "right_open_yaw_deg": -20.0,
+                },
+                {
+                    "id": "hall_wardrobe",
+                    "label": "Armario de entrada",
+                    "position": [2.75, 1.05, 3.93],
+                    "interact_radius": 1.85,
+                    "left_hinge": [2.10, 0.04, 3.93],
+                    "left_closed_yaw_deg": 0.0,
+                    "left_open_yaw_deg": 108.0,
+                    "right_hinge": [3.40, 0.04, 3.93],
+                    "right_closed_yaw_deg": 180.0,
+                    "right_open_yaw_deg": 72.0,
+                },
+            ],
             "phone_spot": {
                 "asset": "assets/models/phone.glb",
                 "position": [-3.98, Y1 + 0.50, 3.72],

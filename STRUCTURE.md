@@ -36,17 +36,20 @@ Mapa real de carpetas y archivos del repositorio **El Golpe de la Pala**, explic
 │   │   ├── door_bedroom.glb / .obj / .mtl
 │   │   ├── door_front.glb / .obj / .mtl
 │   │   ├── door_patio.glb / .obj / .mtl
+│   │   ├── door_wardrobe.glb / .obj / .mtl # Hoja reutilizable de armario (dormitorio y pasillo)
 │   │   ├── box_closed.glb / .obj / .mtl
 │   │   ├── box_open.glb / .obj / .mtl
 │   │   ├── phone.glb / .obj / .mtl    # Celular azul cobalto 3D (sin marcas comerciales)
-│   │   ├── job_app.glb / .obj / .mtl  # Hoja flotante PNG de Solicitud de Empleo
+│   │   ├── job_app.glb / .obj / .mtl  # Hoja flotante PNG doble cara de Solicitud de Empleo
 │   │   └── spade.glb / .obj / .mtl
-│   ├── textures/                      # 30 texturas PNG procedurales (incl. PC gamer directo, teléfono y solicitud de empleo)
+│   ├── textures/                      # 38 texturas PNG procedurales (incl. setup PC panorámica RGB, banquito plástico, teléfono y empleo)
 │   │   ├── phone_back.png             # Espalda azul metálica sin logo
 │   │   ├── phone_screen.png           # Pantalla con notch de gota y llamada entrante de La Pala
 │   │   ├── job_app.png                # Solicitud de empleo recortada con borde carmesí
 │   │   ├── pc_monitor.png             # Directo 3:33 AM con meme de la pala en el chat
-│   │   └── ...                        # Resto de texturas PBR de la casa, muebles, caja y pala
+│   │   ├── stool_top.png              # Superficie waffle antideslizante del banquito de plástico
+│   │   ├── pc_rgb_fan.png             # Ventilador arcoíris RGB saturado (sin marcas)
+│   │   └── ...                        # Resto de texturas PBR de la casa, muebles, caja, PC y pala
 │   └── ui/
 │       ├── theme.lua                  # Paleta de colores, métricas táctiles y tiempos (Lua 5.5.1)
 │       ├── layout.lua                 # 6 pantallas (title, hud, pause, settings, filters, controls)
@@ -76,9 +79,9 @@ Mapa real de carpetas y archivos del repositorio **El Golpe de la Pala**, explic
 │       ├── lib.rs                     # Entrada android_main, carga GLB/WAV, poll sin bloqueo y bucle Vulkan 1.1
 │       ├── assets/mod.rs              # Carga glTF 2.0 (.glb) y deserializa manifiesto extendido
 │       ├── game/
-│       │   ├── mod.rs                 # Simulación, linterna, teléfono, portazo, apagón, persecución, correr y energía
-│       │   ├── state.rs               # Máquina de estados pura + pruebas unitarias
-│       │   ├── physics.rs             # Colisiones AABB y muestreo de escalera/pisos
+│       │   ├── mod.rs                 # Simulación, linterna, teléfono, portazo, palas, banquito gamer, armarios y máquina de escribir
+│       │   ├── state.rs               # Máquina de estados pura (incl. CaughtByShovels, GamingChair, Wardrobe) + pruebas unitarias
+│       │   ├── physics.rs             # Colisiones AABB, advance_chaser con rodear paredes y muestreo de escalera/pisos
 │       │   └── audio.rs               # Motor WAV multicapa cpal + hound
 │       ├── lua_ui/
 │       │   ├── mod.rs                 # VM Lua 5.5.1 (mlua), parseo de pantallas/etapas y SVGs
@@ -87,11 +90,12 @@ Mapa real de carpetas y archivos del repositorio **El Golpe de la Pala**, explic
 │       └── vulkan/
 │           ├── mod.rs                 # Fachada VulkanEngine
 │           ├── device.rs              # Instancia, swapchain (IDENTITY + FIFO preferente), profundidad y render pass
-│           ├── renderer.rs            # UBO persistente, pase offscreen escalable, cámara zoom, horda de palas, billboard y UI
+│           ├── renderer.rs            # Culling CCW, UBO persistente, dialogue_tex doble buffer, retícula interactiva y armarios
 │           └── font.rs                # Fuente bitmap 5×7 UTF-8 con acentos españoles
 ├── tools/
 │   ├── mesh_lib.py                    # Geometría procedural + exportadores OBJ/MTL y glTF 2.0 binario (.glb)
-│   ├── textures.py                    # Generador PNG sin dependencias externas (30 texturas)
+│   ├── textures.py                    # Generador PNG sin dependencias externas (38 texturas)
+│   ├── build_setup.py                 # Banquito plástico, torre PC panorámica RGB y monitor de oficina 60 Hz (sin marcas)
 │   ├── chat_meme_rgba.bin             # Meme del chat empaquetado para el monitor de la PC gamer
 │   ├── phone_call_rgba.bin            # Imagen estática de llamada entrante de La Pala
 │   ├── job_app_rgba.bin               # Hoja de solicitud de empleo sin logos comerciales
@@ -122,6 +126,6 @@ Mapa real de carpetas y archivos del repositorio **El Golpe de la Pala**, explic
 
 ## Separación de responsabilidades
 - **Rust (`engine/`):** lógica pesada, física, cámara, Vulkan 1.1, entrada multitáctil y audio.
-- **Lua + SVG + `.txt` (`assets/ui/`):** diseño visual, estructura de 5 pantallas, colores, diálogos y flujo narrativo.
+- **Lua + SVG + `.txt` (`assets/ui/`):** diseño visual, estructura de 6 pantallas (`title`, `hud`, `pause`, `settings`, `filters`, `controls`), colores, diálogos y flujo narrativo.
 - **Python + C11 (`tools/`):** creación y validación visual de los modelos 3D antes de subir a compilación Android.
 - **Kotlin mínimo (`android/`):** contenedor `NativeActivity` con corrutinas para barras inmersivas y recorte de cámara.

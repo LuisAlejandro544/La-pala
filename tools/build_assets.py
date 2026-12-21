@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from build_boxes import build_box_closed, build_box_open
-from build_house import build_door, build_house
+from build_house import build_door, build_house, build_wardrobe_door
 from build_phone import build_job_app, build_phone
 from build_spade import build_spade
 from textures import generate_all_textures
@@ -70,6 +70,10 @@ def main() -> None:
     door_patio = build_door(tex, "puerta_patio", width=0.92, height=2.12, dark=True)
     door_patio.export_glb(models_dir, "door_patio")
     door_patio.export_obj(models_dir, "door_patio")
+
+    door_wardrobe = build_wardrobe_door(tex, width=0.65, height=2.04)
+    door_wardrobe.export_glb(models_dir, "door_wardrobe")
+    door_wardrobe.export_obj(models_dir, "door_wardrobe")
 
     print("[6/6] Generando casa completa y manifiesto de escena...")
     house_full, manifest = build_house(tex, include_ceiling=True)

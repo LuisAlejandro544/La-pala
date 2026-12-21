@@ -48,6 +48,10 @@ pub struct GameSimulation {
     pub front_door_yaw_deg: f32,
     pub patio_door_yaw_deg: f32,
     pub switch_states: Vec<bool>,
+    pub wardrobe_open: Vec<bool>,
+    pub wardrobe_anim: Vec<f32>,
+    pub sitting_on_chair: bool,
+    saved_stand_pos: Vec3,
     pub spade_reveal_progress: f32,
     pub spade_zoom_timer: f32,
     pub holding_phone: bool,
@@ -69,6 +73,8 @@ pub struct GameSimulation {
     pub knock_timer: f32,
     pub footstep_timer: f32,
     pub dialogue_timer: f32,
+    pub dialogue_elapsed: f32,
+    dialogue_track_key: String,
     pub custom_dialogue_key: Option<String>,
     pub colliders: Vec<physics::Aabb>,
     pub manifest: Option<SceneManifest>,
@@ -118,6 +124,10 @@ impl GameSimulation {
             front_door_yaw_deg: 0.0,
             patio_door_yaw_deg: 0.0,
             switch_states: Vec::new(),
+            wardrobe_open: Vec::new(),
+            wardrobe_anim: Vec::new(),
+            sitting_on_chair: false,
+            saved_stand_pos: Vec3::new(-2.55, 3.0, 2.25),
             spade_reveal_progress: 0.0,
             spade_zoom_timer: 0.0,
             holding_phone: false,
@@ -139,6 +149,8 @@ impl GameSimulation {
             knock_timer: 0.5,
             footstep_timer: 0.0,
             dialogue_timer: 7.0,
+            dialogue_elapsed: 0.0,
+            dialogue_track_key: String::new(),
             custom_dialogue_key: None,
             colliders: Vec::new(),
             manifest: None,
@@ -177,8 +189,27 @@ impl GameSimulation {
             self.patio_door_yaw_deg = patio.closed_yaw_deg;
         }
         self.switch_states = manifest.switches.iter().map(|s| s.default_on).collect();
+        self.wardrobe_open = vec![false; manifest.props.wardrobes.len()];
+        self.wardrobe_anim = vec![0.0; manifest.props.wardrobes.len()];
+        self.sitting_on_chair = false;
+        self.saved_stand_pos = self.player_pos;
         self.colliders = manifest.colliders.clone();
         self.manifest = Some(manifest);
+    }
+
+    pub fn chair_eye_pos(&self) -> Vec3 {
+        self.manifest
+            .as_ref()
+            .and_then(|m| m.props.gaming_chair.as_ref())
+            .map(|c| Vec3::from_array(c.seat_eye_pos))
+            .unwrap_or(state::GAMING_CHAIR_EYE_POS)
+    }
+
+    fn set_dialogue(&mut self, custom_key: Option<&str>, duration: f32) {
+        self.custom_dialogue_key = custom_key.map(|s| s.to_string());
+        self.dialogue_timer = duration;
+        self.dialogue_elapsed = 0.0;
+        self.dialogue_track_key.clear();
     }
 
     pub fn restart(&mut self) {
@@ -193,6 +224,8 @@ impl GameSimulation {
                 self.patio_door_yaw_deg = p.closed_yaw_deg;
             }
             self.switch_states = m.switches.iter().map(|s| s.default_on).collect();
+            self.wardrobe_open = vec![false; m.props.wardrobes.len()];
+            self.wardrobe_anim = vec![0.0; m.props.wardrobes.len()];
         } else {
             self.player_pos = Vec3::new(-2.55, 3.0, 2.25);
             self.player_yaw_deg = 122.0;
@@ -201,7 +234,11 @@ impl GameSimulation {
             self.front_door_yaw_deg = 0.0;
             self.patio_door_yaw_deg = 0.0;
             self.switch_states.iter_mut().for_each(|v| *v = false);
+            self.wardrobe_open.iter_mut().for_each(|v| *v = false);
+            self.wardrobe_anim.iter_mut().for_each(|v| *v = 0.0);
         }
+        self.sitting_on_chair = false;
+        self.saved_stand_pos = self.player_pos;
         self.bedroom_door_open = false;
         self.front_door_open = false;
         self.patio_door_open = false;
@@ -231,8 +268,7 @@ impl GameSimulation {
         self.camera_fov_boost = 0.0;
         self.backstep_timer = 0.0;
         self.knock_timer = 0.35;
-        self.dialogue_timer = 7.0;
-        self.custom_dialogue_key = None;
+        self.set_dialogue(None, 7.0);
         self.move_input = Vec2::ZERO;
         self.joystick_offset = Vec2::ZERO;
         self.joy_pointer = None;
@@ -258,7 +294,10 @@ impl GameSimulation {
     }
 
     pub fn is_visible(&self, cond: Option<&str>) -> bool {
-        let is_ending = matches!(self.story.stage, StoryStage::CaughtByJob | StoryStage::Escaped);
+        let is_ending = matches!(
+            self.story.stage,
+            StoryStage::CaughtByJob | StoryStage::CaughtByShovels | StoryStage::Escaped
+        );
         match cond {
             None => true,
             Some("can_interact") => {
@@ -272,6 +311,7 @@ impl GameSimulation {
             Some("flashlight_available") => self.flashlight_available && !is_ending,
             Some("can_run") => {
                 !is_ending
+                    && !self.sitting_on_chair
                     && !matches!(
                         self.story.stage,
                         StoryStage::DoorCloseCutscene | StoryStage::HangUpCall | StoryStage::SpadeShock
@@ -293,8 +333,7 @@ impl GameSimulation {
         match action {
             "start_game" => {
                 if self.story.stage == StoryStage::WakeUpKnock && !self.bedroom_door_open {
-                    self.dialogue_timer = 7.0;
-                    self.custom_dialogue_key = None;
+                    self.set_dialogue(None, 7.0);
                     self.knock_timer = 0.20;
                 }
                 self.screen = ScreenId::Hud;
@@ -354,8 +393,7 @@ impl GameSimulation {
             "toggle_flashlight" => {
                 if !self.flashlight_available {
                     self.flashlight_on = false;
-                    self.custom_dialogue_key = Some("dlg_no_flashlight".to_string());
-                    self.dialogue_timer = 2.6;
+                    self.set_dialogue(Some("dlg_no_flashlight"), 4.2);
                     return;
                 }
                 self.flashlight_on = !self.flashlight_on;
@@ -432,6 +470,13 @@ impl GameSimulation {
         self.patio_door_yaw_deg +=
             ((if self.patio_door_open { patio_open } else { patio_closed }) - self.patio_door_yaw_deg) * lerp_t;
 
+        // Animación suave de las puertas de los armarios
+        let ward_lerp = (dt * 4.5).min(1.0);
+        for (i, anim) in self.wardrobe_anim.iter_mut().enumerate() {
+            let target = if self.wardrobe_open.get(i).copied().unwrap_or(false) { 1.0 } else { 0.0 };
+            *anim += (target - *anim) * ward_lerp;
+        }
+
         if self.story.spade_revealed {
             self.spade_reveal_progress = (self.spade_reveal_progress + dt * 2.4).min(1.0);
         }
@@ -440,17 +485,33 @@ impl GameSimulation {
             return emitted;
         }
 
-        if matches!(self.story.stage, StoryStage::CaughtByJob | StoryStage::Escaped) {
+        if matches!(
+            self.story.stage,
+            StoryStage::CaughtByJob | StoryStage::CaughtByShovels | StoryStage::Escaped
+        ) {
             self.running = false;
             self.active_prompt = None;
             return emitted;
         }
 
         if self.dialogue_timer > 0.0 {
+            let key = self
+                .custom_dialogue_key
+                .clone()
+                .unwrap_or_else(|| format!("stage:{:?}", self.story.stage));
+            if key != self.dialogue_track_key {
+                self.dialogue_elapsed = 0.0;
+                self.dialogue_track_key = key;
+            } else {
+                self.dialogue_elapsed += dt;
+            }
             self.dialogue_timer = (self.dialogue_timer - dt).max(0.0);
             if self.dialogue_timer == 0.0 {
                 self.custom_dialogue_key = None;
+                self.dialogue_track_key.clear();
             }
+        } else {
+            self.dialogue_track_key.clear();
         }
 
         // Golpes reales en la puerta principal con atenuación por distancia (se oyen lejos arriba y fuertes abajo)
@@ -515,23 +576,40 @@ impl GameSimulation {
                 self.flashlight_on = false;
                 self.flashlight_available = false;
                 self.phone_ring_timer = 0.25;
-                self.dialogue_timer = 8.0;
-                self.custom_dialogue_key = None;
+                self.set_dialogue(None, 8.5);
                 emitted.push(ev);
             }
             self.active_prompt = None;
             return emitted;
         }
 
-        // Avance siniestro de las palas afuera al recordar la puerta abierta
+        // Avance siniestro de las palas afuera: si no cierras la puerta principal a tiempo, entran y pierdes
         if self.story.stage == StoryStage::CloseFrontDoor {
             let door_pos = self
                 .manifest
                 .as_ref()
                 .map(|m| Vec3::from_array(m.doors.front.hinge))
                 .unwrap_or(state::FRONT_DOOR_POS);
-            let near_boost = if self.player_pos.distance(door_pos) < 5.0 { 0.22 } else { 0.07 };
-            self.shovel_approach_progress = (self.shovel_approach_progress + dt * near_boost).min(0.86);
+            let rate = if self.player_pos.distance(door_pos) < 4.5 { 0.11 } else { 0.045 };
+            self.shovel_approach_progress = (self.shovel_approach_progress + dt * rate).min(1.0);
+            if self.shovel_approach_progress >= 1.0 {
+                self.sitting_on_chair = false;
+                self.running = false;
+                self.run_held = false;
+                self.run_pointer = None;
+                self.scare_flash = 1.0;
+                if self.audio_enabled {
+                    if let Some(a) = &self.audio {
+                        a.play_spade_scream();
+                    }
+                }
+                let ev = StoryEvent::CaughtByShovels;
+                self.story.apply_event(ev);
+                self.set_dialogue(None, 8.0);
+                self.active_prompt = None;
+                emitted.push(ev);
+                return emitted;
+            }
         }
 
         // Cinemática de portazo ante las palas -> apagón total + persecución de la solicitud de empleo
@@ -559,8 +637,7 @@ impl GameSimulation {
                 }
                 let ev = StoryEvent::DoorCutsceneFinished;
                 self.story.apply_event(ev);
-                self.dialogue_timer = 8.0;
-                self.custom_dialogue_key = None;
+                self.set_dialogue(None, 8.0);
                 emitted.push(ev);
             }
             return emitted;
@@ -573,14 +650,21 @@ impl GameSimulation {
             return emitted;
         }
 
-        // Movimiento manual del jugador + correr + energía/stamina + escalera / altura de piso
+        // Movimiento manual del jugador (bloqueado mientras está sentado en la silla gamer)
         let yaw_rad = self.player_yaw_deg.to_radians();
         let forward = Vec3::new(yaw_rad.sin(), 0.0, yaw_rad.cos());
         let right = Vec3::new(-yaw_rad.cos(), 0.0, yaw_rad.sin());
         let wish = forward * self.move_input.y + right * self.move_input.x;
-        let is_moving = wish.length_squared() > 0.001;
+        let is_moving = !self.sitting_on_chair && wish.length_squared() > 0.001;
 
-        if self.run_held && is_moving && !self.exhausted {
+        if self.sitting_on_chair {
+            self.running = false;
+            self.stamina = (self.stamina + dt * 0.22).min(1.0);
+            if self.exhausted && self.stamina >= 0.25 {
+                self.exhausted = false;
+            }
+            self.footstep_timer = 0.12;
+        } else if self.run_held && is_moving && !self.exhausted {
             self.running = true;
             self.stamina = (self.stamina - dt * 0.28).max(0.0);
             if self.stamina <= 0.001 {
@@ -622,29 +706,35 @@ impl GameSimulation {
                     self.footstep_timer = if self.running { 0.27 } else { 0.46 };
                 }
             }
-        } else {
+        } else if !self.sitting_on_chair {
             self.footstep_timer = 0.12;
         }
 
-        // Persecución del PNG flotante de la solicitud de empleo durante EscapeWindow
+        // Persecución de la solicitud de empleo respetando colisiones y rodeando paredes
         if self.story.stage == StoryStage::EscapeWindow && self.job_active {
-            let to_player = Vec3::new(
-                self.player_pos.x - self.job_pos.x,
-                0.0,
-                self.player_pos.z - self.job_pos.z,
+            let surfaces = self
+                .manifest
+                .as_ref()
+                .map(|m| m.walk_surfaces.as_slice())
+                .unwrap_or(&[]);
+            self.job_pos = physics::advance_chaser(
+                self.job_pos,
+                self.player_pos,
+                2.65,
+                dt,
+                0.28,
+                &self.colliders,
+                surfaces,
             );
-            let horiz_dist = to_player.length();
-            if horiz_dist > 0.05 {
-                let chase_speed = 2.65;
-                let dir = to_player / horiz_dist;
-                self.job_pos.x += dir.x * chase_speed * dt;
-                self.job_pos.z += dir.z * chase_speed * dt;
-            }
-            // Flota suavemente hacia el piso del jugador (puede perseguir arriba y abajo)
-            self.job_pos.y += (self.player_pos.y - self.job_pos.y) * (dt * 1.15).min(1.0);
+            let horiz_dist = Vec2::new(
+                self.player_pos.x - self.job_pos.x,
+                self.player_pos.z - self.job_pos.z,
+            )
+            .length();
 
             if horiz_dist < 0.85 && (self.job_pos.y - self.player_pos.y).abs() < 1.15 {
                 self.job_active = false;
+                self.sitting_on_chair = false;
                 self.running = false;
                 self.run_held = false;
                 self.run_pointer = None;
@@ -656,8 +746,7 @@ impl GameSimulation {
                 }
                 let ev = StoryEvent::CaughtByJob;
                 self.story.apply_event(ev);
-                self.dialogue_timer = 8.0;
-                self.custom_dialogue_key = None;
+                self.set_dialogue(None, 8.0);
                 emitted.push(ev);
                 self.active_prompt = None;
                 return emitted;
@@ -669,18 +758,49 @@ impl GameSimulation {
     }
 
     fn compute_nearest_interaction(&self) -> Option<InteractTarget> {
+        if self.story.stage == StoryStage::HangUpCall {
+            return Some(InteractTarget::HangUpPhone);
+        }
+        if self.sitting_on_chair {
+            return Some(InteractTarget::GamingChair);
+        }
+
         let p = self.player_pos + Vec3::Y * 0.9;
+        let eye = self.player_pos + Vec3::Y * self.eye_height;
+        let yaw = self.player_yaw_deg.to_radians();
+        let pitch = self.player_pitch_deg.to_radians();
+        let cam_forward = Vec3::new(
+            yaw.sin() * pitch.cos(),
+            pitch.sin(),
+            yaw.cos() * pitch.cos(),
+        );
+
         let mut best: Option<(f32, InteractTarget)> = None;
-        let mut consider = |dist_sq: f32, max_r: f32, target: InteractTarget| {
-            if dist_sq <= max_r * max_r {
-                if best.map(|(bd, _)| dist_sq < bd).unwrap_or(true) {
-                    best = Some((dist_sq, target));
-                }
+        let mut consider = |target_pos: Vec3, max_r: f32, bonus: f32, target: InteractTarget| {
+            let dist_sq = state::StoryState::dist3_sq(p, target_pos);
+            if dist_sq > max_r * max_r {
+                return;
+            }
+            let to_t = (target_pos - eye).normalize_or_zero();
+            let dot = cam_forward.dot(to_t);
+            // Exige apuntar hacia el objeto salvo que esté prácticamente encima del jugador
+            if dot < 0.22 && dist_sq > 1.35 * 1.35 {
+                return;
+            }
+            let score = dist_sq + (1.0 - dot.clamp(-1.0, 1.0)) * 2.1 - bonus;
+            if best.map(|(bs, _)| score < bs).unwrap_or(true) {
+                best = Some((score, target));
             }
         };
 
-        let (bed_pos, front_pos, patio_pos, box_pos, island_pos, pc_pos) =
+        let (bed_pos, front_pos, patio_pos, box_pos, island_pos, pc_pos, chair_pos, chair_r) =
             if let Some(m) = &self.manifest {
+                let (cpos, cr) = m
+                    .props
+                    .gaming_chair
+                    .as_ref()
+                    .map(|c| (Vec3::from_array(c.position), c.interact_radius))
+                    .unwrap_or((state::GAMING_CHAIR_POS, 1.65));
                 (
                     Vec3::from_array(m.doors.bedroom.hinge) + Vec3::new(0.0, 1.0, 0.46),
                     Vec3::from_array(m.doors.front.hinge) + Vec3::new(0.46, 1.0, 0.0),
@@ -696,6 +816,8 @@ impl GameSimulation {
                         .as_ref()
                         .map(|pc| Vec3::from_array(pc.position))
                         .unwrap_or(state::GAMING_PC_POS + Vec3::Y),
+                    cpos,
+                    cr,
                 )
             } else {
                 (
@@ -705,25 +827,27 @@ impl GameSimulation {
                     state::PORCH_BOX_POS + Vec3::Y * 0.35,
                     state::KITCHEN_ISLAND_POS + Vec3::Y * 0.88,
                     state::GAMING_PC_POS + Vec3::Y,
+                    state::GAMING_CHAIR_POS,
+                    1.65,
                 )
             };
 
         // Prioridad: objetivo de historia cercano
         match self.story.stage {
             StoryStage::WakeUpKnock if !self.bedroom_door_open => {
-                consider(state::StoryState::dist3_sq(p, bed_pos) - 0.15, 2.05, InteractTarget::BedroomDoor);
+                consider(bed_pos, 2.05, 0.25, InteractTarget::BedroomDoor);
             }
             StoryStage::OpenFrontDoor if !self.front_door_open => {
-                consider(state::StoryState::dist3_sq(p, front_pos) - 0.15, 2.15, InteractTarget::FrontDoor);
+                consider(front_pos, 2.15, 0.25, InteractTarget::FrontDoor);
             }
             StoryStage::PickupBox => {
-                consider(state::StoryState::dist3_sq(p, box_pos) - 0.20, 2.10, InteractTarget::PorchBox);
+                consider(box_pos, 2.10, 0.30, InteractTarget::PorchBox);
             }
             StoryStage::GoToKitchen => {
-                consider(state::StoryState::dist3_sq(p, island_pos) - 0.20, 2.25, InteractTarget::KitchenIslandDrop);
+                consider(island_pos, 2.25, 0.30, InteractTarget::KitchenIslandDrop);
             }
             StoryStage::OpenBoxReveal => {
-                consider(state::StoryState::dist3_sq(p, island_pos) - 0.20, 2.25, InteractTarget::KitchenBoxOpen);
+                consider(island_pos, 2.25, 0.30, InteractTarget::KitchenBoxOpen);
             }
             StoryStage::PhoneRinging => {
                 let (phone_pos, phone_r) = self
@@ -732,73 +856,54 @@ impl GameSimulation {
                     .and_then(|m| m.props.phone_spot.as_ref())
                     .map(|ps| (Vec3::from_array(ps.position), ps.interact_radius))
                     .unwrap_or((state::PHONE_SPOT_POS, 2.05));
-                consider(state::StoryState::dist3_sq(p, phone_pos) - 0.35, phone_r + 0.35, InteractTarget::BedroomPhone);
-            }
-            StoryStage::HangUpCall => {
-                return Some(InteractTarget::HangUpPhone);
+                consider(phone_pos, phone_r + 0.35, 0.45, InteractTarget::BedroomPhone);
             }
             StoryStage::CloseFrontDoor => {
-                consider(state::StoryState::dist3_sq(p, front_pos) - 0.35, 2.40, InteractTarget::FrontDoor);
+                consider(front_pos, 2.45, 0.45, InteractTarget::FrontDoor);
             }
             StoryStage::EscapeWindow => {
                 if let Some(m) = &self.manifest {
                     if !m.props.escape_windows.is_empty() {
                         for (idx, win) in m.props.escape_windows.iter().enumerate() {
                             let wp = Vec3::from_array(win.position);
-                            consider(
-                                state::StoryState::dist3_sq(p, wp) - 0.35,
-                                win.radius + 0.25,
-                                InteractTarget::EscapeWindow(idx),
-                            );
+                            consider(wp, win.radius + 0.25, 0.45, InteractTarget::EscapeWindow(idx));
                         }
                     } else {
-                        consider(
-                            state::StoryState::dist3_sq(p, Vec3::new(-4.35, 1.25, 0.65)) - 0.35,
-                            2.25,
-                            InteractTarget::EscapeWindow(0),
-                        );
-                        consider(
-                            state::StoryState::dist3_sq(p, Vec3::new(-4.35, 4.25, 1.65)) - 0.35,
-                            2.25,
-                            InteractTarget::EscapeWindow(1),
-                        );
+                        consider(Vec3::new(-4.35, 1.25, 0.65), 2.25, 0.45, InteractTarget::EscapeWindow(0));
+                        consider(Vec3::new(-4.35, 4.25, 1.65), 2.25, 0.45, InteractTarget::EscapeWindow(1));
                     }
                 } else {
-                    consider(
-                        state::StoryState::dist3_sq(p, Vec3::new(-4.35, 1.25, 0.65)) - 0.35,
-                        2.25,
-                        InteractTarget::EscapeWindow(0),
-                    );
-                    consider(
-                        state::StoryState::dist3_sq(p, Vec3::new(-4.35, 4.25, 1.65)) - 0.35,
-                        2.25,
-                        InteractTarget::EscapeWindow(1),
-                    );
+                    consider(Vec3::new(-4.35, 1.25, 0.65), 2.25, 0.45, InteractTarget::EscapeWindow(0));
+                    consider(Vec3::new(-4.35, 4.25, 1.65), 2.25, 0.45, InteractTarget::EscapeWindow(1));
                 }
             }
             StoryStage::FreeRoam => {
-                consider(state::StoryState::dist3_sq(p, bed_pos), 1.95, InteractTarget::BedroomDoor);
-                consider(state::StoryState::dist3_sq(p, front_pos), 2.00, InteractTarget::FrontDoor);
-                consider(state::StoryState::dist3_sq(p, island_pos), 1.95, InteractTarget::InspectSpade);
+                consider(bed_pos, 1.95, 0.0, InteractTarget::BedroomDoor);
+                consider(front_pos, 2.00, 0.0, InteractTarget::FrontDoor);
+                consider(island_pos, 1.95, 0.0, InteractTarget::InspectSpade);
             }
             _ => {}
         }
 
         // Puerta al patio trasero disponible siempre al acercarse
-        consider(state::StoryState::dist3_sq(p, patio_pos), 2.00, InteractTarget::PatioDoor);
+        consider(patio_pos, 2.00, 0.0, InteractTarget::PatioDoor);
 
-        // PC gamer con comentarios ragebait
-        consider(state::StoryState::dist3_sq(p, pc_pos), 1.65, InteractTarget::InspectPc);
+        // PC gamer con comentarios ragebait y silla gamer sentable
+        consider(pc_pos, 1.75, 0.05, InteractTarget::InspectPc);
+        if !self.story.carrying_box {
+            consider(chair_pos, chair_r, 0.08, InteractTarget::GamingChair);
+        }
 
-        // Interruptores de luz disponibles en TODO momento (casa oscura a las 3:33 AM!)
+        // Armarios abribles (arriba y abajo)
         if let Some(m) = &self.manifest {
+            for (idx, ward) in m.props.wardrobes.iter().enumerate() {
+                let wpos = Vec3::from_array(ward.position);
+                consider(wpos, ward.interact_radius, 0.05, InteractTarget::Wardrobe(idx));
+            }
+            // Interruptores de luz disponibles en TODO momento (casa oscura a las 3:33 AM)
             for (idx, sw) in m.switches.iter().enumerate() {
                 let spos = Vec3::from_array(sw.pos);
-                consider(
-                    state::StoryState::dist3_sq(p, spos) - 0.08,
-                    sw.radius,
-                    InteractTarget::LightSwitch(idx),
-                );
+                consider(spos, sw.radius, 0.12, InteractTarget::LightSwitch(idx));
             }
         }
 
@@ -808,10 +913,52 @@ impl GameSimulation {
     pub fn trigger_interact(&mut self) -> Option<StoryEvent> {
         let target = self.active_prompt?;
         match target {
+            InteractTarget::GamingChair => {
+                if self.sitting_on_chair {
+                    self.sitting_on_chair = false;
+                    self.player_pos = self.saved_stand_pos;
+                    self.set_dialogue(Some("dlg_stand_chair"), 3.2);
+                } else {
+                    self.saved_stand_pos = self.player_pos;
+                    let (seat_eye, yaw) = self
+                        .manifest
+                        .as_ref()
+                        .and_then(|m| m.props.gaming_chair.as_ref())
+                        .map(|c| (Vec3::from_array(c.seat_eye_pos), c.yaw_deg))
+                        .unwrap_or((state::GAMING_CHAIR_EYE_POS, 172.0));
+                    self.player_pos.x = seat_eye.x;
+                    self.player_pos.z = seat_eye.z;
+                    self.player_yaw_deg = yaw;
+                    self.player_pitch_deg = -4.0;
+                    self.sitting_on_chair = true;
+                    self.move_input = Vec2::ZERO;
+                    self.joystick_offset = Vec2::ZERO;
+                    self.joy_pointer = None;
+                    self.running = false;
+                    self.run_held = false;
+                    self.run_pointer = None;
+                    self.set_dialogue(Some("dlg_sit_chair"), 5.5);
+                }
+                return None;
+            }
+            InteractTarget::Wardrobe(idx) => {
+                if let Some(open) = self.wardrobe_open.get_mut(idx) {
+                    *open = !*open;
+                    self.set_dialogue(
+                        Some(if *open { "dlg_wardrobe_open" } else { "dlg_wardrobe_close" }),
+                        3.5,
+                    );
+                    if self.audio_enabled {
+                        if let Some(a) = &self.audio {
+                            a.play_door_creak();
+                        }
+                    }
+                }
+                return None;
+            }
             InteractTarget::LightSwitch(idx) => {
                 if self.power_out {
-                    self.custom_dialogue_key = Some("dlg_power_out".to_string());
-                    self.dialogue_timer = 2.8;
+                    self.set_dialogue(Some("dlg_power_out"), 3.0);
                     if self.audio_enabled {
                         if let Some(a) = &self.audio {
                             a.play_light_switch();
@@ -821,10 +968,10 @@ impl GameSimulation {
                 }
                 if let Some(st) = self.switch_states.get_mut(idx) {
                     *st = !*st;
-                    self.custom_dialogue_key = Some(
-                        if *st { "dlg_light_on" } else { "dlg_light_off" }.to_string(),
+                    self.set_dialogue(
+                        Some(if *st { "dlg_light_on" } else { "dlg_light_off" }),
+                        2.8,
                     );
-                    self.dialogue_timer = 2.6;
                     if self.audio_enabled {
                         if let Some(a) = &self.audio {
                             a.play_light_switch();
@@ -835,8 +982,7 @@ impl GameSimulation {
             }
             InteractTarget::PatioDoor => {
                 self.patio_door_open = !self.patio_door_open;
-                self.custom_dialogue_key = Some("dlg_door_toggle".to_string());
-                self.dialogue_timer = 2.8;
+                self.set_dialogue(Some("dlg_door_toggle"), 2.8);
                 if self.audio_enabled {
                     if let Some(a) = &self.audio {
                         a.play_door_creak();
@@ -845,13 +991,11 @@ impl GameSimulation {
                 return None;
             }
             InteractTarget::InspectPc => {
-                self.custom_dialogue_key = Some("dlg_pc_bait".to_string());
-                self.dialogue_timer = 4.2;
+                self.set_dialogue(Some("dlg_pc_bait"), 4.8);
                 return None;
             }
             InteractTarget::InspectSpade => {
-                self.custom_dialogue_key = Some("dlg_spade_again".to_string());
-                self.dialogue_timer = 3.8;
+                self.set_dialogue(Some("dlg_spade_again"), 3.8);
                 return None;
             }
             InteractTarget::BedroomDoor => {
@@ -871,8 +1015,7 @@ impl GameSimulation {
                     }
                 }
                 if self.story.apply_event(StoryEvent::BedroomDoorOpened) {
-                    self.custom_dialogue_key = None;
-                    self.dialogue_timer = 6.0;
+                    self.set_dialogue(None, 6.0);
                     return Some(StoryEvent::BedroomDoorOpened);
                 }
                 return None;
@@ -889,8 +1032,7 @@ impl GameSimulation {
                         }
                     }
                     if self.story.apply_event(StoryEvent::FrontDoorSlamStarted) {
-                        self.custom_dialogue_key = None;
-                        self.dialogue_timer = 3.0;
+                        self.set_dialogue(None, 3.5);
                         return Some(StoryEvent::FrontDoorSlamStarted);
                     }
                     return None;
@@ -911,29 +1053,27 @@ impl GameSimulation {
                     }
                 }
                 if self.story.apply_event(StoryEvent::FrontDoorOpened) {
-                    self.custom_dialogue_key = None;
-                    self.dialogue_timer = 6.0;
+                    self.set_dialogue(None, 6.0);
                     return Some(StoryEvent::FrontDoorOpened);
                 }
                 return None;
             }
             InteractTarget::PorchBox => {
                 if self.story.apply_event(StoryEvent::BoxPickedUp) {
-                    self.custom_dialogue_key = None;
-                    self.dialogue_timer = 6.0;
+                    self.set_dialogue(None, 6.0);
                     return Some(StoryEvent::BoxPickedUp);
                 }
                 return None;
             }
             InteractTarget::KitchenIslandDrop => {
                 if self.story.apply_event(StoryEvent::BoxPlacedKitchen) {
-                    self.custom_dialogue_key = None;
-                    self.dialogue_timer = 4.5;
+                    self.set_dialogue(None, 4.5);
                     return Some(StoryEvent::BoxPlacedKitchen);
                 }
                 return None;
             }
             InteractTarget::KitchenBoxOpen => {
+                self.sitting_on_chair = false;
                 let island = self
                     .manifest
                     .as_ref()
@@ -955,13 +1095,13 @@ impl GameSimulation {
                     }
                 }
                 if self.story.apply_event(StoryEvent::BoxOpened) {
-                    self.custom_dialogue_key = None;
-                    self.dialogue_timer = 6.0;
+                    self.set_dialogue(None, 6.0);
                     return Some(StoryEvent::BoxOpened);
                 }
                 return None;
             }
             InteractTarget::BedroomPhone => {
+                self.sitting_on_chair = false;
                 self.holding_phone = true;
                 self.call_active = true;
                 self.flashlight_on = false;
@@ -973,8 +1113,7 @@ impl GameSimulation {
                 self.run_held = false;
                 self.run_pointer = None;
                 if self.story.apply_event(StoryEvent::PhonePickedUp) {
-                    self.custom_dialogue_key = None;
-                    self.dialogue_timer = 7.0;
+                    self.set_dialogue(None, 7.0);
                     return Some(StoryEvent::PhonePickedUp);
                 }
                 return None;
@@ -990,13 +1129,13 @@ impl GameSimulation {
                     }
                 }
                 if self.story.apply_event(StoryEvent::CallHungUp) {
-                    self.custom_dialogue_key = None;
-                    self.dialogue_timer = 7.0;
+                    self.set_dialogue(None, 7.0);
                     return Some(StoryEvent::CallHungUp);
                 }
                 return None;
             }
             InteractTarget::EscapeWindow(idx) => {
+                self.sitting_on_chair = false;
                 self.window_open = Some(idx);
                 self.job_active = false;
                 self.running = false;
@@ -1008,8 +1147,7 @@ impl GameSimulation {
                     }
                 }
                 if self.story.apply_event(StoryEvent::WindowEscaped) {
-                    self.custom_dialogue_key = None;
-                    self.dialogue_timer = 8.0;
+                    self.set_dialogue(None, 8.0);
                     return Some(StoryEvent::WindowEscaped);
                 }
                 return None;

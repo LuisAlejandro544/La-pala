@@ -13,14 +13,14 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 - **Marcas:** cero nombres, logos o etiquetas comerciales protegidas por derechos de autor.
 
 ## Historia implementada
-1. Despiertas a las **3:33 AM** en el dormitorio gamer (con monitor de directo en vivo y meme de la pala en el chat) escuchando golpes en la puerta principal (*toc, toc, toc* con atenuación 3D).
-2. Abres la puerta del dormitorio, bajas las escaleras y abres la puerta principal: no hay nadie, solo una caja cerrada en el felpudo.
+1. Despiertas a las **3:33 AM** en el dormitorio gamer (con PC panorámica RGB, **monitor grueso de oficina a 60 Hz**, **banquito de plástico «verdadera silla gamer» en el que puedes sentarte** y armarios abribles) escuchando golpes en la puerta principal (*toc, toc, toc* con atenuación 3D).
+2. Abres la puerta del dormitorio, bajas las escaleras (optimizadas sin solapamientos ni parpadeo de textura) y abres la puerta principal: no hay nadie, solo una caja cerrada en el felpudo.
 3. Recoges la caja (**olvidando cerrar la puerta principal**) y la llevas hasta la isla de la cocina.
 4. Abres la caja: **¡es una pala!** Zoom dramático de cámara (~2,4 s), grito, flash y retroceso automático del susto.
-5. **Tu celular 3D azul suena bajo la almohada del dormitorio** y **te quedas sin linterna** (celular apagado, a oscuras).
+5. **Tu celular 3D azul suena bajo la almohada del dormitorio** y se te **daña la linterna** (*«¡no debí comprarla en Temu!»*).
 6. Al encontrarlo ves la **llamada entrante estática de «La Pala»**; la cuelgas y recuerdas que dejaste la puerta principal abierta.
-7. Al volver a cerrarla ves **4 palas acercándose por el jardín**, se dispara la animación de portazo... **¡y se va la luz en toda la casa!**
-8. Una **hoja PNG de Solicitud de Empleo** se mete por la ventana de la sala y te persigue. Usa el botón **`CORRER`** (con barra de energía) para abrir una ventana y escapar antes de que te atrape.
+7. Al volver a cerrarla ves **4 palas acercándose por el jardín**: si **no cierras la puerta a tiempo** (o te quedas parado enfrente), **las palas entran a la casa y pierdes** (*¡¡AGARRASTE LA PALA!!*). Si alcanzas a cerrarla, se dispara la animación de portazo... **¡y se va la luz en toda la casa!**
+8. Una **hoja PNG de Solicitud de Empleo** se mete por la ventana de la sala y te persigue **respetando paredes y rodeando muebles**. Usa el botón **`CORRER`** (con barra de energía) para abrir una ventana y escapar antes de que te atrape.
 
 ## Tecnologías y versiones objetivo
 | Componente | Versión | Rol |
@@ -36,7 +36,7 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 | Gradle / `gradlew` | `9.9.4` | Empaquetado Android |
 | Android Gradle Plugin | `9.5.0` | Kotlin integrado nativamente (`jvmToolchain(17)`) |
 | Android NDK | `28.0.13004108` | Compilación `aarch64-linux-android` y `glslc --target-env=vulkan1.1` |
-| Python | `3.11+` (stdlib) | Generación procedural 3D, 30 texturas PBR, capturas de consola y tests |
+| Python | `3.11+` (stdlib) | Generación procedural 3D, 38 texturas PBR, capturas de consola y tests |
 
 ## Instalación y pruebas rápidas (modelos y assets)
 ```bash
@@ -58,11 +58,11 @@ python3 -m unittest tools/test_assets.py -v
 ## Pantallas del juego
 La interfaz está separada en **6 pantallas declarativas** definidas en `assets/ui/layout.lua`:
 - **Inicio (`title`):** logo de cartón y acero, subtítulo, `JUGAR`, `AJUSTES` y `CONTROLES` sobre el cuarto gamer a las 3:33 AM.
-- **Juego (`hud`):** objetivo con icono dinámico, barra de energía (`stamina`), botón exclusivo de linterna (`btn_flash`, oculto tras el susto de la pala), botón mantener para correr (`btn_run`), pausa, retícula, joystick virtual izquierdo, cámara derecha, botón contextual `USAR` / `COLGAR`, subtítulos y panel de final (`¡CONTRATADO!` / `¡ESCAPASTE!`) con reinicio.
+- **Juego (`hud`):** objetivo con icono dinámico, barra de energía (`stamina`), botón exclusivo de linterna (`btn_flash`, bloqueado tras el susto de la pala), botón mantener para correr (`btn_run`), pausa, **retícula reactiva** (se colorea en ámbar/rojo al apuntar a un objeto interactuable y muestra su nombre debajo), joystick virtual izquierdo, cámara derecha, botón contextual `USAR` / `COLGAR`, **subtítulos con efecto máquina de escribir** (letra por letra) y panel con **3 finales** (`¡¡CONTRATADO!!` / `¡¡AGARRASTE LA PALA!!` / `¡ESCAPASTE!`) con reinicio.
 - **Pausa (`pause`):** continuar, ajustes, reiniciar o volver al inicio.
 - **Ajustes (`settings`):** audio, sensibilidad de cámara, calidad gráfica (`PATATA`..`MAX`), acceso a filtros Vulkan y detalles técnicos.
 - **Filtros (`filters`):** filtro fijo *Terror 3:33* más extras activables (VHS, Bloom, Visión Nocturna, Contraste cine).
-- **Controles (`controls`):** guía rápida de movimiento, cámara, uso, linterna y carrera.
+- **Controles (`controls`):** guía rápida de movimiento, cámara, uso, linterna y carrera (`row_run`).
 
 ## Documentación del proyecto
 | Archivo | Propósito |

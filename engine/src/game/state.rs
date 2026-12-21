@@ -113,6 +113,7 @@ pub enum StoryStage {
     CloseFrontDoor,
     DoorCloseCutscene,
     EscapeWindow,
+    CaughtByShovels,
     CaughtByJob,
     Escaped,
     FreeRoam,
@@ -129,6 +130,7 @@ pub enum StoryEvent {
     PhonePickedUp,
     CallHungUp,
     FrontDoorSlamStarted,
+    CaughtByShovels,
     DoorCutsceneFinished,
     CaughtByJob,
     WindowEscaped,
@@ -148,6 +150,8 @@ pub enum InteractTarget {
     LightSwitch(usize),
     InspectSpade,
     InspectPc,
+    GamingChair,
+    Wardrobe(usize),
 }
 
 /// Posiciones de respaldo sincronizadas con `assets/scene_manifest.json` (casa de 2 pisos).
@@ -157,6 +161,8 @@ pub const PATIO_DOOR_POS: Vec3 = Vec3::new(-2.44, 0.0, -3.40);
 pub const PORCH_BOX_POS: Vec3 = Vec3::new(0.80, 0.0, 5.22);
 pub const KITCHEN_ISLAND_POS: Vec3 = Vec3::new(1.55, 0.0, -1.15);
 pub const GAMING_PC_POS: Vec3 = Vec3::new(-1.78, 3.0, -0.18);
+pub const GAMING_CHAIR_POS: Vec3 = Vec3::new(-2.16, 3.55, 0.64);
+pub const GAMING_CHAIR_EYE_POS: Vec3 = Vec3::new(-2.16, 4.14, 0.64);
 pub const PHONE_SPOT_POS: Vec3 = Vec3::new(-3.98, 3.50, 3.72);
 pub const JOB_APP_SPAWN_POS: Vec3 = Vec3::new(-4.25, 0.0, 0.55);
 
@@ -222,6 +228,7 @@ impl StoryState {
                 self.front_door_left_open = false;
                 StoryStage::DoorCloseCutscene
             }
+            (StoryStage::CloseFrontDoor, StoryEvent::CaughtByShovels) => StoryStage::CaughtByShovels,
             (StoryStage::DoorCloseCutscene, StoryEvent::DoorCutsceneFinished) => {
                 self.power_out = true;
                 StoryStage::EscapeWindow
@@ -304,5 +311,22 @@ mod tests {
         assert_eq!(q.next().next().next(), GraphicsQuality::Altos);
         assert_eq!(q.next().next().next().next(), GraphicsQuality::Max);
         assert_eq!(q.next().next().next().next().next(), GraphicsQuality::Patata);
+    }
+
+    #[test]
+    fn no_cerrar_puerta_permite_que_entren_las_palas() {
+        let mut s = StoryState::new();
+        s.apply_event(StoryEvent::BedroomDoorOpened);
+        s.apply_event(StoryEvent::FrontDoorOpened);
+        s.apply_event(StoryEvent::BoxPickedUp);
+        s.apply_event(StoryEvent::BoxPlacedKitchen);
+        s.apply_event(StoryEvent::BoxOpened);
+        s.apply_event(StoryEvent::BackstepFinished);
+        s.apply_event(StoryEvent::PhonePickedUp);
+        s.apply_event(StoryEvent::CallHungUp);
+        assert_eq!(s.stage, StoryStage::CloseFrontDoor);
+        assert!(s.apply_event(StoryEvent::CaughtByShovels));
+        assert_eq!(s.stage, StoryStage::CaughtByShovels);
+        assert!(!s.apply_event(StoryEvent::FrontDoorSlamStarted));
     }
 }

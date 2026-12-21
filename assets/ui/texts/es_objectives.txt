@@ -11,5 +11,6 @@ obj_close_front_door=¡Cierra la puerta principal!
 obj_shovels_outside=¡¡VIENEN MÁS PALAS!!
 obj_escape_window=¡APAGÓN! Abre una ventana y huye de la solicitud
 obj_caught=¡¡TE ATRAPÓ LA SOLICITUD DE EMPLEO!!
+obj_caught_shovels=¡¡ENTRARON LAS PALAS!!
 obj_escaped=¡ESCAPASTE POR LA VENTANA!
 obj_free_roam=Explora los 2 pisos y el patio (puedes usar luces y puertas)

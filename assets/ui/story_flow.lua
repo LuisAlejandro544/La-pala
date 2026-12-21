@@ -103,6 +103,13 @@ global Story = {
             objective_icon = "svg/icon_window.svg",
             on_enter = "trigger_blackout_and_chase",
         },
+        CAUGHT_BY_SHOVELS = {
+            objective_key = "obj_caught_shovels",
+            dialogue_key  = "dlg_caught_shovels",
+            shovels_approaching = true,
+            objective_icon = "svg/icon_spade_alert.svg",
+            on_enter = "play_scream",
+        },
         CAUGHT_BY_JOB = {
             objective_key = "obj_caught",
             dialogue_key  = "dlg_caught_job",
@@ -148,6 +155,8 @@ function Story.next_stage(current, event)
         return "CLOSE_FRONT_DOOR"
     elseif current == "CLOSE_FRONT_DOOR" and event == "front_door_slam_started" then
         return "DOOR_CLOSE_CUTSCENE"
+    elseif current == "CLOSE_FRONT_DOOR" and event == "caught_by_shovels" then
+        return "CAUGHT_BY_SHOVELS"
     elseif current == "DOOR_CLOSE_CUTSCENE" and event == "door_cutscene_finished" then
         return "ESCAPE_WINDOW"
     elseif current == "ESCAPE_WINDOW" and event == "caught_by_job" then

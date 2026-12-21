@@ -57,7 +57,7 @@ def build_phone(tex: Dict[str, str]) -> SceneModel:
 def build_job_app(tex: Dict[str, str]) -> SceneModel:
     """Construye `job_app.glb`: hoja flotante PNG de Solicitud de Empleo que persigue al jugador."""
     model = SceneModel("solicitud_empleo")
-    model.ensure_material(Material("job_app_mat", texture_path=tex["job_app"], roughness=0.55, emissive=(0.72, 0.56, 0.54)))
+    model.ensure_material(Material("job_app_mat", texture_path=tex["job_app"], roughness=0.55, double_sided=True, emissive=(0.72, 0.56, 0.54)))
     # Hoja doble cara vertical (0.86m x 1.16m) centrada en el origen
     model.add_box("job_app_mat", (0.0, 0.0, 0.0), (0.86, 1.16, 0.012), uv_per_face=True)
     return model

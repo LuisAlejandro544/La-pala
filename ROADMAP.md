@@ -34,16 +34,29 @@ Este documento describe la evolución planificada del juego. **El juego se inten
 
 ---
 
-## v1.3 — Pulido visual, tipografía y feedback táctil (Próximo)
+## v1.3 — Corrección Vulkan, escaleras, diálogos e interactividad (Completado)
+- **Fix de renderizado Vulkan 1.1 (`FrontFace::COUNTER_CLOCKWISE`):** corrige las caras invertidas/transparentes en cajas, muebles y escaleras manteniendo el *back-face culling* óptimo.
+- **Escaleras optimizadas y grieta sellada:** peldaños compactos sin solapamiento ni z-fighting, losa cerámica elevada sobre la madera, paredes superiores extendidas hasta `WALL_H_GF` y hueco real de la ventana este del descanso.
+- **Retícula interactiva y nombre del objeto:** el punto central se colorea (ámbar/rojo urgente) al apuntar a algo interactuable y muestra su etiqueta debajo (`prompt_bg` / `prompt_text`).
+- **Diálogos letra por letra:** efecto máquina de escribir con doble slot persistente en GPU (sin fugas de descriptores ni límite de caché).
+- **Persecución con colisiones reales y derrota por palas:** la Solicitud de Empleo respeta paredes y rodea obstáculos (`advance_chaser`), y no cerrar la puerta principal a tiempo permite que las palas entren (`¡¡AGARRASTE LA PALA!!`).
+- **Chiste de la linterna de Temu:** incluido al sonar el celular y al intentar encender la linterna dañada.
+- **Silla gamer sentable y armarios abribles:** puedes sentarte/levantarte en la silla de tu PC y abrir/cerrar los 2 armarios huecos (`door_wardrobe.glb`).
+- **Controles completos:** añadida la fila `row_run` (`CORRER`) en la pantalla de controles.
+
+---
+
+## v1.4 — Pulido visual, tipografía y feedback táctil (Próximo)
 - **Tipografía de mayor resolución:** reemplazar el mapa de bits `5×7` por una fuente rasterizada más nítida (atlas SDF o TTF embebido con licencia permisiva SIL OFL/Apache-2.0).
 - **Icono oficial del APK y splash:** agregar `mipmap-*` y `ic_launcher` sin marcas registradas.
 - **Feedback táctil y vibración:** pulso háptico opcional al tocar la puerta, abrir la caja, vibración real cuando suena el celular y en el susto final.
 - **Animación de solapas y ventanas:** apertura física animada de las hojas de ventana al escapar y transición suave de solapas en `box_closed` → `box_open`.
 - **Botones de diagnóstico y localización extra:** variantes regionales de `.txt` (rioplatense, neutro, etc.).
+- **Completar `assets/audio/LICENSES.txt`** documentando `phone_ring.wav` y `power_out.wav`.
 
 ---
 
-## v1.4 — Optimización Vulkan 1.1 y preparación para tiendas de terceros
+## v1.5 — Optimización Vulkan 1.1 y preparación para tiendas de terceros
 - **Pre-rotación nativa opcional en shaders:** evitar rotación en el compositor en GPUs donde `pre_transform = current_transform` ahorre batería y ancho de banda.
 - **Sombras suaves proyectadas** y mapas de oclusión ambiental ligeros horneados desde Python (`tools/`).
 - **Frustum culling y batching** para reducir draw calls en escenas más grandes.

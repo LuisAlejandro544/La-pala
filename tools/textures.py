@@ -807,4 +807,228 @@ def generate_all_textures(tex_dir: str) -> Dict[str, str]:
 
     paths["job_app"] = make_job_app()
 
+    # 30. Tapa superior del banquito de plástico (rejilla waffle antideslizante + orificio central)
+    def stool_top(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 256.0
+        # Color base azul pizarra / gris verdoso moldeado (fiel a referencia)
+        n = (fbm(u * 18.0, v * 18.0, 2, seed=307) - 0.5) * 10.0
+        r = 74.0 + n
+        g = 104.0 + n
+        b = 110.0 + n
+
+        # Marco exterior liso ligeramente elevado con bisel
+        edge = min(u, 1.0 - u, v, 1.0 - v)
+        if edge < 0.055:
+            shade = 1.08 - (0.055 - edge) * 2.2
+            r, g, b = r * shade, g * shade, b * shade
+        elif 0.055 <= edge < 0.072:
+            r, g, b = r * 0.80, g * 0.80, b * 0.80
+        else:
+            # Zona central lisa alrededor del agujero de agarre
+            in_center_pad = abs(u - 0.5) < 0.13 and abs(v - 0.5) < 0.13
+            if in_center_pad:
+                r, g, b = r * 1.04, g * 1.04, b * 1.04
+            else:
+                # Rejilla waffle 8x8 antideslizante
+                gu = ((u - 0.072) / (1.0 - 0.144)) * 8.0
+                gv = ((v - 0.072) / (1.0 - 0.144)) * 8.0
+                lu = gu % 1.0
+                lv = gv % 1.0
+                if 0.14 < lu < 0.86 and 0.14 < lv < 0.86:
+                    # Cuadro hundido con sombreado sutil arriba-izquierda
+                    bevel = 0.84
+                    if lu < 0.24 or lv < 0.24:
+                        bevel = 0.72
+                    elif lu > 0.76 or lv > 0.76:
+                        bevel = 0.94
+                    r, g, b = r * bevel, g * bevel, b * bevel
+                else:
+                    # Costilla elevada entre cuadros
+                    r, g, b = r * 1.08, g * 1.08, b * 1.08
+
+        # Orificio circular central para transportar el banco
+        du, dv = u - 0.5, v - 0.5
+        d = math.sqrt(du * du + dv * dv)
+        if d < 0.056:
+            return (16, 22, 24, 255)
+        if d < 0.072:
+            t = (d - 0.056) / 0.016
+            r = r * (0.48 + 0.52 * t)
+            g = g * (0.48 + 0.52 * t)
+            b = b * (0.48 + 0.52 * t)
+        return (clamp8(r), clamp8(g), clamp8(b), 255)
+
+    paths["stool_top"] = write_png(os.path.join(tex_dir, "stool_top.png"), 256, 256, stool_top)
+
+    # 31. Rejilla perforada de la fuente de poder (PSU shroud) del gabinete PC (SIN logos ni marcas)
+    def pc_vent_mesh(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 128.0
+        n = (hash2(x, y, 401) - 0.5) * 6.0
+        # Marco metálico perimetral negro mate
+        if u < 0.035 or u > 0.965 or v < 0.12 or v > 0.88:
+            val = 34.0 + n
+            return (clamp8(val), clamp8(val + 2), clamp8(val + 5), 255)
+        # Rejilla densa de puntos perforados
+        cols, rows = 36.0, 12.0
+        pu = (u * cols) % 1.0 - 0.5
+        pv = (v * rows) % 1.0 - 0.5
+        d = math.sqrt(pu * pu + pv * pv)
+        if d < 0.28:
+            return (8, 9, 12, 255)
+        if d < 0.36:
+            val = 22.0 + n * 0.5
+            return (clamp8(val), clamp8(val + 1), clamp8(val + 3), 255)
+        val = 40.0 + n
+        return (clamp8(val), clamp8(val + 2), clamp8(val + 5), 255)
+
+    paths["pc_vent_mesh"] = write_png(os.path.join(tex_dir, "pc_vent_mesh.png"), 256, 128, pc_vent_mesh)
+
+    # 32. Rejilla trasera metálica perforada de escape de la torre PC
+    def pc_rear_vent(x: int, y: int) -> RGBA:
+        u, v = x / 128.0, y / 256.0
+        # Marco oscuro perimetral
+        if u < 0.06 or u > 0.94 or v < 0.04 or v > 0.96:
+            return (24, 26, 30, 255)
+        cols, rows = 10.0, 22.0
+        pu = (u * cols) % 1.0
+        pv = (v * rows) % 1.0
+        # Ranuras rectangulares con fondo claro simulando luz pasando desde atrás
+        if 0.18 < pu < 0.82 and 0.20 < pv < 0.80:
+            return (176, 182, 194, 255)
+        return (28, 30, 36, 255)
+
+    paths["pc_rear_vent"] = write_png(os.path.join(tex_dir, "pc_rear_vent.png"), 128, 256, pc_rear_vent)
+
+    # 33. Placa madre (motherboard PCB oscuro con trazas y disipadores sutiles)
+    def pc_mobo(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 256.0
+        r, g, b = 18.0, 20.0, 26.0
+        # Trazas sutiles del PCB
+        if (x % 16 == 0 and 0.1 < v < 0.9) or (y % 20 == 0 and 0.15 < u < 0.85):
+            r, g, b = 34.0, 38.0, 48.0
+        # Disipadores VRM metálicos arriba e izquierda
+        if u < 0.18 and 0.14 < v < 0.56:
+            r, g, b = 46.0, 50.0, 58.0
+        if 0.22 < u < 0.68 and v < 0.14:
+            r, g, b = 42.0, 46.0, 54.0
+        # Disipador chipset abajo derecha
+        if 0.58 < u < 0.90 and 0.62 < v < 0.86:
+            r, g, b = 38.0, 42.0, 52.0
+        # Ranuras PCIe horizontales plateadas
+        for sy in (0.58, 0.72):
+            if 0.18 < u < 0.74 and abs(v - sy) < 0.020:
+                r, g, b = 136.0, 142.0, 152.0
+        # Capacitores/detalles metálicos puntuales
+        if (x % 24 < 4) and (y % 32 < 4) and hash2(x // 24, y // 32, 421) > 0.62:
+            r, g, b = 152.0, 158.0, 168.0
+        return (clamp8(r), clamp8(g), clamp8(b), 255)
+
+    paths["pc_mobo"] = write_png(os.path.join(tex_dir, "pc_mobo.png"), 256, 256, pc_mobo)
+
+    # 34. Ventilador RGB arcoíris de la torre PC panorámica (referencia 2)
+    def pc_rgb_fan(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 256.0
+        dx, dy = u - 0.5, v - 0.5
+        d = math.sqrt(dx * dx + dy * dy)
+        ang = math.atan2(dy, dx)  # -pi..pi
+
+        # Marco cuadrado negro mate del ventilador
+        if d > 0.455:
+            # 4 tornillos metálicos en las esquinas
+            for sx in (0.09, 0.91):
+                for sy in (0.09, 0.91):
+                    sd = math.sqrt((u - sx) ** 2 + (v - sy) ** 2)
+                    if sd < 0.032:
+                        return (110, 116, 126, 255)
+            return (10, 12, 16, 255)
+
+        # Paleta arcoíris saturada (lima, cian, magenta, amarillo-naranja)
+        phase = ang + 0.9
+        rr = 0.5 + 0.5 * math.sin(phase)
+        gg = 0.5 + 0.5 * math.sin(phase + 2.094)
+        bb = 0.5 + 0.5 * math.sin(phase + 4.188)
+        # Aumentar saturación (curva gamma en canales)
+        rr = rr ** 1.35
+        gg = gg ** 1.35
+        bb = bb ** 1.35
+
+        # Aro exterior brillante RGB
+        if 0.395 < d <= 0.455:
+            return (clamp8(rr * 255), clamp8(gg * 255), clamp8(bb * 255), 255)
+
+        # Rotor central oscuro metálico con borde brillante
+        if d < 0.145:
+            if d > 0.122:
+                return (clamp8(230 * rr + 25), clamp8(230 * gg + 25), clamp8(230 * bb + 25), 255)
+            sheen = 12.0 + 18.0 * math.exp(-((d - 0.05) / 0.045) ** 2)
+            return (clamp8(sheen), clamp8(sheen + 2), clamp8(sheen + 6), 255)
+
+        # 9 aspas curvas translúcidas iluminadas con contraste alto
+        blade_wave = 0.5 + 0.5 * math.sin(ang * 9.0 + d * 8.5)
+        shade = 0.24 + 0.78 * (blade_wave ** 1.25)
+        radial_boost = 0.85 + 0.28 * math.exp(-((d - 0.22) / 0.09) ** 2)
+        r = rr * 255.0 * shade * radial_boost
+        g = gg * 255.0 * shade * radial_boost
+        b = bb * 255.0 * shade * radial_boost
+        return (clamp8(r), clamp8(g), clamp8(b), 255)
+
+    paths["pc_rgb_fan"] = write_png(os.path.join(tex_dir, "pc_rgb_fan.png"), 256, 256, pc_rgb_fan)
+
+    # 35. Bomba circular AIO del CPU con anillo arcoíris sobre fondo negro
+    def pc_aio_pump(x: int, y: int) -> RGBA:
+        u, v = x / 128.0, y / 128.0
+        dx, dy = u - 0.5, v - 0.5
+        d = math.sqrt(dx * dx + dy * dy)
+        ang = math.atan2(dy, dx)
+        if d > 0.46:
+            return (10, 11, 14, 255)
+        rr = (0.5 + 0.5 * math.sin(ang + 0.5)) ** 1.35
+        gg = (0.5 + 0.5 * math.sin(ang + 2.59)) ** 1.35
+        bb = (0.5 + 0.5 * math.sin(ang + 4.68)) ** 1.35
+        ring1 = math.exp(-((d - 0.36) / 0.055) ** 2)
+        ring2 = math.exp(-((d - 0.22) / 0.032) ** 2)
+        intensity = ring1 * 1.10 + ring2 * 0.80
+        r = 10.0 + rr * 245.0 * intensity
+        g = 11.0 + gg * 245.0 * intensity
+        b = 14.0 + bb * 245.0 * intensity
+        return (clamp8(r), clamp8(g), clamp8(b), 255)
+
+    paths["pc_aio_pump"] = write_png(os.path.join(tex_dir, "pc_aio_pump.png"), 128, 128, pc_aio_pump)
+
+    # 36. Módulo vertical de RAM RGB (gradiente cian -> magenta vibrante)
+    def pc_ram_rgb(x: int, y: int) -> RGBA:
+        u, v = x / 32.0, y / 128.0
+        if u < 0.14 or u > 0.86:
+            return (14, 16, 22, 255)
+        rr = clamp8(60 + 195 * (1.0 - v))
+        gg = clamp8(85 + 160 * math.sin(v * math.pi))
+        bb = clamp8(215 + 40 * math.sin(v * math.pi))
+        return (rr, gg, bb, 255)
+
+    paths["pc_ram_rgb"] = write_png(os.path.join(tex_dir, "pc_ram_rgb.png"), 32, 128, pc_ram_rgb)
+
+    # 37. Radiador AIO superior con cuerpo negro de aletas y 3 focos RGB saturados
+    def pc_rad_side(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 64.0
+        fins = 0.65 + 0.35 * math.sin(u * math.tau * 38.0)
+        glow = 0.0
+        for cx in (0.19, 0.50, 0.81):
+            glow += math.exp(-((u - cx) / 0.12) ** 2)
+        phase = u * math.tau * 1.15
+        rr = (0.5 + 0.5 * math.sin(phase)) ** 1.35
+        gg = (0.5 + 0.5 * math.sin(phase + 2.09)) ** 1.35
+        bb = (0.5 + 0.5 * math.sin(phase + 4.18)) ** 1.35
+        if v < 0.52:
+            val = 20.0 * fins
+            return (clamp8(val), clamp8(val + 1), clamp8(val + 3), 255)
+        t = min(1.0, glow * 0.90)
+        return (
+            clamp8(14.0 + rr * 238.0 * t),
+            clamp8(15.0 + gg * 238.0 * t),
+            clamp8(18.0 + bb * 242.0 * t),
+            255,
+        )
+
+    paths["pc_rad_side"] = write_png(os.path.join(tex_dir, "pc_rad_side.png"), 256, 64, pc_rad_side)
+
     return paths

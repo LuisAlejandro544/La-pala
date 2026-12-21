@@ -160,6 +160,7 @@ pub struct SceneModels {
     pub door_bedroom: Option<LoadedModel>,
     pub door_front: Option<LoadedModel>,
     pub door_patio: Option<LoadedModel>,
+    pub door_wardrobe: Option<LoadedModel>,
     pub box_closed: Option<LoadedModel>,
     pub box_open: Option<LoadedModel>,
     pub spade: Option<LoadedModel>,
@@ -204,6 +205,7 @@ pub struct VulkanRenderer {
     door_bedroom: Option<GpuModel>,
     door_front: Option<GpuModel>,
     door_patio: Option<GpuModel>,
+    door_wardrobe: Option<GpuModel>,
     box_closed: Option<GpuModel>,
     box_open: Option<GpuModel>,
     spade: Option<GpuModel>,
@@ -211,6 +213,8 @@ pub struct VulkanRenderer {
     job_app: Option<GpuModel>,
     svg_textures: HashMap<String, GpuTexture>,
     text_cache: HashMap<String, (GpuTexture, usize)>,
+    dialogue_desc_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
+    dialogue_tex: [Option<(String, GpuTexture, usize)>; FRAMES_IN_FLIGHT],
     command_buffers: [vk::CommandBuffer; FRAMES_IN_FLIGHT],
     image_available: [vk::Semaphore; FRAMES_IN_FLIGHT],
     in_flight_fences: [vk::Fence; FRAMES_IN_FLIGHT],
@@ -482,7 +486,20 @@ impl VulkanRenderer {
             false,
         )?;
 
-        // Sube los 9 modelos .glb con texturas SRGB hardware y mipmaps GPU (mayor cache hit rate)
+        // Slots persistentes de descriptor para el diálogo máquina de escribir (cero fugas de pool)
+        let dlg_set_vec = unsafe {
+            dev.allocate_descriptor_sets(
+                &vk::DescriptorSetAllocateInfo::default()
+                    .descriptor_pool(descriptor_pool)
+                    .set_layouts(&tex_pair_layouts),
+            )
+        }
+        .map_err(|e| format!("Error asignando descriptores de diálogo: {e}"))?;
+        let dialogue_desc_sets = [dlg_set_vec[0], dlg_set_vec[1]];
+        update_texture_descriptor(dev, dialogue_desc_sets[0], sampler_clamp, white_tex.view);
+        update_texture_descriptor(dev, dialogue_desc_sets[1], sampler_clamp, white_tex.view);
+
+        // Sube los 10 modelos .glb con texturas SRGB hardware y mipmaps GPU (mayor cache hit rate)
         let house = models
             .house
             .as_ref()
@@ -497,6 +514,10 @@ impl VulkanRenderer {
             .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
         let door_patio = models
             .door_patio
+            .as_ref()
+            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
+        let door_wardrobe = models
+            .door_wardrobe
             .as_ref()
             .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
         let box_closed = models
@@ -617,6 +638,7 @@ impl VulkanRenderer {
             door_bedroom,
             door_front,
             door_patio,
+            door_wardrobe,
             box_closed,
             box_open,
             spade,
@@ -624,6 +646,8 @@ impl VulkanRenderer {
             job_app,
             svg_textures,
             text_cache: HashMap::new(),
+            dialogue_desc_sets,
+            dialogue_tex: [None, None],
             command_buffers,
             image_available,
             in_flight_fences,
@@ -730,6 +754,45 @@ impl VulkanRenderer {
         }
     }
 
+    fn sync_dialogue_texture(&mut self, frame: usize, sim: &GameSimulation, ui: &LuaUiRuntime) {
+        let want = if sim.screen == ScreenId::Hud && sim.is_visible(Some("has_dialogue")) {
+            resolve_dialogue_text(sim, ui)
+        } else {
+            None
+        };
+        let same = match (&self.dialogue_tex[frame], &want) {
+            (Some((cur, _, _)), Some(next)) => cur == next,
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        if let Some((_, old_tex, _)) = self.dialogue_tex[frame].take() {
+            unsafe {
+                destroy_texture(&self.ctx.device, &old_tex);
+            }
+        }
+        if let Some(text) = want {
+            let (img, line_count) = rasterize_text_wrapped(&text, 3, element_wrap_chars("subtitle_txt"));
+            let decoded = DecodedImage {
+                width: img.width,
+                height: img.height,
+                pixels: img.pixels,
+            };
+            if let Ok(tex) = upload_texture_with_set(
+                &self.ctx,
+                self.dialogue_desc_sets[frame],
+                self.sampler_clamp,
+                &decoded,
+                vk::Format::R8G8B8A8_UNORM,
+                false,
+            ) {
+                self.dialogue_tex[frame] = Some((text, tex, line_count));
+            }
+        }
+    }
+
     pub fn render_frame(&mut self, sim: &GameSimulation, ui: &LuaUiRuntime) -> Result<(), String> {
         self.ctx.verify_alive()?;
         let target_scale = sim.quality.render_scale();
@@ -739,12 +802,15 @@ impl VulkanRenderer {
             self.recreate_offscreen(target_scale)?;
         }
 
-        // Pre-genera texturas de texto necesarias antes de abrir los render passes
+        // Pre-genera texturas de texto estáticas (los subtítulos máquina de escribir usan su propio slot)
         let scr_name = screen_lua_name(sim.screen);
         let mut needed_texts: Vec<(String, usize)> = Vec::new();
         if let Some(scr) = ui.screens.get(scr_name) {
             for el in &scr.elements {
                 if !sim.is_visible(el.visible_if.as_deref()) {
+                    continue;
+                }
+                if el.id == "subtitle_txt" {
                     continue;
                 }
                 if el.id == "logo" {
@@ -767,6 +833,9 @@ impl VulkanRenderer {
             dev.wait_for_fences(&[fence], true, u64::MAX)
                 .map_err(|e| format!("Error esperando fence: {e}"))?;
         }
+
+        // Actualiza el prefijo visible del diálogo solo cuando la GPU terminó con este slot
+        self.sync_dialogue_texture(frame, sim, ui);
 
         let acquire = unsafe {
             self.ctx.swapchain_loader.acquire_next_image(
@@ -960,6 +1029,23 @@ impl VulkanRenderer {
                     self.draw_model(cb, d_patio, m);
                 }
             }
+            if let (Some(d_ward), Some(man)) = (&self.door_wardrobe, &sim.manifest) {
+                for (idx, w) in man.props.wardrobes.iter().enumerate() {
+                    let center = Vec3::from_array(w.position);
+                    if !in_front_or_close(eye, cam_forward, center, 2.5) {
+                        continue;
+                    }
+                    let t = sim.wardrobe_anim.get(idx).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+                    let l_yaw = w.left_closed_yaw_deg + (w.left_open_yaw_deg - w.left_closed_yaw_deg) * t;
+                    let r_yaw = w.right_closed_yaw_deg + (w.right_open_yaw_deg - w.right_closed_yaw_deg) * t;
+                    let lm = Mat4::from_translation(Vec3::from_array(w.left_hinge))
+                        * Mat4::from_rotation_y(l_yaw.to_radians());
+                    let rm = Mat4::from_translation(Vec3::from_array(w.right_hinge))
+                        * Mat4::from_rotation_y(r_yaw.to_radians());
+                    self.draw_model(cb, d_ward, lm);
+                    self.draw_model(cb, d_ward, rm);
+                }
+            }
 
             // Caja cerrada / abierta + pala en la isla de la cocina
             match sim.story.stage {
@@ -1000,6 +1086,7 @@ impl VulkanRenderer {
                 | StoryStage::CloseFrontDoor
                 | StoryStage::DoorCloseCutscene
                 | StoryStage::EscapeWindow
+                | StoryStage::CaughtByShovels
                 | StoryStage::CaughtByJob
                 | StoryStage::Escaped
                 | StoryStage::FreeRoam => {
@@ -1052,25 +1139,34 @@ impl VulkanRenderer {
                 }
             }
 
-            // Horda de palas acercándose afuera por el jardín frontal
+            // Horda de palas acercándose afuera e irrumpiendo si no cerraste la puerta principal
             if matches!(
                 sim.story.stage,
-                StoryStage::CloseFrontDoor | StoryStage::DoorCloseCutscene | StoryStage::EscapeWindow
+                StoryStage::CloseFrontDoor
+                    | StoryStage::DoorCloseCutscene
+                    | StoryStage::EscapeWindow
+                    | StoryStage::CaughtByShovels
             ) {
                 if let Some(sp) = &self.spade {
                     let prog = sim.shovel_approach_progress.clamp(0.0, 1.0);
+                    let breach = sim.story.stage == StoryStage::CaughtByShovels;
                     let default_horde: [([f32; 3], [f32; 3], f32); 4] = [
                         ([-0.25, 0.0, 9.2], [0.15, 0.0, 5.65], 180.0),
                         ([0.50, 0.0, 9.6], [0.75, 0.0, 5.45], 175.0),
                         ([1.20, 0.0, 9.1], [1.25, 0.0, 5.68], 185.0),
                         ([1.90, 0.0, 9.8], [1.75, 0.0, 5.90], 192.0),
                     ];
+                    let inside_pos = |i: usize, p1: Vec3| -> Vec3 {
+                        Vec3::new(0.45 + (i as f32 % 3.0) * 0.36, 0.0, 3.25 + (i as f32 * 0.28).min(0.95))
+                            .lerp(p1, 0.12)
+                    };
                     if let Some(m) = &sim.manifest {
                         if !m.props.shovel_horde.is_empty() {
                             for (i, entry) in m.props.shovel_horde.iter().enumerate() {
                                 let p0 = Vec3::from_array(entry.start);
                                 let p1 = Vec3::from_array(entry.end);
-                                let pos = p0.lerp(p1, prog)
+                                let base_pos = if breach { inside_pos(i, p1) } else { p0.lerp(p1, prog) };
+                                let pos = base_pos
                                     + Vec3::Y * (0.04 + ((sim.time_sec * 5.2 + i as f32).sin().abs() * 0.14));
                                 let sway = (sim.time_sec * 3.8 + i as f32 * 1.4).sin() * 0.08;
                                 let mat = Mat4::from_translation(pos)
@@ -1081,7 +1177,9 @@ impl VulkanRenderer {
                             }
                         } else {
                             for (i, (s, e, yaw)) in default_horde.iter().enumerate() {
-                                let pos = Vec3::from_array(*s).lerp(Vec3::from_array(*e), prog)
+                                let p1 = Vec3::from_array(*e);
+                                let base_pos = if breach { inside_pos(i, p1) } else { Vec3::from_array(*s).lerp(p1, prog) };
+                                let pos = base_pos
                                     + Vec3::Y * (0.04 + ((sim.time_sec * 5.2 + i as f32).sin().abs() * 0.14));
                                 let mat = Mat4::from_translation(pos)
                                     * Mat4::from_rotation_y(yaw.to_radians())
@@ -1091,7 +1189,9 @@ impl VulkanRenderer {
                         }
                     } else {
                         for (i, (s, e, yaw)) in default_horde.iter().enumerate() {
-                            let pos = Vec3::from_array(*s).lerp(Vec3::from_array(*e), prog)
+                            let p1 = Vec3::from_array(*e);
+                            let base_pos = if breach { inside_pos(i, p1) } else { Vec3::from_array(*s).lerp(p1, prog) };
+                            let pos = base_pos
                                 + Vec3::Y * (0.04 + ((sim.time_sec * 5.2 + i as f32).sin().abs() * 0.14));
                             let mat = Mat4::from_translation(pos)
                                 * Mat4::from_rotation_y(yaw.to_radians())
@@ -1257,7 +1357,7 @@ impl VulkanRenderer {
             dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.ui_pipeline);
             dev.cmd_bind_vertex_buffers(cb, 0, &[self.ui_vb], &[0]);
             dev.cmd_bind_index_buffer(cb, self.ui_ib, 0, vk::IndexType::UINT32);
-            self.draw_ui_screen(cb, sim, ui, aspect);
+            self.draw_ui_screen(cb, sim, ui, aspect, frame);
 
             dev.cmd_end_render_pass(cb);
             dev.end_command_buffer(cb)
@@ -1404,6 +1504,7 @@ impl VulkanRenderer {
         sim: &GameSimulation,
         ui: &LuaUiRuntime,
         aspect: f32,
+        frame: usize,
     ) {
         let scr_name = screen_lua_name(sim.screen);
         let Some(scr) = ui.screens.get(scr_name) else {
@@ -1464,10 +1565,28 @@ impl VulkanRenderer {
                         unsafe {
                             self.draw_quad(cb, self.white_tex.desc_set, cx, cy, fill_w, el.h, fill_col);
                         }
+                    } else if el.id == "prompt_bg" {
+                        let cx = el.x + el.w * 0.5;
+                        let cy = el.y + el.h * 0.5;
+                        let urgent = matches!(sim.active_prompt, Some(InteractTarget::HangUpPhone))
+                            || (sim.story.stage == StoryStage::CloseFrontDoor
+                                && sim.active_prompt == Some(InteractTarget::FrontDoor));
+                        let border = if urgent {
+                            [0.98, 0.28, 0.25, 0.96]
+                        } else {
+                            [0.98, 0.72, 0.22, 0.94]
+                        };
+                        unsafe {
+                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w + 0.004, el.h + 0.006, border);
+                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w, el.h, [0.08, 0.07, 0.07, 0.88]);
+                        }
                     } else if el.id == "ending_box" {
                         let cx = el.x + el.w * 0.5;
                         let cy = el.y + el.h * 0.5;
-                        let border = if sim.story.stage == StoryStage::CaughtByJob {
+                        let border = if matches!(
+                            sim.story.stage,
+                            StoryStage::CaughtByJob | StoryStage::CaughtByShovels
+                        ) {
                             [0.94, 0.22, 0.22, 0.98]
                         } else {
                             [0.30, 0.88, 0.52, 0.98]
@@ -1499,11 +1618,28 @@ impl VulkanRenderer {
                         cy += sim.joystick_offset.y;
                     }
                     let mut draw_w = el.w;
+                    let mut draw_h = el.h;
+                    let mut tint = [1.0, 1.0, 1.0, 1.0];
+                    if el.id == "crosshair" {
+                        if let Some(prompt) = sim.active_prompt {
+                            let urgent = matches!(prompt, InteractTarget::HangUpPhone)
+                                || (sim.story.stage == StoryStage::CloseFrontDoor
+                                    && prompt == InteractTarget::FrontDoor);
+                            tint = if urgent {
+                                [1.0, 0.28, 0.25, 1.0]
+                            } else {
+                                [1.0, 0.74, 0.20, 1.0]
+                            };
+                            draw_h *= 1.24;
+                        } else {
+                            tint = [1.0, 1.0, 1.0, 0.88];
+                        }
+                    }
                     if let Some(k) = asset_key {
                         if let Some(tex) = self.svg_textures.get(&k) {
-                            draw_w = self.compute_draw_w(el.keep_aspect, el.w, el.h, tex, aspect);
+                            draw_w = self.compute_draw_w(el.keep_aspect, el.w, draw_h, tex, aspect);
                             unsafe {
-                                self.draw_quad(cb, tex.desc_set, cx, cy, draw_w, el.h, [1.0, 1.0, 1.0, 1.0]);
+                                self.draw_quad(cb, tex.desc_set, cx, cy, draw_w, draw_h, tint);
                             }
                         }
                     }
@@ -1712,13 +1848,37 @@ impl VulkanRenderer {
                     }
                 }
                 UiKind::Text => {
+                    if el.id == "subtitle_txt" {
+                        if let Some((_, tex, line_count)) = &self.dialogue_tex[frame] {
+                            unsafe {
+                                self.draw_tex_centered_box(
+                                    cb,
+                                    tex,
+                                    *line_count,
+                                    el.x,
+                                    el.y,
+                                    0.048,
+                                    0.545,
+                                    0.132,
+                                    aspect,
+                                    [0.97, 0.94, 0.88, 1.0],
+                                );
+                            }
+                        }
+                        continue;
+                    }
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
                         let wrap = element_wrap_chars(&el.id);
                         let (per_line_h, max_w, max_h) = match el.id.as_str() {
                             "obj_text" => (0.044, 0.395, 0.098),
-                            "subtitle_txt" => (0.048, 0.545, 0.132),
+                            "prompt_text" => (0.032, 0.22, 0.044),
                             "ending_desc" => (0.046, 0.52, 0.145),
                             _ => ((el.size * 1.65).max(0.038), 0.88, 0.22),
+                        };
+                        let tint = if el.id == "prompt_text" {
+                            [1.0, 0.93, 0.72, 1.0]
+                        } else {
+                            [0.97, 0.94, 0.88, 1.0]
                         };
                         if el.align == "left" {
                             unsafe {
@@ -1732,7 +1892,7 @@ impl VulkanRenderer {
                                     max_w,
                                     max_h,
                                     aspect,
-                                    [0.97, 0.94, 0.88, 1.0],
+                                    tint,
                                 );
                             }
                         } else {
@@ -1747,7 +1907,7 @@ impl VulkanRenderer {
                                     max_w,
                                     max_h,
                                     aspect,
-                                    [0.97, 0.94, 0.88, 1.0],
+                                    tint,
                                 );
                             }
                         }
@@ -1801,17 +1961,36 @@ impl VulkanRenderer {
     ) {
         let key = text_cache_key(text, wrap_chars);
         if let Some((tex, line_count)) = self.text_cache.get(&key) {
-            let tex_aspect = (tex.width.max(1) as f32) / (tex.height.max(1) as f32);
-            let mut h = (per_line_h * (*line_count).max(1) as f32).min(max_h);
-            let mut w = h * tex_aspect / aspect.max(0.5);
-            if w > max_w {
-                let s = max_w / w.max(0.001);
-                w = max_w;
-                h *= s;
-            }
             unsafe {
-                self.draw_quad(cb, tex.desc_set, cx, cy, w, h, tint);
+                self.draw_tex_centered_box(cb, tex, *line_count, cx, cy, per_line_h, max_w, max_h, aspect, tint);
             }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_tex_centered_box(
+        &self,
+        cb: vk::CommandBuffer,
+        tex: &GpuTexture,
+        line_count: usize,
+        cx: f32,
+        cy: f32,
+        per_line_h: f32,
+        max_w: f32,
+        max_h: f32,
+        aspect: f32,
+        tint: [f32; 4],
+    ) {
+        let tex_aspect = (tex.width.max(1) as f32) / (tex.height.max(1) as f32);
+        let mut h = (per_line_h * line_count.max(1) as f32).min(max_h);
+        let mut w = h * tex_aspect / aspect.max(0.5);
+        if w > max_w {
+            let s = max_w / w.max(0.001);
+            w = max_w;
+            h *= s;
+        }
+        unsafe {
+            self.draw_quad(cb, tex.desc_set, cx, cy, w, h, tint);
         }
     }
 
@@ -1852,6 +2031,11 @@ impl Drop for VulkanRenderer {
         let dev = &self.ctx.device;
         unsafe {
             let _ = dev.device_wait_idle();
+            for slot in &mut self.dialogue_tex {
+                if let Some((_, tex, _)) = slot.take() {
+                    destroy_texture(dev, &tex);
+                }
+            }
             for (tex, _) in self.text_cache.values() {
                 destroy_texture(dev, tex);
             }
@@ -1865,6 +2049,7 @@ impl Drop for VulkanRenderer {
                 self.door_bedroom.take(),
                 self.door_front.take(),
                 self.door_patio.take(),
+                self.door_wardrobe.take(),
                 self.box_closed.take(),
                 self.box_open.take(),
                 self.spade.take(),
@@ -1933,6 +2118,7 @@ fn element_wrap_chars(id: &str) -> usize {
     match id {
         "obj_text" => 28,
         "subtitle_txt" => 48,
+        "prompt_text" => 26,
         "ending_desc" => 34,
         _ => DEFAULT_TEXT_WRAP,
     }
@@ -1963,6 +2149,72 @@ fn toggle_colors(id: &str, sim: &GameSimulation) -> ([f32; 4], [f32; 4]) {
 }
 
 #[cfg(target_os = "android")]
+fn resolve_dialogue_text(sim: &GameSimulation, ui: &LuaUiRuntime) -> Option<String> {
+    let full = if let Some(custom_key) = sim.custom_dialogue_key.as_deref() {
+        ui.text(custom_key)
+    } else {
+        let meta = ui.stage_meta(sim.story.stage)?;
+        ui.text(&meta.dialogue_key)
+    };
+    if full.is_empty() {
+        return None;
+    }
+    let total_chars = full.chars().count();
+    let shown = ((sim.dialogue_elapsed * 32.0).floor() as usize)
+        .max(1)
+        .min(total_chars);
+    if shown >= total_chars {
+        Some(full.to_string())
+    } else {
+        Some(full.chars().take(shown).collect())
+    }
+}
+
+#[cfg(target_os = "android")]
+fn resolve_prompt_name(sim: &GameSimulation, ui: &LuaUiRuntime) -> Option<String> {
+    let prompt = sim.active_prompt?;
+    let name = match prompt {
+        InteractTarget::BedroomDoor => ui.text("prompt_bedroom_door").to_string(),
+        InteractTarget::FrontDoor => ui.text("prompt_front_door").to_string(),
+        InteractTarget::PatioDoor => ui.text("prompt_patio_door").to_string(),
+        InteractTarget::PorchBox => ui.text("prompt_porch_box").to_string(),
+        InteractTarget::KitchenIslandDrop => ui.text("prompt_kitchen_drop").to_string(),
+        InteractTarget::KitchenBoxOpen => ui.text("prompt_kitchen_open").to_string(),
+        InteractTarget::BedroomPhone => ui.text("prompt_phone").to_string(),
+        InteractTarget::HangUpPhone => ui.text("prompt_hangup").to_string(),
+        InteractTarget::EscapeWindow(idx) => sim
+            .manifest
+            .as_ref()
+            .and_then(|m| m.props.escape_windows.get(idx))
+            .filter(|w| !w.label.is_empty())
+            .map(|w| w.label.clone())
+            .unwrap_or_else(|| ui.text("prompt_window").to_string()),
+        InteractTarget::LightSwitch(idx) => sim
+            .manifest
+            .as_ref()
+            .and_then(|m| m.switches.get(idx))
+            .filter(|s| !s.label.is_empty())
+            .map(|s| s.label.clone())
+            .unwrap_or_else(|| "Interruptor".to_string()),
+        InteractTarget::InspectSpade => ui.text("prompt_spade").to_string(),
+        InteractTarget::InspectPc => ui.text("prompt_pc").to_string(),
+        InteractTarget::GamingChair => {
+            if sim.sitting_on_chair {
+                ui.text("prompt_chair_stand").to_string()
+            } else {
+                ui.text("prompt_chair_sit").to_string()
+            }
+        }
+        InteractTarget::Wardrobe(idx) => {
+            let is_open = sim.wardrobe_open.get(idx).copied().unwrap_or(false);
+            let key = if is_open { "prompt_wardrobe_close" } else { "prompt_wardrobe_open" };
+            ui.text(key).to_string()
+        }
+    };
+    if name.is_empty() { None } else { Some(name) }
+}
+
+#[cfg(target_os = "android")]
 fn resolve_element_text(
     el: &crate::lua_ui::UiElement,
     sim: &GameSimulation,
@@ -1972,36 +2224,26 @@ fn resolve_element_text(
         let raw = match bind {
             "objective" => {
                 let meta = ui.stage_meta(sim.story.stage)?;
-                ui.text(&meta.objective_key)
+                ui.text(&meta.objective_key).to_string()
             }
-            "dialogue" => {
-                if let Some(custom_key) = sim.custom_dialogue_key.as_deref() {
-                    ui.text(custom_key)
-                } else {
-                    let meta = ui.stage_meta(sim.story.stage)?;
-                    ui.text(&meta.dialogue_key)
-                }
-            }
-            "ending_title" => {
-                if sim.story.stage == StoryStage::CaughtByJob {
-                    ui.text("ending_caught_title")
-                } else {
-                    ui.text("ending_escaped_title")
-                }
-            }
-            "ending_desc" => {
-                if sim.story.stage == StoryStage::CaughtByJob {
-                    ui.text("ending_caught_desc")
-                } else {
-                    ui.text("ending_escaped_desc")
-                }
-            }
+            "dialogue" => return resolve_dialogue_text(sim, ui),
+            "prompt_name" => return resolve_prompt_name(sim, ui),
+            "ending_title" => match sim.story.stage {
+                StoryStage::CaughtByJob => ui.text("ending_caught_title").to_string(),
+                StoryStage::CaughtByShovels => ui.text("ending_shovels_title").to_string(),
+                _ => ui.text("ending_escaped_title").to_string(),
+            },
+            "ending_desc" => match sim.story.stage {
+                StoryStage::CaughtByJob => ui.text("ending_caught_desc").to_string(),
+                StoryStage::CaughtByShovels => ui.text("ending_shovels_desc").to_string(),
+                _ => ui.text("ending_escaped_desc").to_string(),
+            },
             _ => return None,
         };
         if raw.is_empty() {
             return None;
         }
-        return Some(raw.to_string());
+        return Some(raw);
     }
     if let Some(k) = el.key.as_deref() {
         let base = ui.text(k);
@@ -2204,7 +2446,11 @@ fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32) {
         let dir = (target - eye).normalize_or_zero();
         return (eye, target, dir.x.atan2(dir.z), dir.y.asin());
     }
-    let mut eye = sim.player_pos + Vec3::Y * sim.eye_height;
+    let mut eye = if sim.sitting_on_chair {
+        sim.chair_eye_pos()
+    } else {
+        sim.player_pos + Vec3::Y * sim.eye_height
+    };
     let yaw = sim.player_yaw_deg.to_radians();
     let pitch = sim.player_pitch_deg.to_radians();
     let forward = Vec3::new(
@@ -2698,13 +2944,13 @@ fn create_mesh_pipeline(
     let viewport_state = vk::PipelineViewportStateCreateInfo::default()
         .viewport_count(1)
         .scissor_count(1);
-    // Back-face culling activo: perspective_vk invierte Y (-f), por lo que las caras CCW
-    // en espacio mundo quedan CW en framebuffer Vulkan (~2x menos overdraw).
+    // Back-face culling activo: perspective_vk invierte Y (-f) cancelando el eje Y hacia abajo
+    // del framebuffer Vulkan, por lo que las caras CCW en mundo siguen siendo COUNTER_CLOCKWISE.
     let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
         .polygon_mode(vk::PolygonMode::FILL)
         .line_width(1.0)
         .cull_mode(vk::CullModeFlags::BACK)
-        .front_face(vk::FrontFace::CLOCKWISE);
+        .front_face(vk::FrontFace::COUNTER_CLOCKWISE);
     let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
         .rasterization_samples(vk::SampleCountFlags::TYPE_1);
     let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
@@ -3016,10 +3262,9 @@ fn upload_buffer_data(
 }
 
 #[cfg(target_os = "android")]
-fn upload_texture(
+fn upload_texture_with_set(
     ctx: &VulkanContext,
-    pool: vk::DescriptorPool,
-    layout: vk::DescriptorSetLayout,
+    desc_set: vk::DescriptorSet,
     sampler: vk::Sampler,
     img: &DecodedImage,
     format: vk::Format,
@@ -3148,14 +3393,6 @@ fn upload_texture(
         });
     let view = unsafe { ctx.device.create_image_view(&view_info, None) }
         .map_err(|e| format!("Error creando VkImageView de textura: {e}"))?;
-    let desc_set = unsafe {
-        ctx.device.allocate_descriptor_sets(
-            &vk::DescriptorSetAllocateInfo::default()
-                .descriptor_pool(pool)
-                .set_layouts(std::slice::from_ref(&layout)),
-        )
-    }
-    .map_err(|e| format!("Error asignando descriptor de textura: {e}"))?[0];
     update_texture_descriptor(&ctx.device, desc_set, sampler, view);
 
     Ok(GpuTexture {
@@ -3166,6 +3403,27 @@ fn upload_texture(
         width,
         height,
     })
+}
+
+#[cfg(target_os = "android")]
+fn upload_texture(
+    ctx: &VulkanContext,
+    pool: vk::DescriptorPool,
+    layout: vk::DescriptorSetLayout,
+    sampler: vk::Sampler,
+    img: &DecodedImage,
+    format: vk::Format,
+    generate_mips: bool,
+) -> Result<GpuTexture, String> {
+    let desc_set = unsafe {
+        ctx.device.allocate_descriptor_sets(
+            &vk::DescriptorSetAllocateInfo::default()
+                .descriptor_pool(pool)
+                .set_layouts(std::slice::from_ref(&layout)),
+        )
+    }
+    .map_err(|e| format!("Error asignando descriptor de textura: {e}"))?[0];
+    upload_texture_with_set(ctx, desc_set, sampler, img, format, generate_mips)
 }
 
 #[cfg(target_os = "android")]

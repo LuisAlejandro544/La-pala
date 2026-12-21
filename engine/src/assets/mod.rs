@@ -98,6 +98,10 @@ pub struct PropsManifest {
     #[serde(default)]
     pub gaming_pc: Option<DropSpot>,
     #[serde(default)]
+    pub gaming_chair: Option<GamingChairSpec>,
+    #[serde(default)]
+    pub wardrobes: Vec<WardrobeSpec>,
+    #[serde(default)]
     pub phone_spot: Option<PhoneSpot>,
     #[serde(default)]
     pub escape_windows: Vec<EscapeWindowSpec>,
@@ -116,6 +120,44 @@ pub struct PropSpot {
 #[derive(Debug, Clone, Deserialize)]
 pub struct DropSpot {
     pub position: [f32; 3],
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GamingChairSpec {
+    pub position: [f32; 3],
+    pub seat_eye_pos: [f32; 3],
+    #[serde(default = "default_chair_yaw")]
+    pub yaw_deg: f32,
+    #[serde(default = "default_chair_radius")]
+    pub interact_radius: f32,
+}
+
+fn default_chair_yaw() -> f32 {
+    172.0
+}
+
+fn default_chair_radius() -> f32 {
+    1.65
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WardrobeSpec {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    pub position: [f32; 3],
+    #[serde(default = "default_wardrobe_radius")]
+    pub interact_radius: f32,
+    pub left_hinge: [f32; 3],
+    pub left_closed_yaw_deg: f32,
+    pub left_open_yaw_deg: f32,
+    pub right_hinge: [f32; 3],
+    pub right_closed_yaw_deg: f32,
+    pub right_open_yaw_deg: f32,
+}
+
+fn default_wardrobe_radius() -> f32 {
+    1.85
 }
 
 #[derive(Debug, Clone, Deserialize)]

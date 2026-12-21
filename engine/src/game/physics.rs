@@ -79,6 +79,54 @@ pub fn resolve_horizontal(mut pos: Vec3, radius: f32, colliders: &[Aabb]) -> Vec
     pos
 }
 
+/// Avanza un perseguidor (la solicitud de empleo) respetando las colisiones AABB
+/// y rodeando paredes cuando el camino recto está bloqueado.
+pub fn advance_chaser(
+    pos: Vec3,
+    target: Vec3,
+    speed: f32,
+    dt: f32,
+    radius: f32,
+    colliders: &[Aabb],
+    surfaces: &[WalkSurface],
+) -> Vec3 {
+    let to_target = Vec3::new(target.x - pos.x, 0.0, target.z - pos.z);
+    let dist = to_target.length();
+    if dist <= 0.05 {
+        return pos;
+    }
+    let dir = to_target / dist;
+    let step = speed * dt;
+    let direct = resolve_horizontal(pos + dir * step, radius, colliders);
+    let moved_sq = (direct.x - pos.x) * (direct.x - pos.x) + (direct.z - pos.z) * (direct.z - pos.z);
+
+    let mut next = direct;
+    // Si una pared bloqueó el avance directo, intenta bordearla lateralmente.
+    if moved_sq < (step * 0.40) * (step * 0.40) {
+        let perp_a = Vec3::new(-dir.z, 0.0, dir.x);
+        let perp_b = Vec3::new(dir.z, 0.0, -dir.x);
+        let cand_a = resolve_horizontal(pos + (dir * 0.35 + perp_a * 0.94) * step, radius, colliders);
+        let cand_b = resolve_horizontal(pos + (dir * 0.35 + perp_b * 0.94) * step, radius, colliders);
+        let da = (cand_a.x - target.x).powi(2) + (cand_a.z - target.z).powi(2);
+        let db = (cand_b.x - target.x).powi(2) + (cand_b.z - target.z).powi(2);
+        let chosen = if da <= db { cand_a } else { cand_b };
+        let c_moved_sq = (chosen.x - pos.x).powi(2) + (chosen.z - pos.z).powi(2);
+        if c_moved_sq > moved_sq {
+            next = chosen;
+        }
+    }
+
+    if !surfaces.is_empty() {
+        let target_y = sample_floor_height(next, surfaces);
+        let max_climb = 2.4 * dt;
+        let dy = (target_y - pos.y).clamp(-max_climb, max_climb);
+        next.y = pos.y + dy;
+    } else {
+        next.y += (target.y - pos.y) * (dt * 1.15).min(1.0);
+    }
+    next
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,5 +189,21 @@ mod tests {
             z -= 0.2;
         }
         assert!((y - 3.0).abs() < 0.01, "Debió llegar al segundo piso, quedó en y={y}");
+    }
+
+    #[test]
+    fn solicitud_de_empleo_respeta_paredes_y_no_las_atraviesa() {
+        let wall = Aabb { min: [-1.0, 0.0, -1.0], max: [-0.8, 2.8, 1.0] };
+        let start = Vec3::new(-1.8, 0.0, 0.0);
+        let target = Vec3::new(0.5, 0.0, 0.0);
+        let mut cur = start;
+        for _ in 0..40 {
+            cur = advance_chaser(cur, target, 2.6, 0.05, 0.28, &[wall.clone()], &[]);
+            assert!(
+                !(cur.x > -1.0 - 0.25 && cur.x < -0.8 + 0.25 && cur.z > -0.95 && cur.z < 0.95),
+                "La solicitud atravesó la pared en {:?}",
+                cur
+            );
+        }
     }
 }

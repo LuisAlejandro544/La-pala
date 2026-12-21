@@ -57,7 +57,14 @@ Contexto técnico consolidado del proyecto **El Golpe de la Pala** para que cual
     - `device.rs` prefiere `FIFO` sobre `MAILBOX` para evitar sobrecarga térmica/batería en Android.
 15. **Botón exclusivo de linterna y deshabilitación narrativa:** `btn_flash` (`btn_flashlight.svg` / `btn_flashlight_off.svg`) está separado de `USAR` y se oculta/bloquea (`flashlight_available = false`) al sonar el celular tras abrir la caja.
 16. **Textura del monitor PC gamer:** `make_pc_monitor()` (512×288) renderiza una interfaz de directo en vivo con el meme del chat empaquetado en `tools/chat_meme_rgba.bin`.
-17. **Celular 3D sin marcas y persecución:** `phone.glb` (azul cobalto con cámara dual vertical, sensor de huella y notch en gota, **cero logos**) + `job_app.glb` (recortado sin icono inferior izquierdo).
+17. **Celular 3D sin marcas y persecución:** `phone.glb` (azul cobalto con cámara dual vertical, sensor de huella y notch en gota, **cero logos**) + `job_app.glb` (recortado sin icono inferior izquierdo, con `double_sided=True`).
+18. **Objetos transparentes / caras invertidas en Vulkan 1.1:** `perspective_vk` invierte Y (`-f`), cancelando el eje Y hacia abajo del framebuffer Vulkan, por lo que los triángulos CCW generados por `tools/mesh_lib.py` siguen siendo `VK_FRONT_FACE_COUNTER_CLOCKWISE`. `create_mesh_pipeline` usaba `CLOCKWISE` y descartaba todas las caras frontales. Corregido a **`vk::FrontFace::COUNTER_CLOCKWISE`**.
+19. **Lag, z-fighting y rendija brillante en las escaleras:** se reemplazaron los 15 bloques solapados de altura completa por contrahuellas y huellas compactas sin solapamiento (`riser_bot..top_y - tread_t`, `depth=step_d`), se elevó `floor_tile_mat` a `-0.046` sobre la madera, se extendieron las paredes superiores hasta `WALL_H_GF` (`2.88`) para cerrar la grieta de `0.12 m` y se cortó el hueco real de la ventana este del descanso (`glass_night_mat` en `X1 + 0.02`).
+20. **Retícula reactiva y selección por dirección de cámara:** `compute_nearest_interaction` ahora prioriza el objeto hacia el que apunta la cámara (producto punto con `cam_forward`, con fallback cercano ≤ `1.35 m`). El `crosshair` se tiñe ámbar (o rojo en acciones urgentes) y escala `1.24×`, mostrando `prompt_bg` + `prompt_text` debajo con el nombre localizado (`prompt_*`).
+21. **Diálogos letra por letra sin llenar `text_cache` ni filtrar descriptores:** `text_cache` tiene tope de 96 entradas y el `descriptor_pool` no usa `FREE_DESCRIPTOR_SET`. Los subtítulos `subtitle_txt` usan ahora 2 slots persistentes (`dialogue_desc_sets[2]` + `dialogue_tex[2]`), destruyendo y actualizando cada textura solo tras `wait_for_fences` mediante `upload_texture_with_set`.
+22. **Solicitud de Empleo con colisiones AABB:** `physics::advance_chaser` resuelve intersecciones contra `self.colliders`, intenta bordear paredes lateralmente cuando el paso directo queda bloqueado y sigue la rampa de escaleras (`sample_floor_height`).
+23. **Derrota real si entran las palas (`CaughtByShovels`):** durante `CloseFrontDoor`, `shovel_approach_progress` ya no se detiene en `0.86`; avanza hasta `1.0` (más rápido si estás cerca de la puerta abierta) e irrumpen en el pasillo mostrando el final `¡¡AGARRASTE LA PALA!!`.
+24. **Silla gamer sentable y 2 armarios abribles:** `gaming_chair` en el dormitorio permite sentarse/levantarse ajustando la cámara a `seat_eye_pos`, y `wardrobes` (dormitorio y pasillo inferior) son muebles huecos que reutilizan `door_wardrobe.glb` con puertas batientes animadas.
 
 ---
 
@@ -81,6 +88,8 @@ Contexto técnico consolidado del proyecto **El Golpe de la Pala** para que cual
 - Pala revelada: `[1.55, 1.00, -1.15]`, `pitch: -38°`, `yaw: -135°`, `roll: -14°`.
 - Ventanas de escape (`escape_windows`): sala oeste `[-4.35, 1.25, 0.65]` y cuarto oeste `[-4.35, 4.25, 1.65]`.
 - Spawn solicitud de empleo (`job_app_spawn`): `[-4.25, 0.0, 0.55]`.
-- Horda de palas (`shovel_horde`): 4 palas avanzando desde `Z = 9.1..9.8` hacia `Z = 5.45..5.90` frente a la puerta principal.
+- Horda de palas (`shovel_horde`): 4 palas avanzando desde `Z = 9.1..9.8` hacia `Z = 5.45..5.90` (y entrando al pasillo en `Z = 3.25..4.20` si ocurre `CaughtByShovels`).
+- Silla gamer (`gaming_chair`): asiento `[-2.16, 3.55, 0.64]`, altura de ojos sentada `[-2.16, 4.14, 0.64]`, `yaw_deg: 172.0`.
+- Armarios (`wardrobes`): `bedroom_wardrobe` (arriba, `X: -4.71..-4.07, Z: -0.57..0.81`) y `hall_wardrobe` (abajo, `X: 2.07..3.43, Z: 3.92..4.51`), ambos con `door_wardrobe.glb`.
 - Velocidades: caminar `2.55 m/s`, correr `4.46 m/s` (`btn_run` + energía), persecución solicitud de empleo `2.65 m/s`.
 - Regla de cámara/movimiento: `forward = (sin(yaw), 0, cos(yaw))`, `right = (-cos(yaw), 0, sin(yaw))`.
