@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from build_boxes import build_box_closed, build_box_open
 from build_city import build_city
-from build_house import build_door, build_house
+from build_house import build_attic_ladder, build_door, build_house
 from build_setup import add_office_monitor, add_pc_tower, add_plastic_stool, register_setup_materials
 from build_spade import build_spade
 from mesh_lib import Material, SceneModel
@@ -303,15 +303,20 @@ def main() -> None:
     # 7. Hoja de detalle 2x2 del ÁTICO y la CIUDAD DE PESADILLA
     print("Renderizando hoja del ático y la ciudad extensa de pesadilla...")
     attic_house, attic_manifest = build_house(tex, include_ceiling=True, cutaway=False)
-    attic_house.merge(door_bed, pos=tuple(attic_manifest["props"]["attic_hatch"]["hinge"]), ry=math.radians(0.0))
+    attic_ladder = build_attic_ladder(tex)
+    hatch_leaf = build_door(tex, "trampilla_atico", width=0.92, height=1.40, dark=False)
+    attic_house.merge(hatch_leaf, pos=tuple(attic_manifest["props"]["attic_hatch"]["hinge"]), rx=math.radians(-15.0))
+    attic_house.merge(attic_ladder)
     attic_lights = [
         ((-1.10, 8.24, 0.60), (1.0, 0.84, 0.56), 9.0),
         ((-4.20, 7.60, 0.60), (0.48, 0.62, 0.96), 4.5),
         ((1.80, 5.08, 2.00), (1.0, 0.82, 0.56), 6.2),
+        ((2.50, 4.70, 3.30), (0.98, 0.90, 0.72), 4.8),
         ((3.20, 7.20, 0.00), (0.85, 0.80, 0.70), 3.2),
     ]
     a1 = render_view(attic_house, os.path.join(tmp_dir, "attic_interior.png"), 560, 380, (1.85, 7.55, 0.55), (-3.80, 6.95, 0.60), 66.0, attic_lights, (0.02, 0.03, 0.06), (0.03, 0.03, 0.05), 0.24)
-    a2 = render_view(attic_house, os.path.join(tmp_dir, "attic_door.png"), 560, 380, (2.25, 4.55, 3.65), (3.20, 4.25, 1.35), 62.0, attic_lights, (0.02, 0.03, 0.06), (0.03, 0.03, 0.05), 0.22)
+    # Vista desde la puerta del dormitorio hacia el pasillo despejado y el nicho sur con la trampilla/escalera del ático
+    a2 = render_view(attic_house, os.path.join(tmp_dir, "attic_door.png"), 560, 380, (1.15, 4.55, 1.95), (2.70, 4.45, 2.95), 76.0, attic_lights, (0.02, 0.03, 0.06), (0.03, 0.03, 0.05), 0.24)
 
     city_model, city_manifest = build_city(tex)
     full_world = SceneModel("full_world")

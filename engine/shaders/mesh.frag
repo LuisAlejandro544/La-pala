@@ -96,9 +96,11 @@ void main() {
         mediump vec3 contrib = diffBase * ndl;
         if (doSpec) {
             mediump vec3 H = normalize(L + V);
-            mediump float ndh = max(dot(N, H), 0.0);
-            mediump float sp = pow(ndh, shininess) * specScale;
-            contrib += specTint * sp;
+            mediump float ndh = dot(N, H);
+            if (ndh > 0.001) {
+                mediump float sp = pow(ndh, shininess) * specScale;
+                contrib += specTint * sp;
+            }
         }
         color += contrib * uScene.lightCol[i].rgb * atten;
     }

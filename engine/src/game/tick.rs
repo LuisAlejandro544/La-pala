@@ -32,7 +32,7 @@ impl GameSimulation {
                     .attic_hatch
                     .as_ref()
                     .map(|a| (a.closed_yaw_deg, a.open_yaw_deg))
-                    .unwrap_or((0.0, 98.0));
+                    .unwrap_or((-90.0, -15.0));
                 (
                     m.doors.bedroom.closed_yaw_deg,
                     m.doors.bedroom.open_yaw_deg,
@@ -44,7 +44,7 @@ impl GameSimulation {
                     ao,
                 )
             } else {
-                (-90.0, 5.0, 0.0, 102.0, 0.0, -98.0, 0.0, 98.0)
+                (-90.0, 5.0, 0.0, 102.0, 0.0, -98.0, -90.0, -15.0)
             };
 
         let lerp_t = (dt * if self.story.stage == StoryStage::DoorCloseCutscene { 9.0 } else { 4.2 }).min(1.0);

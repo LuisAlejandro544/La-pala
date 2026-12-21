@@ -45,6 +45,7 @@ pub struct GameSimulation {
     pub move_input: Vec2,
     pub joystick_offset: Vec2,
     pub sensitivity: f32,
+    pub fov_deg: f32,
     pub volume: f32,
     pub audio_enabled: bool,
     pub flashlight_on: bool,
@@ -135,6 +136,7 @@ impl GameSimulation {
             move_input: Vec2::ZERO,
             joystick_offset: Vec2::ZERO,
             sensitivity: 1.0,
+            fov_deg: 68.0,
             volume: default_vol,
             audio_enabled: true,
             flashlight_on: true,
@@ -149,7 +151,7 @@ impl GameSimulation {
             bedroom_door_yaw_deg: -90.0,
             front_door_yaw_deg: 0.0,
             patio_door_yaw_deg: 0.0,
-            attic_door_yaw_deg: 0.0,
+            attic_door_yaw_deg: -90.0,
             switch_states: Vec::new(),
             wardrobe_open: Vec::new(),
             wardrobe_anim: Vec::new(),
@@ -234,7 +236,12 @@ impl GameSimulation {
                 cols.push(blocker);
             }
         }
-        let mut surfaces = m.walk_surfaces.clone();
+        let mut surfaces: Vec<WalkSurface> = m
+            .walk_surfaces
+            .iter()
+            .filter(|s| s.name != "attic_stairs" || self.attic_hatch_open)
+            .cloned()
+            .collect();
         if self.city_unlocked {
             if let Some(city) = &m.city {
                 cols.extend(city.colliders.iter().copied());
@@ -309,7 +316,7 @@ impl GameSimulation {
             self.bedroom_door_yaw_deg = -90.0;
             self.front_door_yaw_deg = 0.0;
             self.patio_door_yaw_deg = 0.0;
-            self.attic_door_yaw_deg = 0.0;
+            self.attic_door_yaw_deg = -90.0;
             self.switch_states.iter_mut().for_each(|v| *v = false);
             self.wardrobe_open.iter_mut().for_each(|v| *v = false);
             self.wardrobe_anim.iter_mut().for_each(|v| *v = 0.0);
@@ -496,7 +503,7 @@ impl GameSimulation {
                     }
                 }
             }
-            "hold_run" | "set_sensitivity" | "set_volume" => {}
+            "hold_run" | "set_sensitivity" | "set_volume" | "set_fov" => {}
             "cycle_quality" => {
                 self.quality = self.quality.next();
             }

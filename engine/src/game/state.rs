@@ -217,7 +217,7 @@ pub const GAMING_CHAIR_POS: Vec3 = Vec3::new(-2.16, 3.55, 0.64);
 pub const GAMING_CHAIR_EYE_POS: Vec3 = Vec3::new(-2.16, 4.14, 0.64);
 pub const PHONE_SPOT_POS: Vec3 = Vec3::new(-3.98, 3.50, 3.72);
 pub const JOB_APP_SPAWN_POS: Vec3 = Vec3::new(-4.25, 0.0, 0.55);
-pub const ATTIC_HATCH_POS: Vec3 = Vec3::new(3.24, 4.10, 1.40);
+pub const ATTIC_HATCH_POS: Vec3 = Vec3::new(2.35, 4.55, 3.15);
 pub const CITY_WAKE_UP_POS: Vec3 = Vec3::new(-8.2, 0.0, 2.2);
 
 #[derive(Debug, Clone)]

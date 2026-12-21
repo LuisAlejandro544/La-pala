@@ -74,6 +74,7 @@ pub struct VulkanRenderer {
     door_front: Option<GpuModel>,
     door_patio: Option<GpuModel>,
     door_wardrobe: Option<GpuModel>,
+    attic_ladder: Option<GpuModel>,
     box_closed: Option<GpuModel>,
     box_open: Option<GpuModel>,
     spade: Option<GpuModel>,
@@ -389,6 +390,10 @@ impl VulkanRenderer {
             .door_wardrobe
             .as_ref()
             .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
+        let attic_ladder = models
+            .attic_ladder
+            .as_ref()
+            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
         let box_closed = models
             .box_closed
             .as_ref()
@@ -512,6 +517,7 @@ impl VulkanRenderer {
             door_front,
             door_patio,
             door_wardrobe,
+            attic_ladder,
             box_closed,
             box_open,
             spade,
@@ -758,7 +764,7 @@ impl VulkanRenderer {
             0.0
         };
         let sprint_fov = if sim.running { 4.5 } else { 0.0 };
-        let fov_deg = (64.0 + sim.camera_fov_boost + sprint_fov - zoom_in).clamp(36.0, 80.0);
+        let fov_deg = (sim.fov_deg + sim.camera_fov_boost + sprint_fov - zoom_in).clamp(36.0, 130.0);
         let view = look_at_rh(eye, target, Vec3::Y);
         // En la ciudad nocturna ampliamos z_far y suavizamos la niebla para ver calles y letreros
         let in_city_view = sim.city_unlocked
@@ -919,18 +925,27 @@ impl VulkanRenderer {
                     self.draw_model(cb, d_patio, m);
                 }
             }
-            // Puerta del ático (reutiliza malla door_bedroom en el marco superior X:2.78, Y:3.0, Z:1.40)
+            // Trampilla de techo del ático (reutiliza door_bedroom escalada en el nicho sur X:2.04..2.96, Z:2.60..4.00)
             if let Some(d_attic) = &self.door_bedroom {
                 let attic_hinge = sim
                     .manifest
                     .as_ref()
                     .and_then(|m| m.props.attic_hatch.as_ref())
                     .map(|a| Vec3::from_array(a.hinge))
-                    .unwrap_or(Vec3::new(2.78, 3.0, 1.40));
-                if in_front_or_close(eye, cam_forward, attic_hinge + Vec3::new(0.46, 1.0, 0.0), 2.8) {
+                    .unwrap_or(Vec3::new(2.04, 5.88, 4.00));
+                if in_front_or_close(eye, cam_forward, attic_hinge + Vec3::new(0.46, 0.0, -0.70), 3.2) {
                     let m = Mat4::from_translation(attic_hinge)
-                        * Mat4::from_rotation_y(sim.attic_door_yaw_deg.to_radians());
+                        * Mat4::from_rotation_x(sim.attic_door_yaw_deg.to_radians())
+                        * Mat4::from_scale(Vec3::new(1.0, 1.40 / 2.12, 1.0));
                     self.draw_model(cb, d_attic, m);
+                }
+            }
+            // Escalera retráctil de madera (solo visible cuando la trampilla está abierta)
+            if sim.attic_hatch_open {
+                if let Some(ladder) = &self.attic_ladder {
+                    if in_front_or_close(eye, cam_forward, Vec3::new(2.50, 4.50, 3.30), 3.6) {
+                        self.draw_model(cb, ladder, Mat4::IDENTITY);
+                    }
                 }
             }
             if let (Some(d_ward), Some(man)) = (&self.door_wardrobe, &sim.manifest) {
@@ -1180,8 +1195,8 @@ impl VulkanRenderer {
                     texel_and_thresh: [
                         1.0 / (off_extent.width.max(1) as f32),
                         1.0 / (off_extent.height.max(1) as f32),
-                        0.45,
-                        0.43,
+                        0.62,
+                        0.38,
                     ],
                 };
                 dev.cmd_push_constants(
@@ -1751,10 +1766,10 @@ impl VulkanRenderer {
                     }
                 }
                 UiKind::Slider => {
-                    let value = if el.action.as_deref() == Some("set_volume") {
-                        sim.volume
-                    } else {
-                        sim.sensitivity
+                    let value = match el.action.as_deref() {
+                        Some("set_volume") => sim.volume,
+                        Some("set_fov") => sim.fov_deg,
+                        _ => sim.sensitivity,
                     };
                     let t = ((value - el.min) / (el.max - el.min).max(0.01)).clamp(0.0, 1.0);
                     let track_y = el.y + el.h * 0.24;
@@ -1784,6 +1799,7 @@ impl VulkanRenderer {
                 UiKind::Text => {
                     if el.id == "subtitle_txt" {
                         if let Some((_, tex, line_count)) = &self.dialogue_tex[frame] {
+                            let fade = (sim.dialogue_elapsed * 4.5).clamp(0.0, 1.0);
                             unsafe {
                                 self.draw_tex_centered_box(
                                     cb,
@@ -1795,7 +1811,7 @@ impl VulkanRenderer {
                                     0.545,
                                     0.132,
                                     aspect,
-                                    [0.97, 0.94, 0.88, 1.0],
+                                    [0.97, 0.94, 0.88, fade],
                                 );
                             }
                         }
@@ -1984,6 +2000,7 @@ impl Drop for VulkanRenderer {
                 self.door_front.take(),
                 self.door_patio.take(),
                 self.door_wardrobe.take(),
+                self.attic_ladder.take(),
                 self.box_closed.take(),
                 self.box_open.take(),
                 self.spade.take(),

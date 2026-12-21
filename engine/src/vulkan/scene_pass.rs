@@ -29,7 +29,7 @@ pub(crate) fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 
     // 1. Linterna del jugador en primer lugar (solo si está disponible y encendida)
     if sim.flashlight_on && sim.flashlight_available {
         out_pos[0] = [eye.x, eye.y - 0.08, eye.z, 2.0];
-        out_col[0] = [0.98, 0.94, 0.86, 4.6];
+        out_col[0] = [0.98, 0.94, 0.86, 2.85];
         slot = 1;
     }
 
@@ -100,7 +100,13 @@ pub(crate) fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 
             }
             let lp = Vec3::from_array(l.pos);
             let dist_sq = lp.distance_squared(eye);
-            let score = intensity / (1.0 + dist_sq * 0.08);
+            // Descarta luces cuyo alcance físico no llega al jugador (evita evaluarlas en mesh.frag)
+            let range2 = intensity * 15.0 + 10.0;
+            if dist_sq >= range2 {
+                continue;
+            }
+            let floor_penalty = if (lp.y - eye.y).abs() > 3.0 { 0.35 } else { 1.0 };
+            let score = (intensity * floor_penalty) / (1.0 + dist_sq * 0.08);
             candidates.push((
                 score,
                 [l.pos[0], l.pos[1], l.pos[2], 1.0],

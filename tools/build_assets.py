@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from build_boxes import build_box_closed, build_box_open
 from build_city import build_city
-from build_house import build_door, build_house, build_wardrobe_door
+from build_house import build_attic_ladder, build_door, build_house, build_wardrobe_door
 from build_phone import build_job_app, build_phone
 from build_spade import build_spade
 from textures import generate_all_textures
@@ -75,6 +75,10 @@ def main() -> None:
     door_wardrobe = build_wardrobe_door(tex, width=0.65, height=2.04)
     door_wardrobe.export_glb(models_dir, "door_wardrobe")
     door_wardrobe.export_obj(models_dir, "door_wardrobe")
+
+    attic_ladder = build_attic_ladder(tex)
+    attic_ladder.export_glb(models_dir, "attic_ladder")
+    attic_ladder.export_obj(models_dir, "attic_ladder")
 
     print("[6/7] Generando casa completa (3 niveles incl. ático)...")
     house_full, manifest = build_house(tex, include_ceiling=True)

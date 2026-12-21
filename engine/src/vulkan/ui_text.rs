@@ -55,15 +55,9 @@ pub(crate) fn resolve_dialogue_text(sim: &GameSimulation, ui: &LuaUiRuntime) -> 
     if full.is_empty() {
         return None;
     }
-    let total_chars = full.chars().count();
-    let shown = ((sim.dialogue_elapsed * 32.0).floor() as usize)
-        .max(1)
-        .min(total_chars);
-    if shown >= total_chars {
-        Some(full.to_string())
-    } else {
-        Some(full.chars().take(shown).collect())
-    }
+    // Devuelve la línea completa de una vez para evitar recrear texturas Vulkan
+    // y llamar queue_wait_idle() por cada carácter. El renderizador aplica fade-in suave.
+    Some(full.to_string())
 }
 
 #[cfg(target_os = "android")]
@@ -175,6 +169,9 @@ pub(crate) fn resolve_element_text(
             "opt_volume" if el.kind == UiKind::Slider => {
                 let pct = (sim.volume * 100.0).round() as i32;
                 return Some(format!("{base}: {pct}%"));
+            }
+            "opt_fov" if el.kind == UiKind::Slider => {
+                return Some(format!("{base}: {}", sim.fov_deg.round() as i32));
             }
             "opt_quality" => {
                 return Some(format!("{base}: {}", sim.quality.label()));

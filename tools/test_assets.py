@@ -40,6 +40,7 @@ class TestGeneratedAssets(unittest.TestCase):
             "door_front.glb",
             "door_patio.glb",
             "door_wardrobe.glb",
+            "attic_ladder.glb",
             "house.glb",
             "city.glb",
         ]
@@ -72,6 +73,7 @@ class TestGeneratedAssets(unittest.TestCase):
         self.assertGreaterEqual(len(m["props"]["shovel_horde"]), 3)
         self.assertIn("job_app_spawn", m["props"])
         self.assertIn("attic_hatch", m["props"])
+        self.assertIsNone(m["props"]["attic_hatch"]["blocker"])
         self.assertGreaterEqual(len(m["switches"]), 7)
         self.assertGreaterEqual(len(m["lights"]), 12)
         ws_names = {w["name"] for w in m["walk_surfaces"]}
@@ -161,6 +163,8 @@ class TestGeneratedAssets(unittest.TestCase):
         self.assertIn("set_volume", layout)
         self.assertIn("btn_fps", layout)
         self.assertIn("cycle_fps", layout)
+        self.assertIn("sld_fov", layout)
+        self.assertIn("set_fov", layout)
 
     def test_shaders_vulkan_y_android_64_bits(self):
         shader_dir = os.path.join(ROOT, "engine", "shaders")

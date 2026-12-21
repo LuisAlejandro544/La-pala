@@ -35,7 +35,10 @@ impl GameSimulation {
                 let ny = (ptr.y() / h).clamp(0.0, 1.0);
 
                 if let Some(action_name) = self.hit_test_ui(ui, nx, ny) {
-                    if action_name == "set_sensitivity" || action_name == "set_volume" {
+                    if action_name == "set_sensitivity"
+                        || action_name == "set_volume"
+                        || action_name == "set_fov"
+                    {
                         self.slider_pointer = Some(pid);
                         self.active_slider_action = Some(action_name.clone());
                         self.update_slider_by_action(ui, &action_name, nx);
@@ -139,6 +142,7 @@ impl GameSimulation {
         match action {
             "set_volume" => self.set_volume(val),
             "set_sensitivity" => self.sensitivity = val,
+            "set_fov" => self.fov_deg = val.clamp(60.0, 120.0),
             _ => {}
         }
     }

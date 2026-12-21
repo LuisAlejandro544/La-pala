@@ -53,6 +53,7 @@ fn load_scene_models(app: &AndroidApp) -> vulkan::renderer::SceneModels {
         door_front: load("models/door_front.glb"),
         door_patio: load("models/door_patio.glb"),
         door_wardrobe: load("models/door_wardrobe.glb"),
+        attic_ladder: load("models/attic_ladder.glb"),
         box_closed: load("models/box_closed.glb"),
         box_open: load("models/box_open.glb"),
         spade: load("models/spade.glb"),
@@ -189,10 +190,15 @@ pub fn android_main(app: AndroidApp) {
             if let Err(err) = eng.render_frame(&sim, &ui_runtime) {
                 log::warn!("Fallo al renderizar frame Vulkan 1.1: {err}");
             }
-            let target_dt = sim.target_fps.frame_duration();
-            if let Some(remaining) = target_dt.checked_sub(frame_start.elapsed()) {
-                if remaining > std::time::Duration::from_micros(500) {
-                    std::thread::sleep(remaining);
+            // En 60 FPS dejamos que FIFO vsync marque el ritmo para evitar oversleep en Android;
+            // en 30/45 FPS dormimos dejando 1 ms de margen para el planificador.
+            if sim.target_fps != game::TargetFps::Fps60 {
+                let target_dt = sim.target_fps.frame_duration();
+                if let Some(remaining) = target_dt.checked_sub(frame_start.elapsed()) {
+                    let margin = std::time::Duration::from_millis(1);
+                    if remaining > std::time::Duration::from_millis(4) {
+                        std::thread::sleep(remaining - margin);
+                    }
                 }
             }
         }
