@@ -84,13 +84,18 @@ Contexto técnico consolidado del proyecto **La pala** para que cualquier asiste
     - **Tipografía con jerarquía multi-peso (`1024×512`, 468 glifos):** `tools/build_font_atlas.py` empaqueta 4 pesos reales (`title` Bold 52 pt, `button` Bold 40 pt, `normal` Book 36 pt, `small` Book 26 pt) con cabecera `STYLE|role|lh|base|pt` y filas `G|role|...` (conservando compatibilidad con el formato legado de 8 campos). `ui_text.rs` asigna `FontRole` por elemento (`element_font_role`) y `text_cache_key(text, role, wrap)` evita colisiones en la caché LRU de 160 entradas.
     - **Animaciones declarativas (`assets/ui/animations.lua` + `engine/src/lua_ui/anim.rs`):** 11 presets (`hero_logo`, `screen_title`, `panel_card`, `button_primary`, `button_secondary`, `control_row`, `hud_badge`, `hud_action_pulse`, `hud_action`, `alert_spade`, `text_soft`) con entradas, curvas de easing, ciclos `idle` y compresión táctil. `GameSimulation::set_screen` reinicia `screen_elapsed` y limpia `pressed_element_id`; `tick.rs` avanza `screen_elapsed` incluso fuera de HUD.
     - `LuaUiRuntime::from_sources` ahora recibe un 5.º parámetro `anim_src: Option<&str>`.
+39. **Empaquetado ligero, firma compartida y Release automático (v1.0):**
+    - `android/app/build.gradle.kts` usa `androidResources.ignoreAssetsPattern` con `!<dir>textures:!*.obj:!*.mtl` (manteniendo los patrones por defecto) para excluir ~5,9 MB no usados en tiempo de ejecución en **debug** y **release**, sin borrarlos del repo (los usa `tools/`).
+    - `signingConfigs.create("sharedRelease")` se asigna **tanto a `debug` como a `release`** leyendo `KEYSTORE_FILE`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` y `KEY_PASSWORD` desde entorno/propiedades.
+    - `.github/workflows/android-release.yml` se activa **solo** en `release: [published]` con etiqueta `>= v1.0` (`v1.0`, `v1.0.0`, `v1.1`, `release-v1.0`, etc.), exige los 4 secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`), verifica con `apksigner` y `unzip -l`, extrae notas de `CHANGELOG.md` y adjunta el APK al Release.
+    - `.github/workflows/android-build.yml` también carga los mismos secrets para firmar el APK `debug` con la misma llave (con aviso si aún no están configurados).
 
 ---
 
 ## 4. Limitaciones actuales conocidas (oportunidades de mejora)
 - El entorno contenedor local **no** tiene `rustc`, `cargo`, `glslc` ni Android NDK; la compilación Rust/SPIR-V/APK se verifica en GitHub Actions.
 - El contenedor local sí tiene `python3` (stdlib), `gcc`, `ImageMagick`, `node`, `npm` y `playwright-cli`.
-- La app compila la librería Rust en `--release`, mientras Gradle aún empaqueta con `assembleDebug`; la firma release para Uptodown está en `ROADMAP.md`.
+- La versión actual del juego es **`v1.0`** en toda la documentación (`CHANGELOG.md`, `README.md`, `ROADMAP.md`, `STRUCTURE.md`, `README_AI.md`, `AI_CONTEXT.md`).
 
 ---
 

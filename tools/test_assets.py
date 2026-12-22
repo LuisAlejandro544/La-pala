@@ -260,11 +260,37 @@ class TestGeneratedAssets(unittest.TestCase):
             gradle = f.read()
         self.assertIn("arm64-v8a", gradle)
         self.assertNotIn("armeabi-v7a", gradle)
+        self.assertIn("minSdk = 29", gradle)
+        self.assertIn("!<dir>textures", gradle)
         with open(os.path.join(ROOT, "android", "app", "src", "main", "AndroidManifest.xml"), "r", encoding="utf-8") as f:
             manifest = f.read()
         self.assertIn("android.hardware.vulkan.version", manifest)
         self.assertIn("0x00401000", manifest)
         self.assertIn('android:required="true"', manifest)
+        self.assertIn('android:icon="@mipmap/ic_launcher"', manifest)
+        self.assertIn('android:roundIcon="@mipmap/ic_launcher_round"', manifest)
+
+        res_dir = os.path.join(ROOT, "android", "app", "src", "main", "res")
+        for rel in (
+            "mipmap-anydpi-v26/ic_launcher.xml",
+            "mipmap-anydpi-v26/ic_launcher_round.xml",
+            "mipmap-mdpi/ic_launcher.webp",
+            "mipmap-hdpi/ic_launcher.webp",
+            "mipmap-xhdpi/ic_launcher.webp",
+            "mipmap-xxhdpi/ic_launcher.webp",
+            "mipmap-xxxhdpi/ic_launcher.webp",
+            "mipmap-xxxhdpi/ic_launcher_foreground.webp",
+            "values/ic_launcher_background.xml",
+        ):
+            self.assertTrue(os.path.exists(os.path.join(res_dir, rel)), f"Falta recurso de ícono: {rel}")
+
+        for rel in (
+            "app_icon_actual.webp",
+            "la_pala_store_logo_512.png",
+            "la_pala_store_logo_512.webp",
+            "la_pala_store_logo_1024.png",
+        ):
+            self.assertTrue(os.path.exists(os.path.join(ROOT, "store_assets", rel)), f"Falta asset de tienda: {rel}")
 
 
 if __name__ == "__main__":

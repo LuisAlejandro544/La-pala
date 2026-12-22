@@ -6,7 +6,8 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 .
 ├── .github/
 │   └── workflows/
-│       └── android-build.yml          # CI en GitHub Actions: Python assets + cargo check/test/clean + cargo-ndk + Gradle 9.9.4 APK
+│       ├── android-build.yml          # CI Debug en push/manual: firma compartida con Release cuando hay secrets
+│       └── android-release.yml        # CI Release (tags >= v1.0): APK firmado + notas de CHANGELOG.md adjuntado al Release
 ├── android/
 │   ├── build.gradle.kts               # Plugin AGP 9.5.0 (Kotlin nativo integrado)
 │   ├── settings.gradle.kts            # Repositorios (google, mavenCentral, gradlePluginPortal) y módulo :app
@@ -14,9 +15,10 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   ├── gradle/wrapper/
 │   │   └── gradle-wrapper.properties  # Pin de Gradle 9.9.4
 │   └── app/
-│       ├── build.gradle.kts           # arm64-v8a exclusivo, minSdk 29, assets.srcDirs("../../assets"), jvmToolchain(17)
+│       ├── build.gradle.kts           # arm64-v8a, minSdk 29, excluye textures/.obj/.mtl, firma compartida debug/release
 │       └── src/main/
-│           ├── AndroidManifest.xml    # Exige Vulkan 1.1 (0x00401000, level 1), sensorLandscape y NativeActivity
+│           ├── AndroidManifest.xml    # Exige Android 10+ (minSdk 29), Vulkan 1.1, sensorLandscape, ícono WebP y NativeActivity
+│           ├── res/                   # Adaptive Icon + mipmaps WebP sin pérdida (ic_launcher*.webp)
 │           └── java/com/golpedelapala/game/
 │               └── MainActivity.kt    # Host mínimo en Kotlin con corrutinas, fullscreen inmersivo y cutout shortEdges
 ├── assets/
@@ -133,6 +135,7 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   ├── render_preview.py              # Genera láminas PNG de inspección en renders/ (incl. attic_city_sheet.png)
 │   └── test_assets.py                 # Suite unittest (7 pruebas: GLB+PBR+AO, city, ático, WAV, marcas, SVG 9-slice, Lua/anim, fuente multi-peso y Android)
 ├── renders/                           # Hojas visuales generadas por consola (spade_sheet, boxes_sheet, house_*, attic_city_sheet)
+├── store_assets/                      # Ícono WebP sin pérdida actual y logo limpio 512/1024 px para tiendas (fuera del APK)
 ├── src/                               # Solo Hello World web para mantener activo el entorno de previsualización
 │   ├── App.tsx
 │   ├── index.css
@@ -140,9 +143,10 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 ├── index.html                         # Entrada web mínima
 ├── metadata.json                      # Metadatos del entorno
 ├── package.json                       # Configuración Vite/React del entorno web
+├── CHANGELOG.md                       # Notas de lanzamiento de la v1.0 usadas por GitHub Releases
 ├── LICENSE                            # Licencia de todos los derechos reservados de "La pala"
-├── README.md                          # Guía general y arranque rápido
-├── ROADMAP.md                         # Plan de mejoras futuras
+├── README.md                          # Guía general y arranque rápido (v1.0)
+├── ROADMAP.md                         # Estado actual (v1.0) y plan de mejoras futuras
 ├── STRUCTURE.md                       # Este documento
 ├── AI_CONTEXT.md                      # Contexto técnico para IA
 ├── AGENTS.md                          # Reglas para agentes de código

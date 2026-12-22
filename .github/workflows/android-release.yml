@@ -1,0 +1,231 @@
+name: Publicar APK Release Android 64 bits (Vulkan 1.1)
+
+# Pipeline automático de lanzamiento para "La pala":
+# - Se activa SOLO cuando se publica un GitHub Release.
+# - Valida que la etiqueta de release sea a partir de v1.0 (ej. v1.0, v1.0.0, v1.1, v2.0, release-v1.0).
+# - Compila el motor Rust 1.100.1 (--release, arm64-v8a) y el APK Release firmado con secrets.
+# - Verifica la firma con apksigner y toma las notas de lanzamiento desde CHANGELOG.md.
+# - Adjunta el APK Release firmado directamente al GitHub Release y como artefacto.
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  release-apk:
+    runs-on: ubuntu-latest
+    env:
+      RUST_VERSION: "1.100.1"
+      NDK_VERSION: "28.0.13004108"
+      ANDROID_TARGET: "aarch64-linux-android"
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+
+    steps:
+      - name: Obtener código fuente
+        uses: actions/checkout@v4
+
+      - name: Validar etiqueta de release (>= v1.0)
+        id: check_tag
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          tag = os.environ.get("RELEASE_TAG", "").strip()
+          m = re.fullmatch(r"(?:release[-/])?v?(\d+)\.(\d+)(?:\.(\d+))?", tag, re.IGNORECASE)
+          out_path = os.environ["GITHUB_OUTPUT"]
+          if not m:
+              print(f"Etiqueta ignorada (no es una versión de release válida >= v1.0): {tag!r}")
+              with open(out_path, "a", encoding="utf-8") as f:
+                  f.write("valid=false\n")
+              raise SystemExit(0)
+
+          major, minor, patch = int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+          if major < 1:
+              print(f"Etiqueta ignorada (anterior a v1.0): {tag!r}")
+              with open(out_path, "a", encoding="utf-8") as f:
+                  f.write("valid=false\n")
+              raise SystemExit(0)
+
+          version_name = f"{major}.{minor}.{patch}" if m.group(3) is not None else f"{major}.{minor}"
+          version_code = max(1, major * 10000 + minor * 100 + patch)
+          print(f"Etiqueta válida: {tag} -> versionName={version_name}, versionCode={version_code}")
+          with open(out_path, "a", encoding="utf-8") as f:
+              f.write("valid=true\n")
+              f.write(f"version_name={version_name}\n")
+              f.write(f"version_code={version_code}\n")
+          PY
+
+      - name: Verificar secrets de firma obligatorios
+        if: steps.check_tag.outputs.valid == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          missing=0
+          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::Falta el secret obligatorio en GitHub: $name"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          KS_PATH="$RUNNER_TEMP/la-pala-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KS_PATH"
+          if [ ! -s "$KS_PATH" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 no se decodificó a un archivo válido."
+            exit 1
+          fi
+          echo "KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+
+      - name: Verificar y regenerar assets 3D con Python
+        if: steps.check_tag.outputs.valid == 'true'
+        run: |
+          python3 tools/build_assets.py
+          python3 -m unittest tools/test_assets.py
+
+      - name: Instalar dependencias de sistema para audio Linux (alsa-sys)
+        if: steps.check_tag.outputs.valid == 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+
+      - name: Instalar Java 17 y Android SDK/NDK
+        if: steps.check_tag.outputs.valid == 'true'
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Instalar Android NDK r28 (incluye glslc Vulkan 1.1)
+        if: steps.check_tag.outputs.valid == 'true'
+        run: |
+          yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses >/dev/null || true
+          $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-35" "build-tools;36.0.0" "ndk;${NDK_VERSION}"
+          echo "ANDROID_NDK=$ANDROID_HOME/ndk/${NDK_VERSION}" >> $GITHUB_ENV
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> $GITHUB_ENV
+          echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/${NDK_VERSION}" >> $GITHUB_ENV
+          echo "$ANDROID_HOME/ndk/${NDK_VERSION}/shader-tools/linux-x86_64" >> $GITHUB_PATH
+
+      - name: Instalar Rust 1.100.1 (solo 64 bits)
+        if: steps.check_tag.outputs.valid == 'true'
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          targets: aarch64-linux-android
+
+      - name: Instalar cargo-ndk
+        if: steps.check_tag.outputs.valid == 'true'
+        run: cargo install cargo-ndk --locked
+
+      - name: Comprobar compilación y tests unitarios en Rust (cargo check / test / clean)
+        if: steps.check_tag.outputs.valid == 'true'
+        working-directory: engine
+        run: |
+          cargo check --all-targets
+          cargo test --lib
+          cargo clean
+
+      - name: Compilar librería nativa Rust 64 bits (Vulkan 1.1 + Lua 5.5.1 + SVG 2)
+        if: steps.check_tag.outputs.valid == 'true'
+        working-directory: engine
+        run: |
+          cargo ndk -t arm64-v8a --platform 29 -o ../android/app/src/main/jniLibs build --release
+
+      - name: Configurar Gradle 9.9.4 (compatible con AGP 9.5.0)
+        if: steps.check_tag.outputs.valid == 'true'
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.9.4"
+
+      - name: Generar APK Release firmado (64 bits, sin Google Play)
+        if: steps.check_tag.outputs.valid == 'true'
+        working-directory: android
+        env:
+          APP_VERSION_NAME: ${{ steps.check_tag.outputs.version_name }}
+          APP_VERSION_CODE: ${{ steps.check_tag.outputs.version_code }}
+        run: |
+          gradle wrapper --gradle-version 9.9.4
+          chmod +x ./gradlew
+          ./gradlew assembleRelease
+
+      - name: Verificar firma y exclusión de assets no usados
+        if: steps.check_tag.outputs.valid == 'true'
+        run: |
+          RAW_APK=$(ls android/app/build/outputs/apk/release/*.apk | head -n 1)
+          OUT_APK="LaPala-${RELEASE_TAG}-arm64-vulkan11-release.apk"
+          cp "$RAW_APK" "$OUT_APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$OUT_APK"
+          if unzip -l "$OUT_APK" | grep -E 'assets/(textures/|models/.*\.(obj|mtl)$)'; then
+            echo "::error::El APK aún incluye archivos excluidos (textures/ o .obj/.mtl)."
+            exit 1
+          fi
+          ls -lh "$OUT_APK"
+          echo "RELEASE_APK=$OUT_APK" >> "$GITHUB_ENV"
+
+      - name: Extraer notas de lanzamiento desde CHANGELOG.md
+        if: steps.check_tag.outputs.valid == 'true'
+        run: |
+          python3 - <<'PY'
+          import os, re
+
+          tag = os.environ.get("RELEASE_TAG", "").strip()
+          m = re.fullmatch(r"(?:release[-/])?v?(\d+\.\d+(?:\.\d+)?)", tag, re.IGNORECASE)
+          ver = m.group(1) if m else ""
+          candidates = []
+          if ver:
+              candidates.extend([f"v{ver}", ver])
+              if ver.endswith(".0") and ver.count(".") == 2:
+                  short = ver[:-2]
+                  candidates.extend([f"v{short}", short])
+
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          sections = re.split(r"(?m)^(?=## )", text)
+          chosen = None
+          for sec in sections:
+              header = sec.splitlines()[0].strip() if sec.splitlines() else ""
+              for c in candidates:
+                  if re.search(rf"\b{re.escape(c)}\b", header, re.IGNORECASE):
+                      chosen = sec.strip()
+                      break
+              if chosen:
+                  break
+          if not chosen:
+              for sec in sections:
+                  if sec.startswith("## "):
+                      chosen = sec.strip()
+                      break
+          notes = chosen or text.strip()
+          with open("release_notes.md", "w", encoding="utf-8") as f:
+              f.write(notes + "\n")
+          print("Notas extraídas para el release:")
+          print(notes[:400])
+          PY
+
+      - name: Publicar notas de CHANGELOG.md y adjuntar APK al GitHub Release
+        if: steps.check_tag.outputs.valid == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release edit "$RELEASE_TAG" --notes-file release_notes.md
+          gh release upload "$RELEASE_TAG" "$RELEASE_APK" --clobber
+
+      - name: Subir APK Release como artefacto
+        if: steps.check_tag.outputs.valid == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: LaPala-arm64-vulkan11-release-apk
+          path: ${{ env.RELEASE_APK }}
+
+      - name: Limpiar archivos sensibles y temporales
+        if: always()
+        run: rm -f "$RUNNER_TEMP/la-pala-release.jks" release_notes.md

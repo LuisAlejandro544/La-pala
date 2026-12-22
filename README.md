@@ -50,14 +50,15 @@ python3 -m unittest tools/test_assets.py -v
 ```
 
 ## Compilar el APK desde el teléfono (GitHub Actions)
-1. Sube este repositorio a la rama `main` en GitHub.
-2. Abre la pestaña **Actions** y ejecuta **Compilar APK Android 64 bits (Vulkan 1.1)**.
-3. El workflow ejecuta automáticamente:
-   - Regeneración y validación de assets 3D, Lua, SVG y `.txt`.
-   - `cargo check --all-targets`, `cargo test --lib` y `cargo clean`.
-   - `cargo ndk -t arm64-v8a --platform 29 -o ../android/app/src/main/jniLibs build --release`.
-   - Generación del wrapper `9.9.4` y `./gradlew assembleDebug`.
-4. Descarga el artefacto `LaPala-arm64-vulkan11-apk`.
+- **APK Debug (en cada `push` a `main` o ejecución manual):** workflow **Compilar APK Android 64 bits (Vulkan 1.1)** (`android-build.yml`). Usa la misma firma del *Release* si están configurados los secrets en GitHub.
+- **APK Release firmado (solo al publicar un GitHub Release con etiqueta `>= v1.0`, ej. `v1.0`, `v1.1`, `v2.0` o `release-v1.0`):** workflow **Publicar APK Release Android 64 bits (Vulkan 1.1)** (`android-release.yml`). Toma las notas desde [`CHANGELOG.md`](CHANGELOG.md), verifica la firma con `apksigner` y adjunta el APK al Release.
+- **APK más ligero:** tanto en `debug` como en `release`, Gradle excluye `assets/textures/` y `assets/models/*.obj`/`.mtl` porque las texturas ya van incrustadas en los `.glb` (siguen en el repo para `tools/`).
+
+### Secrets de GitHub para firmar el APK (`Settings → Secrets and variables → Actions`)
+- `ANDROID_KEYSTORE_BASE64` — archivo `.jks`/`.keystore` convertido a Base64 en una sola línea.
+- `ANDROID_KEYSTORE_PASSWORD` — contraseña del keystore.
+- `ANDROID_KEY_ALIAS` — alias de la llave.
+- `ANDROID_KEY_PASSWORD` — contraseña de la llave.
 
 ## Pantallas del juego
 La interfaz está separada en **7 pantallas declarativas y responsivas** definidas en `assets/ui/layout.lua` (anclajes + márgenes seguros + contenedores Flexbox + presets de `animations.lua` + paneles 9-slice SVG 2):
@@ -75,8 +76,9 @@ El código propio, arte 3D, texturas, SVGs, guión y textos de **La pala** está
 ## Documentación del proyecto
 | Archivo | Propósito |
 | --- | --- |
+| [`CHANGELOG.md`](CHANGELOG.md) | Notas de cambios de la **v1.0** usadas automáticamente por GitHub Releases. |
 | [`LICENSE`](LICENSE) | Licencia de todos los derechos reservados del juego **La pala**. |
-| [`ROADMAP.md`](ROADMAP.md) | Plan de mejoras y próximas versiones del juego. |
+| [`ROADMAP.md`](ROADMAP.md) | Estado actual (**v1.0**) y plan de mejoras futuras. |
 | [`STRUCTURE.md`](STRUCTURE.md) | Árbol completo de archivos y función de cada módulo. |
 | [`MEME_AGARRAR_LA_PALA.md`](MEME_AGARRAR_LA_PALA.md) | Investigación detallada y contexto cultural del meme. |
 | [`AI_CONTEXT.md`](AI_CONTEXT.md) | Contexto técnico profundo y bugs ya resueltos para asistentes IA. |

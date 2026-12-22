@@ -6,6 +6,25 @@ plugins {
     id("com.android.application")
 }
 
+// Lee la firma compartida (debug y release) desde variables de entorno o propiedades Gradle.
+val keystorePath = System.getenv("KEYSTORE_FILE")?.takeIf { it.isNotBlank() }
+    ?: (project.findProperty("KEYSTORE_FILE") as String?)?.takeIf { it.isNotBlank() }
+val keystorePassword = System.getenv("KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: (project.findProperty("KEYSTORE_PASSWORD") as String?)?.takeIf { it.isNotBlank() }
+val keystoreAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    ?: (project.findProperty("KEY_ALIAS") as String?)?.takeIf { it.isNotBlank() }
+val keystoreKeyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+    ?: (project.findProperty("KEY_PASSWORD") as String?)?.takeIf { it.isNotBlank() }
+val releaseKeystoreFile = keystorePath?.let { file(it) }
+val hasSharedSigning = releaseKeystoreFile != null
+    && releaseKeystoreFile.exists()
+    && keystorePassword != null
+    && keystoreAlias != null
+    && keystoreKeyPassword != null
+
+val appVersionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "1.0.0"
+val appVersionCode = System.getenv("APP_VERSION_CODE")?.toIntOrNull()?.coerceAtLeast(1) ?: 1
+
 android {
     namespace = "com.golpedelapala.game"
     compileSdk = 35
@@ -15,8 +34,8 @@ android {
         applicationId = "com.golpedelapala.game"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         // EXCLUSIVO 64 bits: no se empaquetan librerías de 32 bits.
         ndk {
@@ -25,15 +44,43 @@ android {
         }
     }
 
+    // Excluye activos que solo usan las herramientas de desarrollo en `tools/`
+    // (carpeta `textures/`, ya embebida en los `.glb`, y modelos de inspección `.obj`/`.mtl`).
+    // Aplica por igual a APKs debug y release sin borrar archivos del repositorio.
+    androidResources {
+        ignoreAssetsPattern =
+            "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!<dir>textures:!*.obj:!*.mtl"
+    }
+
+    signingConfigs {
+        if (hasSharedSigning) {
+            create("sharedRelease") {
+                storeFile = releaseKeystoreFile
+                storePassword = keystorePassword
+                keyAlias = keystoreAlias
+                keyPassword = keystoreKeyPassword
+            }
+        }
+    }
+
     buildTypes {
-        release {
+        getByName("debug") {
+            // Usa exactamente la misma firma que release cuando los secrets están disponibles.
+            if (hasSharedSigning) {
+                signingConfig = signingConfigs.getByName("sharedRelease")
+            }
+        }
+        getByName("release") {
             isMinifyEnabled = false
+            if (hasSharedSigning) {
+                signingConfig = signingConfigs.getByName("sharedRelease")
+            }
         }
     }
 
     sourceSets {
         getByName("main") {
-            // Reutiliza directamente los modelos .glb, texturas, scripts Lua 5.5.1, SVG 2 y .txt
+            // Reutiliza directamente los modelos .glb, audios, scripts Lua 5.5.1, SVG 2 y .txt
             assets.srcDirs("../../assets")
             jniLibs.srcDirs("src/main/jniLibs")
         }

@@ -74,12 +74,35 @@ jobs:
         with:
           gradle-version: "9.9.4"
 
+      - name: Preparar firma compartida (misma llave que Release)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            KS_PATH="$RUNNER_TEMP/la-pala-shared.jks"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KS_PATH"
+            echo "KEYSTORE_FILE=$KS_PATH" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$ANDROID_KEY_ALIAS" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$ANDROID_KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "Firma compartida de release aplicada al APK debug."
+          else
+            echo "::warning::Faltan secrets de firma en GitHub; este APK debug usará la firma temporal de Android."
+          fi
+
       - name: Generar APK Android 64 bits con gradlew 9.9.4 (sin Google Play)
         working-directory: android
         run: |
           gradle wrapper --gradle-version 9.9.4
           chmod +x ./gradlew
           ./gradlew assembleDebug
+
+      - name: Limpiar keystore temporal
+        if: always()
+        run: rm -f "$RUNNER_TEMP/la-pala-shared.jks"
 
       - name: Subir APK descargable
         uses: actions/upload-artifact@v4
