@@ -11,6 +11,8 @@ use ash::vk;
 use std::ffi::CString;
 
 #[cfg(target_os = "android")]
+pub(crate) const SHADOW_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/shadow.vert.spv"));
+#[cfg(target_os = "android")]
 pub(crate) const MESH_VERT_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mesh.vert.spv"));
 #[cfg(target_os = "android")]
 pub(crate) const MESH_FRAG_SPV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mesh.frag.spv"));
@@ -44,6 +46,81 @@ pub(crate) fn create_shader_module(dev: &ash::Device, spv: &[u8]) -> Result<vk::
         .map_err(|e| format!("Error creando VkShaderModule: {e}"))
 }
 
+/// Pipeline solo-profundidad para el Shadow Map de la linterna (Vulkan 1.1).
+/// Aplica `depth_bias` constante y por pendiente para eliminar shadow acne.
+#[cfg(target_os = "android")]
+pub(crate) fn create_shadow_pipeline(
+    dev: &ash::Device,
+    render_pass: vk::RenderPass,
+    layout: vk::PipelineLayout,
+    pipeline_cache: vk::PipelineCache,
+) -> Result<vk::Pipeline, String> {
+    let vert = create_shader_module(dev, SHADOW_VERT_SPV)?;
+    let entry = CString::new("main").unwrap();
+    let stages = [vk::PipelineShaderStageCreateInfo::default()
+        .stage(vk::ShaderStageFlags::VERTEX)
+        .module(vert)
+        .name(&entry)];
+
+    let binding_desc = vk::VertexInputBindingDescription {
+        binding: 0,
+        stride: std::mem::size_of::<Vertex>() as u32,
+        input_rate: vk::VertexInputRate::VERTEX,
+    };
+    let attr_desc = vk::VertexInputAttributeDescription {
+        location: 0,
+        binding: 0,
+        format: vk::Format::R32G32B32_SFLOAT,
+        offset: 0,
+    };
+    let vertex_input = vk::PipelineVertexInputStateCreateInfo::default()
+        .vertex_binding_descriptions(std::slice::from_ref(&binding_desc))
+        .vertex_attribute_descriptions(std::slice::from_ref(&attr_desc));
+    let input_assembly = vk::PipelineInputAssemblyStateCreateInfo::default()
+        .topology(vk::PrimitiveTopology::TRIANGLE_LIST);
+    let viewport_state = vk::PipelineViewportStateCreateInfo::default()
+        .viewport_count(1)
+        .scissor_count(1);
+    let rasterizer = vk::PipelineRasterizationStateCreateInfo::default()
+        .polygon_mode(vk::PolygonMode::FILL)
+        .line_width(1.0)
+        .cull_mode(vk::CullModeFlags::BACK)
+        .front_face(vk::FrontFace::COUNTER_CLOCKWISE)
+        .depth_bias_enable(true)
+        .depth_bias_constant_factor(1.5)
+        .depth_bias_slope_factor(2.0);
+    let multisampling = vk::PipelineMultisampleStateCreateInfo::default()
+        .rasterization_samples(vk::SampleCountFlags::TYPE_1);
+    let depth_stencil = vk::PipelineDepthStencilStateCreateInfo::default()
+        .depth_test_enable(true)
+        .depth_write_enable(true)
+        .depth_compare_op(vk::CompareOp::LESS_OR_EQUAL);
+    let color_blend = vk::PipelineColorBlendStateCreateInfo::default();
+    let dyn_states = [vk::DynamicState::VIEWPORT, vk::DynamicState::SCISSOR];
+    let dynamic_state =
+        vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dyn_states);
+
+    let info = vk::GraphicsPipelineCreateInfo::default()
+        .stages(&stages)
+        .vertex_input_state(&vertex_input)
+        .input_assembly_state(&input_assembly)
+        .viewport_state(&viewport_state)
+        .rasterization_state(&rasterizer)
+        .multisample_state(&multisampling)
+        .depth_stencil_state(&depth_stencil)
+        .color_blend_state(&color_blend)
+        .dynamic_state(&dynamic_state)
+        .layout(layout)
+        .render_pass(render_pass)
+        .subpass(0);
+
+    let res = unsafe { dev.create_graphics_pipelines(pipeline_cache, &[info], None) };
+    unsafe {
+        dev.destroy_shader_module(vert, None);
+    }
+    res.map(|v| v[0])
+        .map_err(|(_, e)| format!("Error creando shadow pipeline Vulkan 1.1: {e}"))
+}
 
 #[cfg(target_os = "android")]
 pub(crate) fn create_mesh_pipeline(
@@ -89,6 +166,12 @@ pub(crate) fn create_mesh_pipeline(
             binding: 0,
             format: vk::Format::R32G32_SFLOAT,
             offset: 24,
+        },
+        vk::VertexInputAttributeDescription {
+            location: 3,
+            binding: 0,
+            format: vk::Format::R32_SFLOAT,
+            offset: 32,
         },
     ];
     let vertex_input = vk::PipelineVertexInputStateCreateInfo::default()

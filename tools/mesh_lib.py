@@ -105,6 +105,8 @@ class Material:
     metallic: float = 0.0
     roughness: float = 0.8
     texture_path: Optional[str] = None
+    normal_path: Optional[str] = None
+    mr_path: Optional[str] = None
     double_sided: bool = False
     emissive: Tuple[float, float, float] = (0.0, 0.0, 0.0)
 
@@ -115,13 +117,15 @@ class SubMesh:
     positions: List[Vec3] = field(default_factory=list)
     normals: List[Vec3] = field(default_factory=list)
     uvs: List[Vec2] = field(default_factory=list)
+    aos: List[float] = field(default_factory=list)
     indices: List[int] = field(default_factory=list)
 
-    def add_vertex(self, p: Vec3, n: Vec3, uv: Vec2) -> int:
+    def add_vertex(self, p: Vec3, n: Vec3, uv: Vec2, ao: float = 1.0) -> int:
         idx = len(self.positions)
         self.positions.append(p)
         self.normals.append(v_norm(n))
         self.uvs.append(uv)
+        self.aos.append(ao)
         return idx
 
     def add_tri(self, i0: int, i1: int, i2: int) -> None:
@@ -258,7 +262,8 @@ class SceneModel:
                 continue
             dst = self.mesh(mname)
             base = len(dst.positions)
-            for p, n, uv in zip(sm.positions, sm.normals, sm.uvs):
+            src_aos = sm.aos if len(sm.aos) == len(sm.positions) else [1.0] * len(sm.positions)
+            for p, n, uv, ao in zip(sm.positions, sm.normals, sm.uvs, src_aos):
                 tp = xform_point(p, pos, rx, ry, rz, scale)
                 inv = (
                     n[0] / (scale[0] if abs(scale[0]) > 1e-8 else 1.0),
@@ -275,6 +280,7 @@ class SceneModel:
                 dst.positions.append(tp)
                 dst.normals.append(v_norm(tn))
                 dst.uvs.append(uv)
+                dst.aos.append(ao)
             for idx in sm.indices:
                 dst.indices.append(base + idx)
 
@@ -600,6 +606,18 @@ class SceneModel:
         tex_cache: Dict[str, int] = {}
         mat_names = [m for m, sm in self.submeshes.items() if sm.indices]
 
+        def embed_png(path: str) -> int:
+            if path not in tex_cache:
+                with open(path, "rb") as tf:
+                    png_bytes = tf.read()
+                bv_idx = push_bytes(png_bytes)
+                img_idx = len(images)
+                images.append({"bufferView": bv_idx, "mimeType": "image/png"})
+                tex_idx = len(textures)
+                textures.append({"sampler": 0, "source": img_idx})
+                tex_cache[path] = tex_idx
+            return tex_cache[path]
+
         for mname in mat_names:
             mat = self.materials[mname]
             pbr: dict = {
@@ -608,18 +626,13 @@ class SceneModel:
                 "roughnessFactor": float(mat.roughness),
             }
             if mat.texture_path and os.path.exists(mat.texture_path):
-                if mat.texture_path not in tex_cache:
-                    with open(mat.texture_path, "rb") as tf:
-                        png_bytes = tf.read()
-                    bv_idx = push_bytes(png_bytes)
-                    img_idx = len(images)
-                    images.append({"bufferView": bv_idx, "mimeType": "image/png"})
-                    tex_idx = len(textures)
-                    textures.append({"sampler": 0, "source": img_idx})
-                    tex_cache[mat.texture_path] = tex_idx
-                pbr["baseColorTexture"] = {"index": tex_cache[mat.texture_path]}
+                pbr["baseColorTexture"] = {"index": embed_png(mat.texture_path)}
+            if mat.mr_path and os.path.exists(mat.mr_path):
+                pbr["metallicRoughnessTexture"] = {"index": embed_png(mat.mr_path)}
 
             mdef: dict = {"name": mname, "pbrMetallicRoughness": pbr}
+            if mat.normal_path and os.path.exists(mat.normal_path):
+                mdef["normalTexture"] = {"index": embed_png(mat.normal_path), "scale": 1.0}
             if mat.double_sided:
                 mdef["doubleSided"] = True
             if mat.base_color[3] < 0.99:
@@ -676,6 +689,21 @@ class SceneModel:
                 "type": "VEC2",
             })
 
+            # COLOR_0 (AO horneado en RGB lineal, A=1.0)
+            src_aos = sm.aos if len(sm.aos) == len(sm.positions) else [1.0] * len(sm.positions)
+            col_buf = bytearray()
+            for ao in src_aos:
+                v = max(0.0, min(1.0, float(ao)))
+                col_buf.extend(struct.pack("<ffff", v, v, v, 1.0))
+            bv_col = push_bytes(bytes(col_buf), 34962)
+            acc_col = len(accessors)
+            accessors.append({
+                "bufferView": bv_col,
+                "componentType": 5126,
+                "count": len(sm.positions),
+                "type": "VEC4",
+            })
+
             # INDICES (UINT32)
             idx_buf = struct.pack(f"<{len(sm.indices)}I", *sm.indices)
             bv_idx = push_bytes(idx_buf, 34963)
@@ -688,7 +716,12 @@ class SceneModel:
             })
 
             primitives.append({
-                "attributes": {"POSITION": acc_pos, "NORMAL": acc_norm, "TEXCOORD_0": acc_uv},
+                "attributes": {
+                    "POSITION": acc_pos,
+                    "NORMAL": acc_norm,
+                    "TEXCOORD_0": acc_uv,
+                    "COLOR_0": acc_col,
+                },
                 "indices": acc_idx,
                 "material": mat_idx,
             })

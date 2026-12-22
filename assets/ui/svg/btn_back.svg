@@ -1,5 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 84">
-  <rect x="4" y="4" width="232" height="76" rx="18" fill="#2b2622" stroke="#c8925a" stroke-width="5"/>
+  <defs>
+    <linearGradient id="backFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3c342e"/>
+      <stop offset="52%" stop-color="#27211d"/>
+      <stop offset="100%" stop-color="#191512"/>
+    </linearGradient>
+    <linearGradient id="backBorder" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e0b072"/>
+      <stop offset="100%" stop-color="#805830"/>
+    </linearGradient>
+    <linearGradient id="backSheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffebd0" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#ffebd0" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="232" height="76" rx="18" fill="url(#backFill)" stroke="url(#backBorder)" stroke-width="4.5"/>
+  <rect x="9" y="8" width="222" height="68" rx="14" fill="none" stroke="#110e0b" stroke-opacity="0.58" stroke-width="1.5"/>
+  <rect x="12" y="9" width="216" height="24" rx="11" fill="url(#backSheen)"/>
   <path d="M62,24 L38,42 L62,60" fill="none" stroke="#f7efe0" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
   <line x1="40" y1="42" x2="76" y2="42" stroke="#eba83d" stroke-width="6" stroke-linecap="round"/>
 </svg>

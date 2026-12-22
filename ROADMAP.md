@@ -57,20 +57,34 @@ Este documento describe la evolución planificada del juego. **Actualmente apena
 
 ---
 
-## v1.5 — Pulido visual, tipografía y feedback táctil (Próximo)
-- **Tipografía de mayor resolución:** reemplazar el mapa de bits `5×7` por una fuente rasterizada más nítida (atlas SDF o TTF embebido con licencia permisiva SIL OFL/Apache-2.0).
+## v1.5 — Gráficos comerciales, sombras reales, PBR, post-procesado y tipografía (Completado)
+- **Diálogos sin spoilers del sueño:** se ajustaron `dlg_dream_city`, `dlg_shelf_market` y `dlg_shelf_cafe` en `es_dialogues.txt`.
+- **Sombras reales en la linterna (Shadow Map `1024×1024` + PCF 3×3):** pase depth-only (`shadow.vert`) compatible 100% con Vulkan 1.1.
+- **AO horneado desde Python (`tools/bake_ao.py`):** oclusión ambiental por vértice (`COLOR_0`) integrada en `box_open`, `house` y `city`.
+- **PBR real (Cook-Torrance GGX) + mapas de relieve y rugosidad (`tools/pbr_maps.py`):** 29 normal maps (`*_n.png`) y 29 mapas glTF 2.0 `*_mr.png` (`G=roughness`, `B=metallic`, charcos húmedos en asfalto y cinta brillante en cartón).
+- **Post-procesado de nivel comercial:** bloom gaussiano separable en 2 pasadas (`1/4` res), ACES Filmic, split-toning *Terror 3:33*, unsharp mask adaptativo y dithering anti-banding para pantallas AMOLED de 8 bits.
+- **Tipografía anti-aliased:** atlas `font_atlas.png` + `font_atlas.txt` (DejaVu Sans Bold, licencia permisiva Bitstream Vera / DejaVu, 117 glifos ASCII + español) con respaldo automático al bitmap `5×7`.
+- **Caché de texto LRU y volumen de sistema Android:** evicción LRU de 160 entradas en `renderer.rs` (sin textos desaparecidos en Ajustes/Game Over) y botones físicos de volumen funcionales (`STREAM_MUSIC`).
+
+---
+
+## v1.6 — Interfaz comercial responsiva, 9-slice SVG 2, tipografía multi-peso y animaciones Lua (Completado)
+- **Layout responsivo con anclajes y Flexbox (`layout_solver.rs`):** las 7 pantallas de `assets/ui/layout.lua` combinan `anchor`/`offset_x`/`offset_y`, márgenes seguros (`Theme.safe_area`) y contenedores Flexbox anidados (`row`/`column`, `justify`, `align_items`, `gap`, `padding`, `flex_grow`, `keep_aspect`). Renderizado y hit-testing táctil comparten exactamente el mismo solucionador.
+- **Estilo visual comercial en SVG 2 (`resvg 0.51.0`):** 7 paneles/sombras **9-slice** (`panel_{kraft,dark,steel,danger,success}_9s.svg`, `badge_amber_9s.svg`, `ui_shadow_9s.svg`) y botones principales con degradados (`btn_{play,settings,controls,back}.svg`), renderizados con malla 3×3 en `ui_vb`/`ui_ib` sin cambiar shaders (`UiPush` se mantiene en **32 B**).
+- **Tipografía con jerarquía multi-peso (`1024×512`, 468 glifos):** atlas anti-aliased con **4 pesos reales** (`title` Bold 52 pt, `button` Bold 40 pt, `normal` Book 36 pt, `small` Book 26 pt) generados desde fuentes permisivas DejaVu, alineación real `left`/`center` y `FontRole` integrado en la caché LRU de texto.
+- **Animaciones declarativas (`assets/ui/animations.lua` + `anim.rs`):** 11 presets con entradas, curvas de easing (`out_quad`, `out_cubic`, `out_back`, `in_out_sine`, `spring_soft`), ciclos `idle` (`pulse`, `breathe`, `float`, `glow`, `flicker_horror`) y compresión táctil al presionar (`pressed_element_id`).
+
+---
+
+## v1.7 — Pulido táctil, optimización Vulkan 1.1 y preparación para tiendas de terceros (Próximo)
 - **Icono oficial del APK y splash:** agregar `mipmap-*` y `ic_launcher` sin marcas registradas.
 - **Feedback táctil y vibración:** pulso háptico opcional al tocar la puerta, abrir la caja, vibración real cuando suena el celular y en el susto final.
 - **Animación de solapas de caja:** transición suave de solapas en `box_closed` → `box_open`.
 - **Botones de diagnóstico y localización extra:** variantes regionales de `.txt` (rioplatense, neutro, etc.).
 - **Completar `assets/audio/LICENSES.txt`** documentando `phone_ring.wav` y `power_out.wav`.
-- **Detalles urbanos:** eliminar el solapamiento de líneas amarillas discontinuas en los cruces de `build_city.py`, añadir más interiores interactivos en las tiendas y eventos de pesadilla dentro del sueño.
-
----
-
-## v1.6 — Optimización Vulkan 1.1 y preparación para tiendas de terceros
+- **Detalles urbanos:** eliminar el solapamiento de líneas amarillas discontinuas en los cruces de `build_city.py`, añadir más interiores interactivos en las tiendas y eventos inquietantes en la ciudad.
 - **Pre-rotación nativa opcional en shaders:** evitar rotación en el compositor en GPUs donde `pre_transform = current_transform` ahorre batería y ancho de banda.
-- **Sombras suaves proyectadas** y mapas de oclusión ambiental ligeros horneados desde Python (`tools/`).
+- **Evaluación opcional de `taffy` (MIT):** si en el futuro se requieren layouts complejos con CSS Grid o wrapping automático, sustituir `layout_solver.rs` manteniendo `layout.lua` intacto.
 - **Frustum culling y batching** para reducir draw calls en la ciudad extensa y sus interiores.
 - **Firma release del APK (`assembleRelease`)** y guía de publicación en Uptodown (metadatos, capturas y política de privacidad offline).
 

@@ -1,6 +1,7 @@
 package com.golpedelapala.game
 
 import android.app.NativeActivity
+import android.media.AudioManager
 import android.os.Bundle
 import android.view.View
 import kotlinx.coroutines.CoroutineScope
@@ -19,6 +20,9 @@ class MainActivity : NativeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Vincula los botones físicos de volumen al canal multimedia para abrir la barra
+        // de volumen de Android y subir o bajar el sonido del juego directamente.
+        volumeControlStream = AudioManager.STREAM_MUSIC
         hideSystemBarsAsync()
     }
 

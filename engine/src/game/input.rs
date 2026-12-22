@@ -1,11 +1,24 @@
 //! Procesamiento de entrada táctil en Android (joystick circular, mirada,
-//! botones UI de Lua, botón correr y sliders independientes de volumen y sensibilidad).
+//! botones UI de Lua, botón correr y sliders independientes de volumen, sensibilidad y FOV).
+//! Usa el mismo `layout_solver::resolve_screen_layout` que el renderizador Vulkan 1.1
+//! para que el área táctil coincida exactamente en 16:9, 19.5:9, 20:9 y 21:9.
 
 use super::{screen_lua_name, GameSimulation, ScreenId};
 #[cfg(target_os = "android")]
-use crate::lua_ui::{LuaUiRuntime, UiKind};
+use crate::lua_ui::{layout_solver::resolve_screen_layout, normalize_asset_key, LuaUiRuntime, UiElement, UiKind};
 #[cfg(target_os = "android")]
 use glam::Vec2;
+
+#[cfg(target_os = "android")]
+fn lookup_svg_aspect(ui: &LuaUiRuntime, el: &UiElement) -> Option<f32> {
+    el.svg
+        .as_deref()
+        .or(el.svg_on.as_deref())
+        .or(el.svg_off.as_deref())
+        .or(el.asset.as_deref())
+        .and_then(|s| ui.svg_textures.get(&normalize_asset_key(s)))
+        .map(|t| (t.width.max(1) as f32) / (t.height.max(1) as f32))
+}
 
 impl GameSimulation {
     #[cfg(target_os = "android")]
@@ -34,7 +47,8 @@ impl GameSimulation {
                 let nx = (ptr.x() / w).clamp(0.0, 1.0);
                 let ny = (ptr.y() / h).clamp(0.0, 1.0);
 
-                if let Some(action_name) = self.hit_test_ui(ui, nx, ny) {
+                if let Some((el_id, action_name)) = self.hit_test_ui(ui, nx, ny) {
+                    self.pressed_element_id = Some(el_id);
                     if action_name == "set_sensitivity"
                         || action_name == "set_volume"
                         || action_name == "set_fov"
@@ -54,7 +68,7 @@ impl GameSimulation {
                 if self.screen == ScreenId::Hud {
                     if nx < 0.42 && self.joy_pointer.is_none() {
                         self.joy_pointer = Some(pid);
-                        self.update_joystick(nx, ny);
+                        self.update_joystick(ui, nx, ny);
                     } else if self.look_pointer.is_none() {
                         self.look_pointer = Some(pid);
                         self.look_last = Vec2::new(nx, ny);
@@ -71,7 +85,7 @@ impl GameSimulation {
                             self.update_slider_by_action(ui, &act, nx);
                         }
                     } else if self.joy_pointer == Some(pid) {
-                        self.update_joystick(nx, ny);
+                        self.update_joystick(ui, nx, ny);
                     } else if self.look_pointer == Some(pid) {
                         let delta = Vec2::new(nx, ny) - self.look_last;
                         self.look_last = Vec2::new(nx, ny);
@@ -89,6 +103,7 @@ impl GameSimulation {
                 } else {
                     Some(motion.pointer_at_index(idx).pointer_id())
                 };
+                self.pressed_element_id = None;
                 if pid.is_none() || self.joy_pointer == pid {
                     self.joy_pointer = None;
                     self.move_input = Vec2::ZERO;
@@ -111,8 +126,26 @@ impl GameSimulation {
     }
 
     #[cfg(target_os = "android")]
-    fn update_joystick(&mut self, nx: f32, ny: f32) {
-        let center = Vec2::new(0.13, 0.74);
+    fn joystick_center(&self, ui: &LuaUiRuntime) -> Vec2 {
+        if let Some(scr) = ui.screens.get("hud") {
+            let aspect = self.last_aspect.max(0.5);
+            let resolved = resolve_screen_layout(
+                scr,
+                aspect,
+                ui.safe_insets,
+                |cond| self.is_visible(cond),
+                |el| lookup_svg_aspect(ui, el),
+            );
+            if let Some(joy) = resolved.iter().find(|r| r.element.id == "joy_base") {
+                return Vec2::new(joy.rect.x, joy.rect.y);
+            }
+        }
+        Vec2::new(0.13, 0.74)
+    }
+
+    #[cfg(target_os = "android")]
+    fn update_joystick(&mut self, ui: &LuaUiRuntime, nx: f32, ny: f32) {
+        let center = self.joystick_center(ui);
         let aspect = self.last_aspect.max(0.5);
         let max_r_y = 0.095;
         let dx_sq = (nx - center.x) * aspect;
@@ -129,16 +162,23 @@ impl GameSimulation {
         let Some(scr) = ui.screens.get("settings") else {
             return;
         };
-        let Some(el) = scr
-            .elements
+        let aspect = self.last_aspect.max(0.5);
+        let resolved = resolve_screen_layout(
+            scr,
+            aspect,
+            ui.safe_insets,
+            |cond| self.is_visible(cond),
+            |el| lookup_svg_aspect(ui, el),
+        );
+        let Some(item) = resolved
             .iter()
-            .find(|e| e.kind == UiKind::Slider && e.action.as_deref() == Some(action))
+            .find(|r| r.element.kind == UiKind::Slider && r.element.action.as_deref() == Some(action))
         else {
             return;
         };
-        let left = el.x - el.w * 0.5;
-        let t = ((nx - left) / el.w.max(0.01)).clamp(0.0, 1.0);
-        let val = el.min + (el.max - el.min) * t;
+        let left = item.rect.left();
+        let t = ((nx - left) / item.rect.w.max(0.01)).clamp(0.0, 1.0);
+        let val = item.element.min + (item.element.max - item.element.min) * t;
         match action {
             "set_volume" => self.set_volume(val),
             "set_sensitivity" => self.sensitivity = val,
@@ -148,34 +188,35 @@ impl GameSimulation {
     }
 
     #[cfg(target_os = "android")]
-    fn hit_test_ui(&self, ui: &LuaUiRuntime, nx: f32, ny: f32) -> Option<String> {
+    fn hit_test_ui(&self, ui: &LuaUiRuntime, nx: f32, ny: f32) -> Option<(String, String)> {
         let scr_name = screen_lua_name(self.screen);
         let scr = ui.screens.get(scr_name)?;
         let aspect = self.last_aspect.max(0.5);
-        for el in scr.elements.iter().rev() {
+        let resolved = resolve_screen_layout(
+            scr,
+            aspect,
+            ui.safe_insets,
+            |cond| self.is_visible(cond),
+            |el| lookup_svg_aspect(ui, el),
+        );
+        for item in resolved.iter().rev() {
+            let el = item.element;
             if !matches!(el.kind, UiKind::Button | UiKind::Toggle | UiKind::Slider) {
                 continue;
             }
-            if !self.is_visible(el.visible_if.as_deref()) {
-                continue;
-            }
             let draw_w = if el.keep_aspect {
-                let svg_aspect = el
-                    .svg
-                    .as_deref()
-                    .or(el.svg_on.as_deref())
-                    .or(el.svg_off.as_deref())
-                    .and_then(|s| ui.svg_textures.get(&crate::lua_ui::normalize_asset_key(s)))
-                    .map(|t| (t.width.max(1) as f32) / (t.height.max(1) as f32))
-                    .unwrap_or(1.0);
-                (el.h * svg_aspect / aspect).min(el.w.max(0.05) * 1.4)
+                lookup_svg_aspect(ui, el)
+                    .map(|svg_aspect| (item.rect.h * svg_aspect / aspect).min(item.rect.w.max(0.05) * 1.4))
+                    .unwrap_or(item.rect.w)
             } else {
-                el.w
+                item.rect.w
             };
             let half_w = draw_w * 0.56;
-            let half_h = el.h * 0.56;
-            if (nx - el.x).abs() <= half_w && (ny - el.y).abs() <= half_h {
-                return el.action.clone();
+            let half_h = item.rect.h * 0.56;
+            if (nx - item.rect.x).abs() <= half_w && (ny - item.rect.y).abs() <= half_h {
+                if let Some(act) = el.action.clone() {
+                    return Some((el.id.clone(), act));
+                }
             }
         }
         None

@@ -1,10 +1,12 @@
-//! Resolución de textos, etiquetas dinámicas (incl. volumen %), ajustes de línea,
-//! colores de toggles y subtítulos con efecto máquina de escribir.
+//! Resolución de textos, jerarquía tipográfica (`FontRole`), etiquetas dinámicas,
+//! ajustes de línea, colores/estilos 9-slice de toggles y subtítulos.
 
+#[cfg(target_os = "android")]
+use super::font::FontRole;
 #[cfg(target_os = "android")]
 use crate::game::{GameSimulation, InteractTarget, StoryStage};
 #[cfg(target_os = "android")]
-use crate::lua_ui::{LuaUiRuntime, UiKind};
+use crate::lua_ui::{LuaUiRuntime, UiElement, UiKind};
 
 #[cfg(target_os = "android")]
 pub(crate) const DEFAULT_TEXT_WRAP: usize = 38;
@@ -25,8 +27,32 @@ pub(crate) fn element_wrap_chars(id: &str) -> usize {
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn text_cache_key(text: &str, wrap_chars: usize) -> String {
-    format!("{wrap_chars}|{text}")
+pub(crate) fn element_font_role(el: &UiElement) -> FontRole {
+    match el.id.as_str() {
+        "logo" | "heading" | "ending_title" => FontRole::Title,
+        "btn_flash" | "btn_run" => FontRole::Small,
+        _ => FontRole::from_name(&el.font_weight),
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn text_cache_key(text: &str, role: FontRole, wrap_chars: usize) -> String {
+    format!("{}|{wrap_chars}|{text}", role.as_key())
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn toggle_nine_slice_style(id: &str, sim: &GameSimulation) -> &'static str {
+    let active = match id {
+        "btn_audio" => sim.audio_enabled,
+        "btn_quality" | "btn_fps" => true,
+        "lbl_fixed" => return "danger",
+        "flt_vhs" => sim.filters.vhs,
+        "flt_bloom" => sim.filters.bloom,
+        "flt_nv" => sim.filters.night_vision,
+        "flt_cine" => sim.filters.cinematic,
+        _ => false,
+    };
+    if active { "amber" } else { "steel" }
 }
 
 #[cfg(target_os = "android")]
@@ -59,8 +85,6 @@ pub(crate) fn resolve_dialogue_text(sim: &GameSimulation, ui: &LuaUiRuntime) -> 
     if full.is_empty() {
         return None;
     }
-    // Devuelve la línea completa de una vez para evitar recrear texturas Vulkan
-    // y llamar queue_wait_idle() por cada carácter. El renderizador aplica fade-in suave.
     Some(full.to_string())
 }
 
@@ -131,7 +155,7 @@ pub(crate) fn resolve_prompt_name(sim: &GameSimulation, ui: &LuaUiRuntime) -> Op
 
 #[cfg(target_os = "android")]
 pub(crate) fn resolve_element_text(
-    el: &crate::lua_ui::UiElement,
+    el: &UiElement,
     sim: &GameSimulation,
     ui: &LuaUiRuntime,
 ) -> Option<String> {
@@ -232,4 +256,3 @@ pub(crate) fn resolve_element_text(
     }
     None
 }
-

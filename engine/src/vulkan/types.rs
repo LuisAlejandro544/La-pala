@@ -9,21 +9,31 @@ use ash::vk;
 #[cfg(target_os = "android")]
 pub(crate) const FRAMES_IN_FLIGHT: usize = 2;
 
-/// Uniforme std140 compartido con `mesh.vert` y `mesh.frag` (512 bytes exactos).
+/// Uniforme std140 compartido con `shadow.vert`, `mesh.vert` y `mesh.frag` (592 bytes exactos).
 #[cfg(target_os = "android")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct SceneUniform {
-    pub(crate) view_proj: [[f32; 4]; 4],
-    pub(crate) cam_pos: [f32; 4],
-    pub(crate) cam_dir: [f32; 4],
-    pub(crate) fog_params: [f32; 4],
-    pub(crate) render_flags: [f32; 4],
-    pub(crate) light_pos: [[f32; 4]; 12],
-    pub(crate) light_col: [[f32; 4]; 12],
+    pub(crate) view_proj: [[f32; 4]; 4],       // 0..64
+    pub(crate) light_view_proj: [[f32; 4]; 4], // 64..128
+    pub(crate) cam_pos: [f32; 4],              // 128..144
+    pub(crate) cam_dir: [f32; 4],              // 144..160
+    pub(crate) fog_params: [f32; 4],           // 160..176
+    pub(crate) render_flags: [f32; 4],         // 176..192
+    pub(crate) shadow_params: [f32; 4],        // 192..208
+    pub(crate) light_pos: [[f32; 4]; 12],      // 208..400
+    pub(crate) light_col: [[f32; 4]; 12],      // 400..592
 }
 
-/// Push constants 3D (96 bytes <= 128 B garantizados por Vulkan 1.1).
+/// Push constants del pase de sombras (64 bytes <= 128 B garantizados por Vulkan 1.1).
+#[cfg(target_os = "android")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct ShadowPush {
+    pub(crate) model: [[f32; 4]; 4],
+}
+
+/// Push constants 3D PBR (112 bytes <= 128 B garantizados por Vulkan 1.1).
 #[cfg(target_os = "android")]
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -31,14 +41,16 @@ pub(crate) struct ObjectPush {
     pub(crate) model: [[f32; 4]; 4],
     pub(crate) base_color: [f32; 4],
     pub(crate) params: [f32; 4],
+    pub(crate) pbr_flags: [f32; 4],
 }
 
-/// Push constants de bloom en 1/4 de resolución (16 bytes <= 128 B).
+/// Push constants de bloom gaussiano separable en 1/4 res (32 bytes <= 128 B).
 #[cfg(target_os = "android")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct BloomPush {
     pub(crate) texel_and_thresh: [f32; 4],
+    pub(crate) dir_and_mode: [f32; 4],
 }
 
 /// Push constants de post-procesado (48 bytes <= 128 B garantizados por Vulkan 1.1).
@@ -85,7 +97,10 @@ pub(crate) struct GpuPrimitive {
     pub(crate) index_buffer: vk::Buffer,
     pub(crate) index_memory: vk::DeviceMemory,
     pub(crate) index_count: u32,
-    pub(crate) texture_idx: Option<usize>,
+    /// Descriptor set PBR (set=1: binding 0=albedo, 1=normal, 2=metallic-roughness).
+    pub(crate) material_set: vk::DescriptorSet,
+    pub(crate) has_normal: bool,
+    pub(crate) has_mr: bool,
     pub(crate) base_color: [f32; 4],
     pub(crate) metallic: f32,
     pub(crate) roughness: f32,
@@ -96,6 +111,15 @@ pub(crate) struct GpuPrimitive {
 pub(crate) struct GpuModel {
     pub(crate) primitives: Vec<GpuPrimitive>,
     pub(crate) textures: Vec<GpuTexture>,
+}
+
+#[cfg(target_os = "android")]
+pub(crate) struct ShadowTarget {
+    pub(crate) depth_image: vk::Image,
+    pub(crate) depth_memory: vk::DeviceMemory,
+    pub(crate) depth_view: vk::ImageView,
+    pub(crate) framebuffer: vk::Framebuffer,
+    pub(crate) extent: vk::Extent2D,
 }
 
 #[cfg(target_os = "android")]

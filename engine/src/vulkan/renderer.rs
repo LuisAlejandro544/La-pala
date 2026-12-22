@@ -23,11 +23,15 @@ use crate::assets::DecodedImage;
 #[cfg(target_os = "android")]
 use crate::game::{GameSimulation, InteractTarget, ScreenId, StoryStage, screen_lua_name};
 #[cfg(target_os = "android")]
-use crate::lua_ui::{LuaUiRuntime, UiKind, normalize_asset_key};
+use crate::lua_ui::anim::evaluate_element_anim;
+#[cfg(target_os = "android")]
+use crate::lua_ui::layout_solver::resolve_screen_layout;
+#[cfg(target_os = "android")]
+use crate::lua_ui::{nine_slice_asset_key, normalize_asset_key, LuaUiRuntime, UiElement, UiKind};
 #[cfg(target_os = "android")]
 use crate::vulkan::device::VulkanContext;
 #[cfg(target_os = "android")]
-use crate::vulkan::font::rasterize_text_wrapped;
+use crate::vulkan::font::{rasterize_text_styled, FontRole};
 #[cfg(target_os = "android")]
 use ash::vk;
 #[cfg(target_os = "android")]
@@ -37,16 +41,30 @@ use std::collections::HashMap;
 
 
 #[cfg(target_os = "android")]
+const MAX_TEXT_CACHE_ENTRIES: usize = 160;
+
+#[cfg(target_os = "android")]
+const SHADOW_MAP_SIZE: u32 = 1024;
+
+#[cfg(target_os = "android")]
 pub struct VulkanRenderer {
     pub ctx: VulkanContext,
     pipeline_cache: vk::PipelineCache,
     descriptor_pool: vk::DescriptorPool,
     scene_set_layout: vk::DescriptorSetLayout,
+    material_set_layout: vk::DescriptorSetLayout,
     tex_set_layout: vk::DescriptorSetLayout,
+    shadow_render_pass: vk::RenderPass,
+    shadow_target: ShadowTarget,
+    shadow_sampler: vk::Sampler,
+    shadow_pipeline_layout: vk::PipelineLayout,
+    shadow_pipeline: vk::Pipeline,
     offscreen_render_pass: vk::RenderPass,
     offscreen: OffscreenTarget,
     offscreen_color_set: vk::DescriptorSet,
     bloom_render_pass: vk::RenderPass,
+    bloom_tmp: BloomTarget,
+    bloom_tmp_set: vk::DescriptorSet,
     bloom_target: BloomTarget,
     bloom_color_set: vk::DescriptorSet,
     last_render_scale: f32,
@@ -69,6 +87,7 @@ pub struct VulkanRenderer {
     ui_ib: vk::Buffer,
     ui_ib_mem: vk::DeviceMemory,
     white_tex: GpuTexture,
+    flat_normal_tex: GpuTexture,
     house: Option<GpuModel>,
     door_bedroom: Option<GpuModel>,
     door_front: Option<GpuModel>,
@@ -83,7 +102,9 @@ pub struct VulkanRenderer {
     job_app: Option<GpuModel>,
     city: Option<GpuModel>,
     svg_textures: HashMap<String, GpuTexture>,
-    text_cache: HashMap<String, (GpuTexture, usize)>,
+    text_cache: HashMap<String, (GpuTexture, usize, u64)>,
+    text_frame_counter: u64,
+    free_text_desc_sets: Vec<vk::DescriptorSet>,
     dialogue_desc_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
     dialogue_tex: [Option<(String, GpuTexture, usize)>; FRAMES_IN_FLIGHT],
     command_buffers: [vk::CommandBuffer; FRAMES_IN_FLIGHT],
@@ -102,7 +123,8 @@ impl VulkanRenderer {
         models: &SceneModels,
         ui: &LuaUiRuntime,
     ) -> Result<Self, String> {
-        if MESH_VERT_SPV.is_empty()
+        if SHADOW_VERT_SPV.is_empty()
+            || MESH_VERT_SPV.is_empty()
             || MESH_FRAG_SPV.is_empty()
             || BLOOM_FRAG_SPV.is_empty()
             || POST_VERT_SPV.is_empty()
@@ -115,20 +137,53 @@ impl VulkanRenderer {
 
         let dev = &ctx.device;
 
-        // Descriptor layouts
-        let scene_binding = vk::DescriptorSetLayoutBinding::default()
-            .binding(0)
-            .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
-            .descriptor_count(1)
-            .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT);
+        // Descriptor layouts:
+        // set = 0 (escena): binding 0 = SceneUniform UBO, binding 1 = Shadow Map linterna
+        let scene_bindings = [
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(0)
+                .descriptor_type(vk::DescriptorType::UNIFORM_BUFFER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(1)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+        ];
         let scene_set_layout = unsafe {
             dev.create_descriptor_set_layout(
-                &vk::DescriptorSetLayoutCreateInfo::default()
-                    .bindings(std::slice::from_ref(&scene_binding)),
+                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&scene_bindings),
                 None,
             )
         }
         .map_err(|e| format!("Error creando scene_set_layout: {e}"))?;
+
+        // set = 1 (material PBR): binding 0 = albedo (SRGB), 1 = normal (UNORM), 2 = MR (UNORM)
+        let material_bindings = [
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(0)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(1)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+            vk::DescriptorSetLayoutBinding::default()
+                .binding(2)
+                .descriptor_type(vk::DescriptorType::COMBINED_IMAGE_SAMPLER)
+                .descriptor_count(1)
+                .stage_flags(vk::ShaderStageFlags::FRAGMENT),
+        ];
+        let material_set_layout = unsafe {
+            dev.create_descriptor_set_layout(
+                &vk::DescriptorSetLayoutCreateInfo::default().bindings(&material_bindings),
+                None,
+            )
+        }
+        .map_err(|e| format!("Error creando material_set_layout: {e}"))?;
 
         let tex_binding = vk::DescriptorSetLayoutBinding::default()
             .binding(0)
@@ -144,7 +199,7 @@ impl VulkanRenderer {
         }
         .map_err(|e| format!("Error creando tex_set_layout: {e}"))?;
 
-        // Pool de descriptores para escena 3D, texturas, bloom en 1/4 res, SVGs y texto
+        // Pool amplio para materiales PBR (3 bindings c/u), shadow map, bloom separable, SVGs y texto LRU
         let pool_sizes = [
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::UNIFORM_BUFFER,
@@ -152,14 +207,14 @@ impl VulkanRenderer {
             },
             vk::DescriptorPoolSize {
                 ty: vk::DescriptorType::COMBINED_IMAGE_SAMPLER,
-                descriptor_count: 512,
+                descriptor_count: 1536,
             },
         ];
         let descriptor_pool = unsafe {
             dev.create_descriptor_pool(
                 &vk::DescriptorPoolCreateInfo::default()
                     .pool_sizes(&pool_sizes)
-                    .max_sets(520),
+                    .max_sets(1200),
                 None,
             )
         }
@@ -172,6 +227,13 @@ impl VulkanRenderer {
 
         let sampler_repeat = create_sampler(dev, vk::SamplerAddressMode::REPEAT)?;
         let sampler_clamp = create_sampler(dev, vk::SamplerAddressMode::CLAMP_TO_EDGE)?;
+        let shadow_sampler = create_shadow_sampler(dev)?;
+
+        // Pase de sombras de la linterna (1024x1024, D32_SFLOAT o D16_UNORM garantizado por Vulkan 1.1)
+        let shadow_depth_fmt = ctx.find_shadow_depth_format();
+        let shadow_render_pass = create_shadow_render_pass(dev, shadow_depth_fmt)?;
+        let shadow_target =
+            create_shadow_target(&ctx, shadow_render_pass, shadow_depth_fmt, SHADOW_MAP_SIZE)?;
 
         // Render pass y target offscreen para el pase 3D con resolución escalable
         let offscreen_render_pass = create_offscreen_render_pass(dev, ctx.swapchain.depth_format)?;
@@ -179,32 +241,50 @@ impl VulkanRenderer {
         let off_extent = calc_offscreen_extent(ctx.swapchain.extent, initial_scale);
         let offscreen = create_offscreen_target(&ctx, offscreen_render_pass, off_extent)?;
 
-        // Render pass y target de bloom en 1/4 de resolución (ultra-ligero para GPUs TBDR)
+        // Render pass y par de targets ping-pong para bloom gaussiano separable en 1/4 res
         let bloom_render_pass = create_bloom_render_pass(dev)?;
         let bloom_extent = calc_bloom_extent(off_extent);
+        let bloom_tmp = create_bloom_target(&ctx, bloom_render_pass, bloom_extent)?;
         let bloom_target = create_bloom_target(&ctx, bloom_render_pass, bloom_extent)?;
 
-        let tex_pair_layouts = [tex_set_layout, tex_set_layout];
+        let tex_triple_layouts = [tex_set_layout, tex_set_layout, tex_set_layout];
         let off_sets = unsafe {
             dev.allocate_descriptor_sets(
                 &vk::DescriptorSetAllocateInfo::default()
                     .descriptor_pool(descriptor_pool)
-                    .set_layouts(&tex_pair_layouts),
+                    .set_layouts(&tex_triple_layouts),
             )
         }
         .map_err(|e| format!("Error asignando descriptores offscreen/bloom: {e}"))?;
         let offscreen_color_set = off_sets[0];
-        let bloom_color_set = off_sets[1];
+        let bloom_tmp_set = off_sets[1];
+        let bloom_color_set = off_sets[2];
         update_texture_descriptor(dev, offscreen_color_set, sampler_clamp, offscreen.color_view);
+        update_texture_descriptor(dev, bloom_tmp_set, sampler_clamp, bloom_tmp.color_view);
         update_texture_descriptor(dev, bloom_color_set, sampler_clamp, bloom_target.color_view);
 
-        // Pipeline layouts (96B 3D, 16B Bloom, 48B Post, 32B UI — todos <= 128B Vulkan 1.1)
+        // Pipeline layouts (64B Shadow, 112B 3D PBR, 32B Bloom, 48B Post, 32B UI — todos <= 128B Vulkan 1.1)
+        let shadow_push_range = vk::PushConstantRange {
+            stage_flags: vk::ShaderStageFlags::VERTEX,
+            offset: 0,
+            size: std::mem::size_of::<ShadowPush>() as u32,
+        };
+        let shadow_pipeline_layout = unsafe {
+            dev.create_pipeline_layout(
+                &vk::PipelineLayoutCreateInfo::default()
+                    .set_layouts(std::slice::from_ref(&scene_set_layout))
+                    .push_constant_ranges(std::slice::from_ref(&shadow_push_range)),
+                None,
+            )
+        }
+        .map_err(|e| format!("Error creando shadow_pipeline_layout: {e}"))?;
+
         let mesh_push_range = vk::PushConstantRange {
             stage_flags: vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
             offset: 0,
             size: std::mem::size_of::<ObjectPush>() as u32,
         };
-        let mesh_layouts = [scene_set_layout, tex_set_layout];
+        let mesh_layouts = [scene_set_layout, material_set_layout];
         let mesh_pipeline_layout = unsafe {
             dev.create_pipeline_layout(
                 &vk::PipelineLayoutCreateInfo::default()
@@ -261,7 +341,9 @@ impl VulkanRenderer {
         }
         .map_err(|e| format!("Error creando ui_pipeline_layout: {e}"))?;
 
-        // Pipelines con PipelineCache compartido (3D -> offscreen, Bloom -> 1/4 res, Post+UI -> swapchain)
+        // Pipelines con PipelineCache compartido (Shadow -> depth, 3D PBR -> offscreen, Bloom -> 1/4 res, Post+UI -> swapchain)
+        let shadow_pipeline =
+            create_shadow_pipeline(dev, shadow_render_pass, shadow_pipeline_layout, pipeline_cache)?;
         let mesh_pipeline =
             create_mesh_pipeline(dev, offscreen_render_pass, mesh_pipeline_layout, pipeline_cache)?;
         let bloom_pipeline =
@@ -271,7 +353,7 @@ impl VulkanRenderer {
         let ui_pipeline =
             create_ui_pipeline(dev, ctx.render_pass, ui_pipeline_layout, pipeline_cache)?;
 
-        // Scene UBOs (512 bytes cada uno)
+        // Scene UBOs (592 bytes cada uno)
         let ubo_size = std::mem::size_of::<SceneUniform>() as vk::DeviceSize;
         let (sb0, sm0) = ctx.create_buffer(
             ubo_size,
@@ -321,16 +403,41 @@ impl VulkanRenderer {
             unsafe {
                 dev.update_descriptor_sets(&[write], &[]);
             }
+            update_scene_shadow_descriptor(
+                dev,
+                scene_sets[i],
+                shadow_sampler,
+                shadow_target.depth_view,
+            );
         }
 
-        // Quad 2D unitario [0..1] x [0..1] para UI SVG/paneles/texto
-        let quad_verts: [UiVertex; 4] = [
-            UiVertex { pos: [0.0, 0.0], uv: [0.0, 0.0] },
-            UiVertex { pos: [1.0, 0.0], uv: [1.0, 0.0] },
-            UiVertex { pos: [1.0, 1.0], uv: [1.0, 1.0] },
-            UiVertex { pos: [0.0, 1.0], uv: [0.0, 1.0] },
-        ];
-        let quad_idx: [u32; 6] = [0, 1, 2, 0, 2, 3];
+        // Quads 2D para UI Vulkan 1.1:
+        // - Quad 0 (indices 0..6): UV completo [0..1]x[0..1] para iconos, texto y fondos.
+        // - Quads 1..=9 (indices 6..60): malla 3x3 con UV [0, 0.25, 0.75, 1.0] para paneles 9-slice sin deformación.
+        let mut quad_verts: Vec<UiVertex> = Vec::with_capacity(40);
+        let mut quad_idx: Vec<u32> = Vec::with_capacity(60);
+        let push_uv_quad = |verts: &mut Vec<UiVertex>, idxs: &mut Vec<u32>, u0: f32, v0: f32, u1: f32, v1: f32| {
+            let base = verts.len() as u32;
+            verts.push(UiVertex { pos: [0.0, 0.0], uv: [u0, v0] });
+            verts.push(UiVertex { pos: [1.0, 0.0], uv: [u1, v0] });
+            verts.push(UiVertex { pos: [1.0, 1.0], uv: [u1, v1] });
+            verts.push(UiVertex { pos: [0.0, 1.0], uv: [u0, v1] });
+            idxs.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        };
+        push_uv_quad(&mut quad_verts, &mut quad_idx, 0.0, 0.0, 1.0, 1.0);
+        let uv_stops = [0.0_f32, 0.25, 0.75, 1.0];
+        for r in 0..3 {
+            for c in 0..3 {
+                push_uv_quad(
+                    &mut quad_verts,
+                    &mut quad_idx,
+                    uv_stops[c],
+                    uv_stops[r],
+                    uv_stops[c + 1],
+                    uv_stops[r + 1],
+                );
+            }
+        }
         let (ui_vb, ui_vb_mem) = upload_buffer_data(
             &ctx,
             as_bytes(&quad_verts),
@@ -357,7 +464,20 @@ impl VulkanRenderer {
             false,
         )?;
 
+        let flat_normal_img = DecodedImage {
+            width: 1,
+            height: 1,
+            pixels: vec![128, 128, 255, 255],
+        };
+        let flat_normal_tex = upload_texture_raw(
+            &ctx,
+            &flat_normal_img,
+            vk::Format::R8G8B8A8_UNORM,
+            false,
+        )?;
+
         // Slots persistentes de descriptor para el diálogo máquina de escribir (cero fugas de pool)
+        let tex_pair_layouts = [tex_set_layout, tex_set_layout];
         let dlg_set_vec = unsafe {
             dev.allocate_descriptor_sets(
                 &vk::DescriptorSetAllocateInfo::default()
@@ -370,59 +490,163 @@ impl VulkanRenderer {
         update_texture_descriptor(dev, dialogue_desc_sets[0], sampler_clamp, white_tex.view);
         update_texture_descriptor(dev, dialogue_desc_sets[1], sampler_clamp, white_tex.view);
 
-        // Sube los 10 modelos .glb con texturas SRGB hardware y mipmaps GPU (mayor cache hit rate)
-        let house = models
-            .house
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
-        let door_bedroom = models
-            .door_bedroom
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
-        let door_front = models
-            .door_front
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
-        let door_patio = models
-            .door_patio
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
-        let door_wardrobe = models
-            .door_wardrobe
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
-        let window_sash = models
-            .window_sash
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
-        let attic_ladder = models
-            .attic_ladder
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
-        let box_closed = models
-            .box_closed
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
-        let box_open = models
-            .box_open
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
-        let spade = models
-            .spade
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
-        let phone = models
-            .phone
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_clamp, m).ok());
-        let job_app = models
-            .job_app
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_clamp, m).ok());
-        let city = models
-            .city
-            .as_ref()
-            .and_then(|m| upload_model(&ctx, descriptor_pool, tex_set_layout, sampler_repeat, m).ok());
+        // Sube los 13 modelos .glb con texturas PBR (albedo SRGB, normal y MR UNORM lineal) + mipmaps GPU
+        let house = models.house.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_repeat,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
+        let door_bedroom = models.door_bedroom.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_repeat,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
+        let door_front = models.door_front.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_repeat,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
+        let door_patio = models.door_patio.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_repeat,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
+        let door_wardrobe = models.door_wardrobe.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_repeat,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
+        let window_sash = models.window_sash.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_repeat,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
+        let attic_ladder = models.attic_ladder.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_repeat,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
+        let box_closed = models.box_closed.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_repeat,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
+        let box_open = models.box_open.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_repeat,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
+        let spade = models.spade.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_repeat,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
+        let phone = models.phone.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_clamp,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
+        let job_app = models.job_app.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_clamp,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
+        let city = models.city.as_ref().and_then(|m| {
+            upload_model(
+                &ctx,
+                descriptor_pool,
+                material_set_layout,
+                sampler_repeat,
+                white_tex.view,
+                flat_normal_tex.view,
+                m,
+            )
+            .ok()
+        });
 
         // Sube texturas SVG 2 rasterizadas por resvg (UNORM sin mipmaps para máxima nitidez 2D)
         let mut svg_textures = HashMap::new();
@@ -490,11 +714,19 @@ impl VulkanRenderer {
             pipeline_cache,
             descriptor_pool,
             scene_set_layout,
+            material_set_layout,
             tex_set_layout,
+            shadow_render_pass,
+            shadow_target,
+            shadow_sampler,
+            shadow_pipeline_layout,
+            shadow_pipeline,
             offscreen_render_pass,
             offscreen,
             offscreen_color_set,
             bloom_render_pass,
+            bloom_tmp,
+            bloom_tmp_set,
             bloom_target,
             bloom_color_set,
             last_render_scale: initial_scale,
@@ -517,6 +749,7 @@ impl VulkanRenderer {
             ui_ib,
             ui_ib_mem,
             white_tex,
+            flat_normal_tex,
             house,
             door_bedroom,
             door_front,
@@ -532,6 +765,8 @@ impl VulkanRenderer {
             city,
             svg_textures,
             text_cache: HashMap::new(),
+            text_frame_counter: 0,
+            free_text_desc_sets: Vec::new(),
             dialogue_desc_sets,
             dialogue_tex: [None, None],
             command_buffers,
@@ -574,6 +809,18 @@ impl VulkanRenderer {
         );
 
         let next_bloom_ext = calc_bloom_extent(next_extent);
+        let new_bloom_tmp = create_bloom_target(&self.ctx, self.bloom_render_pass, next_bloom_ext)?;
+        let old_bloom_tmp = std::mem::replace(&mut self.bloom_tmp, new_bloom_tmp);
+        unsafe {
+            destroy_bloom_target(&self.ctx.device, &old_bloom_tmp);
+        }
+        update_texture_descriptor(
+            &self.ctx.device,
+            self.bloom_tmp_set,
+            self.sampler_clamp,
+            self.bloom_tmp.color_view,
+        );
+
         let new_bloom = create_bloom_target(&self.ctx, self.bloom_render_pass, next_bloom_ext)?;
         let old_bloom = std::mem::replace(&mut self.bloom_target, new_bloom);
         unsafe {
@@ -609,34 +856,80 @@ impl VulkanRenderer {
         Ok(())
     }
 
-    fn ensure_text_texture(&mut self, text: &str, wrap_chars: usize) {
+    fn ensure_text_texture(&mut self, text: &str, role: FontRole, wrap_chars: usize, align: &str) {
         if text.is_empty() {
             return;
         }
-        let key = text_cache_key(text, wrap_chars);
-        if self.text_cache.contains_key(&key) {
+        let key = text_cache_key(text, role, wrap_chars);
+        if let Some(entry) = self.text_cache.get_mut(&key) {
+            entry.2 = self.text_frame_counter;
             return;
         }
-        if self.text_cache.len() >= 96 {
-            return;
+
+        // Reutiliza primero un descriptor libre; si el caché llegó al tope, expulsa el texto
+        // menos recientemente usado de un frame anterior (sin filtrar descriptores Vulkan).
+        let mut reused_set = self.free_text_desc_sets.pop();
+        if reused_set.is_none() && self.text_cache.len() >= MAX_TEXT_CACHE_ENTRIES {
+            let evict_key = self
+                .text_cache
+                .iter()
+                .filter(|(_, (_, _, last_used))| *last_used < self.text_frame_counter)
+                .min_by_key(|(_, (_, _, last_used))| *last_used)
+                .map(|(k, _)| k.clone());
+            if let Some(old_key) = evict_key {
+                if let Some((old_tex, _, _)) = self.text_cache.remove(&old_key) {
+                    unsafe {
+                        // Garantiza que ningún frame en vuelo siga muestreando esta textura.
+                        let _ = self.ctx.device.device_wait_idle();
+                        destroy_texture(&self.ctx.device, &old_tex);
+                    }
+                    reused_set = Some(old_tex.desc_set);
+                }
+            } else {
+                return;
+            }
         }
-        // Escala 3x para letras nítidas y grandes en pantallas móviles de alta densidad
-        let (img, line_count) = rasterize_text_wrapped(text, 3, wrap_chars);
+
+        // Escala 3x para respaldo bitmap y atlas anti-aliased multi-peso cuando está cargado
+        let (img, line_count) = rasterize_text_styled(text, role, 3, wrap_chars, align);
         let decoded = DecodedImage {
             width: img.width,
             height: img.height,
             pixels: img.pixels,
         };
-        if let Ok(tex) = upload_texture(
-            &self.ctx,
-            self.descriptor_pool,
-            self.tex_set_layout,
-            self.sampler_clamp,
-            &decoded,
-            vk::Format::R8G8B8A8_UNORM,
-            false,
-        ) {
-            self.text_cache.insert(key, (tex, line_count));
+        let upload_res = if let Some(desc_set) = reused_set {
+            upload_texture_with_set(
+                &self.ctx,
+                desc_set,
+                self.sampler_clamp,
+                &decoded,
+                vk::Format::R8G8B8A8_UNORM,
+                false,
+            )
+            .map_err(|e| (Some(desc_set), e))
+        } else {
+            upload_texture(
+                &self.ctx,
+                self.descriptor_pool,
+                self.tex_set_layout,
+                self.sampler_clamp,
+                &decoded,
+                vk::Format::R8G8B8A8_UNORM,
+                false,
+            )
+            .map_err(|e| (None, e))
+        };
+        match upload_res {
+            Ok(tex) => {
+                self.text_cache
+                    .insert(key, (tex, line_count, self.text_frame_counter));
+            }
+            Err((maybe_set, err)) => {
+                if let Some(ds) = maybe_set {
+                    self.free_text_desc_sets.push(ds);
+                }
+                log::warn!("No se pudo subir textura de texto '{text}': {err}");
+            }
         }
     }
 
@@ -660,7 +953,13 @@ impl VulkanRenderer {
             }
         }
         if let Some(text) = want {
-            let (img, line_count) = rasterize_text_wrapped(&text, 3, element_wrap_chars("subtitle_txt"));
+            let (img, line_count) = rasterize_text_styled(
+                &text,
+                FontRole::Normal,
+                3,
+                element_wrap_chars("subtitle_txt"),
+                "center",
+            );
             let decoded = DecodedImage {
                 width: img.width,
                 height: img.height,
@@ -688,27 +987,44 @@ impl VulkanRenderer {
             self.recreate_offscreen(target_scale)?;
         }
 
-        // Pre-genera texturas de texto estáticas (los subtítulos máquina de escribir usan su propio slot)
+        // Pre-genera texturas de texto estáticas recorriendo el árbol responsivo (Flexbox + anclajes)
+        let aspect_pre = (self.ctx.swapchain.extent.width.max(1) as f32)
+            / (self.ctx.swapchain.extent.height.max(1) as f32);
         let scr_name = screen_lua_name(sim.screen);
-        let mut needed_texts: Vec<(String, usize)> = Vec::new();
+        let mut needed_texts: Vec<(String, FontRole, usize, String)> = Vec::new();
         if let Some(scr) = ui.screens.get(scr_name) {
-            for el in &scr.elements {
-                if !sim.is_visible(el.visible_if.as_deref()) {
-                    continue;
-                }
+            let resolved = resolve_screen_layout(
+                scr,
+                aspect_pre,
+                ui.safe_insets,
+                |cond| sim.is_visible(cond),
+                |el| self.lookup_element_svg_aspect(el),
+            );
+            for item in resolved {
+                let el = item.element;
                 if el.id == "subtitle_txt" {
                     continue;
                 }
+                let role = element_font_role(el);
                 if el.id == "logo" {
-                    needed_texts.push(("LA PALA".to_string(), DEFAULT_TEXT_WRAP));
+                    needed_texts.push(("LA PALA".to_string(), FontRole::Title, DEFAULT_TEXT_WRAP, "center".to_string()));
                 }
                 if let Some(t) = resolve_element_text(el, sim, ui) {
-                    needed_texts.push((t, element_wrap_chars(&el.id)));
+                    needed_texts.push((t, role, element_wrap_chars(&el.id), el.align.clone()));
                 }
             }
         }
-        for (t, wrap) in needed_texts {
-            self.ensure_text_texture(&t, wrap);
+        self.text_frame_counter = self.text_frame_counter.saturating_add(1);
+        // Marca primero como usados los textos ya cacheados del frame actual para que la
+        // evicción LRU nunca descarte una etiqueta visible en este mismo frame.
+        for (t, role, wrap, _) in &needed_texts {
+            let key = text_cache_key(t, *role, *wrap);
+            if let Some(entry) = self.text_cache.get_mut(&key) {
+                entry.2 = self.text_frame_counter;
+            }
+        }
+        for (t, role, wrap, align) in needed_texts {
+            self.ensure_text_texture(&t, role, wrap, &align);
         }
 
         let frame = self.current_frame;
@@ -794,17 +1110,31 @@ impl VulkanRenderer {
 
         let (light_pos, light_col, active_lights) = pack_scene_lights(sim, eye);
         let effective_lights = active_lights.min(sim.quality.max_lights() as usize);
+        let q_level = sim.quality.shader_level();
+        let shadow_enabled = sim.flashlight_on && sim.flashlight_available && q_level >= 2.0;
+        let shadow_pos = eye + cam_forward * 0.05 - Vec3::Y * 0.06;
+        let light_view = look_at_rh_roll(shadow_pos, shadow_pos + cam_forward, 0.0);
+        let light_proj = perspective_vk(92.0_f32.to_radians(), 1.0, 0.16, 16.0);
+        let light_view_proj = light_proj * light_view;
+        let inv_shadow_res = 1.0 / (self.shadow_target.extent.width.max(1) as f32);
 
         let ubo = SceneUniform {
             view_proj: view_proj.to_cols_array_2d(),
+            light_view_proj: light_view_proj.to_cols_array_2d(),
             cam_pos: [eye.x, eye.y, eye.z, 1.0],
             cam_dir: [cam_forward.x, cam_forward.y, cam_forward.z, 0.0],
             fog_params: [0.015, 0.020, 0.036, fog_density],
             render_flags: [
                 effective_lights as f32,
-                sim.quality.shader_level(),
+                q_level,
                 sim.time_sec,
                 if sim.flashlight_on && sim.flashlight_available { 1.0 } else { 0.0 },
+            ],
+            shadow_params: [
+                if shadow_enabled { 1.0 } else { 0.0 },
+                inv_shadow_res,
+                1.0,
+                0.0,
             ],
             light_pos,
             light_col,
@@ -817,12 +1147,260 @@ impl VulkanRenderer {
             );
         }
 
+        // Posiciones compartidas entre el pase de sombras (Pass 0) y el pase 3D PBR (Pass 1)
+        let (bed_hinge, front_hinge, patio_hinge, porch_pos, porch_yaw, drop_pos, spade_spec) =
+            if let Some(m) = &sim.manifest {
+                let p_hinge = m
+                    .doors
+                    .patio
+                    .as_ref()
+                    .map(|d| Vec3::from_array(d.hinge))
+                    .unwrap_or(Vec3::new(-2.90, 0.0, -3.40));
+                (
+                    Vec3::from_array(m.doors.bedroom.hinge),
+                    Vec3::from_array(m.doors.front.hinge),
+                    p_hinge,
+                    Vec3::from_array(m.props.box_porch.position),
+                    m.props.box_porch.yaw_deg,
+                    Vec3::from_array(m.props.kitchen_drop_spot.position),
+                    (
+                        Vec3::from_array(m.props.spade_reveal.position),
+                        m.props.spade_reveal.pitch_deg,
+                        m.props.spade_reveal.yaw_deg,
+                        m.props.spade_reveal.roll_deg,
+                    ),
+                )
+            } else {
+                (
+                    Vec3::new(1.0, 3.0, 1.55),
+                    Vec3::new(0.34, 0.0, 4.60),
+                    Vec3::new(-2.90, 0.0, -3.40),
+                    Vec3::new(0.80, 0.016, 5.22),
+                    12.0,
+                    Vec3::new(1.55, 0.885, -1.15),
+                    (Vec3::new(1.55, 1.00, -1.15), -38.0, -135.0, -14.0),
+                )
+            };
+
         let cb = self.command_buffers[frame];
         unsafe {
             dev.reset_command_buffer(cb, vk::CommandBufferResetFlags::empty())
                 .map_err(|e| format!("Error reseteando command buffer: {e}"))?;
             dev.begin_command_buffer(cb, &vk::CommandBufferBeginInfo::default())
                 .map_err(|e| format!("Error iniciando command buffer: {e}"))?;
+
+            // === PASE 0: SHADOW MAP DE LA LINTERNA (solo en MEDIO..MAX con linterna encendida) ===
+            if shadow_enabled {
+                let clear_shadow = [vk::ClearValue {
+                    depth_stencil: vk::ClearDepthStencilValue {
+                        depth: 1.0,
+                        stencil: 0,
+                    },
+                }];
+                let sh_ext = self.shadow_target.extent;
+                let rp_shadow = vk::RenderPassBeginInfo::default()
+                    .render_pass(self.shadow_render_pass)
+                    .framebuffer(self.shadow_target.framebuffer)
+                    .render_area(vk::Rect2D {
+                        offset: vk::Offset2D { x: 0, y: 0 },
+                        extent: sh_ext,
+                    })
+                    .clear_values(&clear_shadow);
+                dev.cmd_begin_render_pass(cb, &rp_shadow, vk::SubpassContents::INLINE);
+                let vp_sh = vk::Viewport {
+                    x: 0.0,
+                    y: 0.0,
+                    width: sh_ext.width as f32,
+                    height: sh_ext.height as f32,
+                    min_depth: 0.0,
+                    max_depth: 1.0,
+                };
+                let sc_sh = vk::Rect2D {
+                    offset: vk::Offset2D { x: 0, y: 0 },
+                    extent: sh_ext,
+                };
+                dev.cmd_set_viewport(cb, 0, &[vp_sh]);
+                dev.cmd_set_scissor(cb, 0, &[sc_sh]);
+                dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.shadow_pipeline);
+                dev.cmd_bind_descriptor_sets(
+                    cb,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.shadow_pipeline_layout,
+                    0,
+                    &[self.scene_sets[frame]],
+                    &[],
+                );
+
+                if let Some(house) = &self.house {
+                    self.draw_model_shadow(cb, house, Mat4::IDENTITY);
+                }
+                if in_city_view || sim.story.stage == StoryStage::EscapeWindow {
+                    if let Some(city) = &self.city {
+                        self.draw_model_shadow(cb, city, Mat4::IDENTITY);
+                    }
+                }
+                if let Some(d_bed) = &self.door_bedroom {
+                    let m = Mat4::from_translation(bed_hinge)
+                        * Mat4::from_rotation_y(sim.bedroom_door_yaw_deg.to_radians());
+                    self.draw_model_shadow(cb, d_bed, m);
+                }
+                if let Some(d_front) = &self.door_front {
+                    let m = Mat4::from_translation(front_hinge)
+                        * Mat4::from_rotation_y(sim.front_door_yaw_deg.to_radians());
+                    self.draw_model_shadow(cb, d_front, m);
+                }
+                if let Some(d_patio) = &self.door_patio {
+                    let m = Mat4::from_translation(patio_hinge)
+                        * Mat4::from_rotation_y(sim.patio_door_yaw_deg.to_radians());
+                    self.draw_model_shadow(cb, d_patio, m);
+                }
+                if let Some(d_attic) = &self.door_bedroom {
+                    let attic_hinge = sim
+                        .manifest
+                        .as_ref()
+                        .and_then(|m| m.props.attic_hatch.as_ref())
+                        .map(|a| Vec3::from_array(a.hinge))
+                        .unwrap_or(Vec3::new(2.04, 5.88, 4.00));
+                    let m = Mat4::from_translation(attic_hinge)
+                        * Mat4::from_rotation_x(sim.attic_door_yaw_deg.to_radians())
+                        * Mat4::from_scale(Vec3::new(1.0, 1.40 / 2.12, 1.0));
+                    self.draw_model_shadow(cb, d_attic, m);
+                }
+                if sim.attic_hatch_open {
+                    if let Some(ladder) = &self.attic_ladder {
+                        self.draw_model_shadow(cb, ladder, Mat4::IDENTITY);
+                    }
+                }
+                if let (Some(d_ward), Some(man)) = (&self.door_wardrobe, &sim.manifest) {
+                    for (idx, w) in man.props.wardrobes.iter().enumerate() {
+                        let t = sim.wardrobe_anim.get(idx).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+                        let l_yaw = w.left_closed_yaw_deg + (w.left_open_yaw_deg - w.left_closed_yaw_deg) * t;
+                        let r_yaw = w.right_closed_yaw_deg + (w.right_open_yaw_deg - w.right_closed_yaw_deg) * t;
+                        let lm = Mat4::from_translation(Vec3::from_array(w.left_hinge))
+                            * Mat4::from_rotation_y(l_yaw.to_radians());
+                        let rm = Mat4::from_translation(Vec3::from_array(w.right_hinge))
+                            * Mat4::from_rotation_y(r_yaw.to_radians());
+                        self.draw_model_shadow(cb, d_ward, lm);
+                        self.draw_model_shadow(cb, d_ward, rm);
+                    }
+                }
+                if let Some(sash) = &self.window_sash {
+                    let win_specs: [(usize, f32, f32, f32, f32); 2] = [
+                        (0, -4.82, 0.92, 0.20, 1.80),
+                        (1, -4.82, 3.92, 1.00, 2.60),
+                    ];
+                    for (idx, hx, by, z_min, z_max) in win_specs {
+                        let open_p = if sim.window_open == Some(idx) {
+                            sim.window_open_progress.clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let yaw_n = (-90.0_f32 - 108.0 * open_p).to_radians();
+                        let yaw_s = (90.0_f32 + 108.0 * open_p).to_radians();
+                        let mn = Mat4::from_translation(Vec3::new(hx, by, z_min))
+                            * Mat4::from_rotation_y(yaw_n);
+                        let ms = Mat4::from_translation(Vec3::new(hx, by, z_max))
+                            * Mat4::from_rotation_y(yaw_s);
+                        self.draw_model_shadow(cb, sash, mn);
+                        self.draw_model_shadow(cb, sash, ms);
+                    }
+                }
+                // Excluye la caja sostenida en mano (GoToKitchen) para que no bloquee el haz de la linterna
+                match sim.story.stage {
+                    StoryStage::WakeUpKnock | StoryStage::OpenFrontDoor | StoryStage::PickupBox => {
+                        if let Some(bc) = &self.box_closed {
+                            let m = Mat4::from_translation(porch_pos)
+                                * Mat4::from_rotation_y(porch_yaw.to_radians());
+                            self.draw_model_shadow(cb, bc, m);
+                        }
+                    }
+                    StoryStage::GoToKitchen => {}
+                    StoryStage::OpenBoxReveal => {
+                        if let Some(bc) = &self.box_closed {
+                            let m = Mat4::from_translation(drop_pos)
+                                * Mat4::from_rotation_y(-18.0_f32.to_radians());
+                            self.draw_model_shadow(cb, bc, m);
+                        }
+                    }
+                    _ => {
+                        if let Some(bo) = &self.box_open {
+                            let m = Mat4::from_translation(drop_pos)
+                                * Mat4::from_rotation_y(-18.0_f32.to_radians());
+                            self.draw_model_shadow(cb, bo, m);
+                        }
+                        if let Some(sp) = &self.spade {
+                            let ease = 1.0 - (1.0 - sim.spade_reveal_progress).powi(3);
+                            let pos = spade_spec.0 + Vec3::Y * (ease * 0.16);
+                            let m = Mat4::from_translation(pos)
+                                * Mat4::from_rotation_y(spade_spec.2.to_radians())
+                                * Mat4::from_rotation_x(spade_spec.1.to_radians())
+                                * Mat4::from_rotation_z(spade_spec.3.to_radians());
+                            self.draw_model_shadow(cb, sp, m);
+                        }
+                    }
+                }
+                if sim.story.stage == StoryStage::PhoneRinging {
+                    if let Some(phone_model) = &self.phone {
+                        let base_pos = sim
+                            .manifest
+                            .as_ref()
+                            .and_then(|m| m.props.phone_spot.as_ref())
+                            .map(|p| Vec3::from_array(p.position))
+                            .unwrap_or(crate::game::state::PHONE_SPOT_POS);
+                        let m = Mat4::from_translation(base_pos + Vec3::new(0.0, 0.01, 0.0))
+                            * Mat4::from_rotation_y(90.0_f32.to_radians())
+                            * Mat4::from_rotation_x(-84.0_f32.to_radians())
+                            * Mat4::from_scale(Vec3::splat(1.25));
+                        self.draw_model_shadow(cb, phone_model, m);
+                    }
+                }
+                if matches!(
+                    sim.story.stage,
+                    StoryStage::CloseFrontDoor
+                        | StoryStage::DoorCloseCutscene
+                        | StoryStage::EscapeWindow
+                        | StoryStage::CaughtByShovels
+                ) {
+                    if let Some(sp) = &self.spade {
+                        let prog = sim.shovel_approach_progress.clamp(0.0, 1.0);
+                        let breach = sim.story.stage == StoryStage::CaughtByShovels;
+                        let inside_pos = |i: usize, p1: Vec3| -> Vec3 {
+                            Vec3::new(0.45 + (i as f32 % 3.0) * 0.36, 0.0, 3.25 + (i as f32 * 0.28).min(0.95))
+                                .lerp(p1, 0.12)
+                        };
+                        if let Some(m) = &sim.manifest {
+                            for (i, entry) in m.props.shovel_horde.iter().enumerate() {
+                                let p0 = Vec3::from_array(entry.start);
+                                let p1 = Vec3::from_array(entry.end);
+                                let base_pos = if breach { inside_pos(i, p1) } else { p0.lerp(p1, prog) };
+                                let pos = base_pos
+                                    + Vec3::Y * (0.04 + ((sim.time_sec * 5.2 + i as f32).sin().abs() * 0.14));
+                                let sway = (sim.time_sec * 3.8 + i as f32 * 1.4).sin() * 0.08;
+                                let mat = Mat4::from_translation(pos)
+                                    * Mat4::from_rotation_y(entry.yaw_deg.to_radians())
+                                    * Mat4::from_rotation_z(sway)
+                                    * Mat4::from_scale(Vec3::splat(1.15));
+                                self.draw_model_shadow(cb, sp, mat);
+                            }
+                        }
+                    }
+                }
+                if sim.job_active && sim.story.stage != StoryStage::NightmareJumpscare {
+                    if let Some(job_model) = &self.job_app {
+                        let dx = eye.x - sim.job_pos.x;
+                        let dz = eye.z - sim.job_pos.z;
+                        let face_yaw = dx.atan2(dz);
+                        let bob = (sim.time_sec * 6.4).sin() * 0.08;
+                        let tilt = (sim.time_sec * 4.5).cos() * 0.06;
+                        let m = Mat4::from_translation(sim.job_pos + Vec3::Y * (1.10 + bob))
+                            * Mat4::from_rotation_y(face_yaw)
+                            * Mat4::from_rotation_z(tilt)
+                            * Mat4::from_scale(Vec3::splat(1.12));
+                        self.draw_model_shadow(cb, job_model, m);
+                    }
+                }
+                dev.cmd_end_render_pass(cb);
+            }
 
             let clear_3d = [
                 vk::ClearValue {
@@ -838,7 +1416,7 @@ impl VulkanRenderer {
                 },
             ];
 
-            // === PASE 1: ESCENA 3D OFFSCREEN (escalada por PATATA..MAX) ===
+            // === PASE 1: ESCENA 3D PBR OFFSCREEN (escalada por PATATA..MAX) ===
             let rp_off = vk::RenderPassBeginInfo::default()
                 .render_pass(self.offscreen_render_pass)
                 .framebuffer(self.offscreen.framebuffer)
@@ -882,40 +1460,6 @@ impl VulkanRenderer {
                     self.draw_model(cb, city, Mat4::IDENTITY);
                 }
             }
-
-            let (bed_hinge, front_hinge, patio_hinge, porch_pos, porch_yaw, drop_pos, spade_spec) =
-                if let Some(m) = &sim.manifest {
-                    let p_hinge = m
-                        .doors
-                        .patio
-                        .as_ref()
-                        .map(|d| Vec3::from_array(d.hinge))
-                        .unwrap_or(Vec3::new(-2.90, 0.0, -3.40));
-                    (
-                        Vec3::from_array(m.doors.bedroom.hinge),
-                        Vec3::from_array(m.doors.front.hinge),
-                        p_hinge,
-                        Vec3::from_array(m.props.box_porch.position),
-                        m.props.box_porch.yaw_deg,
-                        Vec3::from_array(m.props.kitchen_drop_spot.position),
-                        (
-                            Vec3::from_array(m.props.spade_reveal.position),
-                            m.props.spade_reveal.pitch_deg,
-                            m.props.spade_reveal.yaw_deg,
-                            m.props.spade_reveal.roll_deg,
-                        ),
-                    )
-                } else {
-                    (
-                        Vec3::new(1.0, 3.0, 1.55),
-                        Vec3::new(0.34, 0.0, 4.60),
-                        Vec3::new(-2.90, 0.0, -3.40),
-                        Vec3::new(0.80, 0.016, 5.22),
-                        12.0,
-                        Vec3::new(1.55, 0.885, -1.15),
-                        (Vec3::new(1.55, 1.00, -1.15), -38.0, -135.0, -14.0),
-                    )
-                };
 
             if let Some(d_bed) = &self.door_bedroom {
                 if in_front_or_close(eye, cam_forward, bed_hinge + Vec3::new(0.0, 1.0, 0.45), 2.5) {
@@ -1195,19 +1739,10 @@ impl VulkanRenderer {
 
             dev.cmd_end_render_pass(cb);
 
-            // === PASE 1.5 (OPCIONAL): BLOOM EN 1/4 DE RESOLUCIÓN (ultra-barato en Mali/Adreno) ===
-            let use_bloom = sim.filters.bloom && sim.quality.shader_level() >= 1.0;
+            // === PASE 1.5 (OPCIONAL): BLOOM GAUSSIANO SEPARABLE EN 2 PASADAS (1/4 res) ===
+            let use_bloom = sim.filters.bloom && q_level >= 1.0;
             if use_bloom {
                 let bloom_ext = self.bloom_target.extent;
-                let rp_bloom = vk::RenderPassBeginInfo::default()
-                    .render_pass(self.bloom_render_pass)
-                    .framebuffer(self.bloom_target.framebuffer)
-                    .render_area(vk::Rect2D {
-                        offset: vk::Offset2D { x: 0, y: 0 },
-                        extent: bloom_ext,
-                    });
-                dev.cmd_begin_render_pass(cb, &rp_bloom, vk::SubpassContents::INLINE);
-
                 let vp_bloom = vk::Viewport {
                     x: 0.0,
                     y: 0.0,
@@ -1220,6 +1755,13 @@ impl VulkanRenderer {
                     offset: vk::Offset2D { x: 0, y: 0 },
                     extent: bloom_ext,
                 };
+
+                // 1.5A: extracción de luces altas + blur gaussiano horizontal -> bloom_tmp
+                let rp_bloom_h = vk::RenderPassBeginInfo::default()
+                    .render_pass(self.bloom_render_pass)
+                    .framebuffer(self.bloom_tmp.framebuffer)
+                    .render_area(sc_bloom);
+                dev.cmd_begin_render_pass(cb, &rp_bloom_h, vk::SubpassContents::INLINE);
                 dev.cmd_set_viewport(cb, 0, &[vp_bloom]);
                 dev.cmd_set_scissor(cb, 0, &[sc_bloom]);
                 dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.bloom_pipeline);
@@ -1231,20 +1773,57 @@ impl VulkanRenderer {
                     &[self.offscreen_color_set],
                     &[],
                 );
-                let bloom_push = BloomPush {
+                let bloom_push_h = BloomPush {
                     texel_and_thresh: [
                         1.0 / (off_extent.width.max(1) as f32),
                         1.0 / (off_extent.height.max(1) as f32),
                         0.62,
-                        0.38,
+                        0.36,
                     ],
+                    dir_and_mode: [1.0, 0.0, 0.0, 0.0],
                 };
                 dev.cmd_push_constants(
                     cb,
                     self.bloom_pipeline_layout,
                     vk::ShaderStageFlags::FRAGMENT,
                     0,
-                    as_bytes(&[bloom_push]),
+                    as_bytes(&[bloom_push_h]),
+                );
+                dev.cmd_draw(cb, 3, 1, 0, 0);
+                dev.cmd_end_render_pass(cb);
+
+                // 1.5B: blur gaussiano vertical -> bloom_target
+                let rp_bloom_v = vk::RenderPassBeginInfo::default()
+                    .render_pass(self.bloom_render_pass)
+                    .framebuffer(self.bloom_target.framebuffer)
+                    .render_area(sc_bloom);
+                dev.cmd_begin_render_pass(cb, &rp_bloom_v, vk::SubpassContents::INLINE);
+                dev.cmd_set_viewport(cb, 0, &[vp_bloom]);
+                dev.cmd_set_scissor(cb, 0, &[sc_bloom]);
+                dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.bloom_pipeline);
+                dev.cmd_bind_descriptor_sets(
+                    cb,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.bloom_pipeline_layout,
+                    0,
+                    &[self.bloom_tmp_set],
+                    &[],
+                );
+                let bloom_push_v = BloomPush {
+                    texel_and_thresh: [
+                        1.0 / (bloom_ext.width.max(1) as f32),
+                        1.0 / (bloom_ext.height.max(1) as f32),
+                        0.0,
+                        0.0,
+                    ],
+                    dir_and_mode: [0.0, 1.0, 1.0, 0.0],
+                };
+                dev.cmd_push_constants(
+                    cb,
+                    self.bloom_pipeline_layout,
+                    vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    as_bytes(&[bloom_push_v]),
                 );
                 dev.cmd_draw(cb, 3, 1, 0, 0);
                 dev.cmd_end_render_pass(cb);
@@ -1389,32 +1968,55 @@ impl VulkanRenderer {
         Ok(())
     }
 
+    unsafe fn draw_model_shadow(&self, cb: vk::CommandBuffer, model: &GpuModel, transform: Mat4) {
+        let dev = &self.ctx.device;
+        let push = ShadowPush {
+            model: transform.to_cols_array_2d(),
+        };
+        unsafe {
+            dev.cmd_push_constants(
+                cb,
+                self.shadow_pipeline_layout,
+                vk::ShaderStageFlags::VERTEX,
+                0,
+                as_bytes(&[push]),
+            );
+            for prim in &model.primitives {
+                dev.cmd_bind_vertex_buffers(cb, 0, &[prim.vertex_buffer], &[0]);
+                dev.cmd_bind_index_buffer(cb, prim.index_buffer, 0, vk::IndexType::UINT32);
+                dev.cmd_draw_indexed(cb, prim.index_count, 1, 0, 0, 0);
+            }
+        }
+    }
+
     unsafe fn draw_model(&self, cb: vk::CommandBuffer, model: &GpuModel, transform: Mat4) {
         let dev = &self.ctx.device;
         let model_arr = transform.to_cols_array_2d();
-        let mut last_tex_set = vk::DescriptorSet::null();
+        let mut last_mat_set = vk::DescriptorSet::null();
         for prim in &model.primitives {
-            let tex_set = prim
-                .texture_idx
-                .and_then(|idx| model.textures.get(idx))
-                .map(|t| t.desc_set)
-                .unwrap_or(self.white_tex.desc_set);
+            let mat_set = prim.material_set;
             unsafe {
-                if tex_set != last_tex_set {
+                if mat_set != last_mat_set {
                     dev.cmd_bind_descriptor_sets(
                         cb,
                         vk::PipelineBindPoint::GRAPHICS,
                         self.mesh_pipeline_layout,
                         1,
-                        &[tex_set],
+                        &[mat_set],
                         &[],
                     );
-                    last_tex_set = tex_set;
+                    last_mat_set = mat_set;
                 }
                 let push = ObjectPush {
                     model: model_arr,
                     base_color: prim.base_color,
                     params: [prim.metallic, prim.roughness, prim.emissive_strength, 0.0],
+                    pbr_flags: [
+                        if prim.has_normal { 1.0 } else { 0.0 },
+                        1.0,
+                        if prim.has_mr { 1.0 } else { 0.0 },
+                        0.0,
+                    ],
                 };
                 dev.cmd_push_constants(
                     cb,
@@ -1430,7 +2032,17 @@ impl VulkanRenderer {
         }
     }
 
-    unsafe fn draw_quad(
+    fn lookup_element_svg_aspect(&self, el: &UiElement) -> Option<f32> {
+        el.svg
+            .as_deref()
+            .or(el.svg_on.as_deref())
+            .or(el.svg_off.as_deref())
+            .or(el.asset.as_deref())
+            .and_then(|s| self.svg_textures.get(&normalize_asset_key(s)))
+            .map(|t| (t.width.max(1) as f32) / (t.height.max(1) as f32))
+    }
+
+    unsafe fn draw_quad_sliced(
         &self,
         cb: vk::CommandBuffer,
         desc_set: vk::DescriptorSet,
@@ -1439,7 +2051,11 @@ impl VulkanRenderer {
         w: f32,
         h: f32,
         tint: [f32; 4],
+        first_index: u32,
     ) {
+        if w <= 0.0005 || h <= 0.0005 || tint[3] <= 0.002 {
+            return;
+        }
         let dev = &self.ctx.device;
         let pm_tint = [tint[0] * tint[3], tint[1] * tint[3], tint[2] * tint[3], tint[3]];
         let push = UiPush {
@@ -1462,7 +2078,96 @@ impl VulkanRenderer {
                 0,
                 as_bytes(&[push]),
             );
-            dev.cmd_draw_indexed(cb, 6, 1, 0, 0, 0);
+            dev.cmd_draw_indexed(cb, 6, 1, first_index, 0, 0);
+        }
+    }
+
+    unsafe fn draw_quad(
+        &self,
+        cb: vk::CommandBuffer,
+        desc_set: vk::DescriptorSet,
+        cx: f32,
+        cy: f32,
+        w: f32,
+        h: f32,
+        tint: [f32; 4],
+    ) {
+        unsafe {
+            self.draw_quad_sliced(cb, desc_set, cx, cy, w, h, tint, 0);
+        }
+    }
+
+    /// Renderiza un panel 9-slice usando la malla 3x3 precalculada en `ui_vb`/`ui_ib`
+    /// (cero deformación en esquinas redondeadas, biseles o degradados).
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_nine_slice(
+        &self,
+        cb: vk::CommandBuffer,
+        desc_set: vk::DescriptorSet,
+        cx: f32,
+        cy: f32,
+        w: f32,
+        h: f32,
+        corner_norm_h: f32,
+        aspect: f32,
+        tint: [f32; 4],
+    ) {
+        if w <= 0.002 || h <= 0.002 || tint[3] <= 0.002 {
+            return;
+        }
+        let cs_y = corner_norm_h.min(h * 0.45).max(0.006);
+        let cs_x = (cs_y / aspect.max(0.5)).min(w * 0.45).max(0.004);
+        let left = cx - w * 0.5;
+        let right = cx + w * 0.5;
+        let top = cy - h * 0.5;
+        let bottom = cy + h * 0.5;
+        let xs = [left, left + cs_x, right - cs_x, right];
+        let ys = [top, top + cs_y, bottom - cs_y, bottom];
+        for r in 0..3 {
+            let th = ys[r + 1] - ys[r];
+            let tcy = (ys[r] + ys[r + 1]) * 0.5;
+            for c in 0..3 {
+                let tw = xs[c + 1] - xs[c];
+                let tcx = (xs[c] + xs[c + 1]) * 0.5;
+                let first_index = ((1 + r * 3 + c) * 6) as u32;
+                unsafe {
+                    self.draw_quad_sliced(cb, desc_set, tcx, tcy, tw, th, tint, first_index);
+                }
+            }
+        }
+    }
+
+    /// Dibuja una sombra suave SVG 2 (`ui_shadow_9s.svg`) bajo tarjetas, paneles y botones.
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_shadow_under(
+        &self,
+        cb: vk::CommandBuffer,
+        cx: f32,
+        cy: f32,
+        w: f32,
+        h: f32,
+        aspect: f32,
+        alpha: f32,
+    ) {
+        if alpha <= 0.01 {
+            return;
+        }
+        if let Some(sh_tex) = self.svg_textures.get("ui/svg/ui_shadow_9s.svg") {
+            let pad_y = 0.022_f32.min(h * 0.40);
+            let pad_x = pad_y / aspect.max(0.5);
+            unsafe {
+                self.draw_nine_slice(
+                    cb,
+                    sh_tex.desc_set,
+                    cx,
+                    cy + 0.010,
+                    w + pad_x * 2.0,
+                    h + pad_y * 2.0,
+                    0.028,
+                    aspect,
+                    [1.0, 1.0, 1.0, (0.66 * alpha).clamp(0.0, 1.0)],
+                );
+            }
         }
     }
 
@@ -1500,91 +2205,132 @@ impl VulkanRenderer {
 
         match scr.backdrop.as_str() {
             "dim_horror" => unsafe {
-                self.draw_quad(cb, self.white_tex.desc_set, 0.5, 0.5, 1.0, 1.0, [0.025, 0.028, 0.055, 0.56]);
+                self.draw_quad(cb, self.white_tex.desc_set, 0.5, 0.5, 1.0, 1.0, [0.020, 0.024, 0.048, 0.58]);
             },
             "dim_warm" => unsafe {
                 self.draw_quad(cb, self.white_tex.desc_set, 0.5, 0.5, 1.0, 1.0, [0.09, 0.07, 0.05, 0.62]);
             },
             "dim_dark" => unsafe {
-                self.draw_quad(cb, self.white_tex.desc_set, 0.5, 0.5, 1.0, 1.0, [0.02, 0.02, 0.035, 0.72]);
+                self.draw_quad(cb, self.white_tex.desc_set, 0.5, 0.5, 1.0, 1.0, [0.018, 0.020, 0.036, 0.72]);
             },
             _ => {}
         }
 
-        let pulse = 1.0 + (sim.time_sec * 4.5).sin() * 0.045;
+        let resolved = resolve_screen_layout(
+            scr,
+            aspect,
+            ui.safe_insets,
+            |cond| sim.is_visible(cond),
+            |el| self.lookup_element_svg_aspect(el),
+        );
 
-        for el in &scr.elements {
-            if !sim.is_visible(el.visible_if.as_deref()) {
-                continue;
-            }
+        for item in resolved {
+            let el = item.element;
+            let is_pressed = sim.pressed_element_id.as_deref() == Some(el.id.as_str());
+            let anim = evaluate_element_anim(
+                ui.anim_spec(el),
+                sim.screen_elapsed,
+                sim.time_sec,
+                is_pressed,
+            );
+            let cx = item.rect.x + anim.dx;
+            let cy = item.rect.y + anim.dy;
+            let rw = item.rect.w * anim.scale_x;
+            let rh = item.rect.h * anim.scale_y;
+            let a = anim.alpha;
+            let role = element_font_role(el);
+
             match el.kind {
-                UiKind::Panel => {
-                    if el.id == "stamina_bg" {
-                        let cx = el.x + el.w * 0.5;
-                        let cy = el.y + el.h * 0.5;
-                        let border = if sim.exhausted {
-                            [0.92, 0.25, 0.22, 0.95]
-                        } else {
-                            [0.42, 0.68, 0.96, 0.85]
-                        };
-                        unsafe {
-                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w + 0.004, el.h + 0.006, border);
-                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w, el.h, [0.06, 0.08, 0.12, 0.88]);
-                        }
-                    } else if el.id == "stamina_fill" {
-                        let ratio = sim.stamina.clamp(0.0, 1.0);
-                        let fill_w = (el.w * ratio).max(0.002);
-                        let cx = el.x + fill_w * 0.5;
-                        let cy = el.y + el.h * 0.5;
-                        let fill_col = if sim.exhausted {
-                            let blink = 0.65 + 0.35 * (sim.time_sec * 12.0).sin().abs();
-                            [0.95 * blink, 0.22, 0.18, 0.96]
-                        } else if ratio < 0.38 {
-                            [0.96, 0.66, 0.18, 0.95]
-                        } else if sim.running {
-                            [0.38, 0.90, 1.0, 0.98]
-                        } else {
-                            [0.26, 0.72, 0.96, 0.92]
-                        };
-                        unsafe {
-                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, fill_w, el.h, fill_col);
-                        }
-                    } else if el.id == "prompt_bg" {
-                        let cx = el.x + el.w * 0.5;
-                        let cy = el.y + el.h * 0.5;
-                        let urgent = matches!(sim.active_prompt, Some(InteractTarget::HangUpPhone))
-                            || (sim.story.stage == StoryStage::CloseFrontDoor
-                                && sim.active_prompt == Some(InteractTarget::FrontDoor));
-                        let border = if urgent {
-                            [0.98, 0.28, 0.25, 0.96]
-                        } else {
-                            [0.98, 0.72, 0.22, 0.94]
-                        };
-                        unsafe {
-                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w + 0.004, el.h + 0.006, border);
-                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w, el.h, [0.08, 0.07, 0.07, 0.88]);
-                        }
-                    } else if el.id == "ending_box" {
-                        let cx = el.x + el.w * 0.5;
-                        let cy = el.y + el.h * 0.5;
-                        let border = if matches!(
+                UiKind::Container => {
+                    // Contenedor Flexbox opcionalmente vestido con panel 9-slice + sombra suave
+                    let style_opt = if el.id == "ending_box" {
+                        if matches!(
                             sim.story.stage,
                             StoryStage::CaughtByJob | StoryStage::CaughtByShovels
                         ) {
-                            [0.94, 0.22, 0.22, 0.98]
+                            Some("danger")
                         } else {
-                            [0.30, 0.88, 0.52, 0.98]
-                        };
-                        unsafe {
-                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w + 0.008, el.h + 0.012, border);
-                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w, el.h, [0.06, 0.05, 0.06, 0.94]);
+                            Some("success")
                         }
                     } else {
-                        let cx = el.x + el.w * 0.5;
-                        let cy = el.y + el.h * 0.5;
+                        el.nine_slice.as_deref()
+                    };
+                    if let Some(style) = style_opt {
+                        if el.shadow {
+                            unsafe {
+                                self.draw_shadow_under(cb, cx, cy, rw, rh, aspect, a);
+                            }
+                        }
+                        if let Some(tex_key) = nine_slice_asset_key(style) {
+                            if let Some(tex) = self.svg_textures.get(tex_key) {
+                                unsafe {
+                                    self.draw_nine_slice(cb, tex.desc_set, cx, cy, rw, rh, 0.032, aspect, [1.0, 1.0, 1.0, a]);
+                                }
+                            } else {
+                                unsafe {
+                                    self.draw_quad(cb, self.white_tex.desc_set, cx, cy, rw, rh, [0.11, 0.09, 0.08, 0.92 * a]);
+                                }
+                            }
+                        }
+                    }
+                }
+                UiKind::Panel => {
+                    if el.id == "stamina_bg" {
+                        let style = if sim.exhausted { "danger" } else { "steel" };
+                        if el.shadow {
+                            unsafe {
+                                self.draw_shadow_under(cb, cx, cy, rw, rh, aspect, a);
+                            }
+                        }
+                        if let Some(tex) = nine_slice_asset_key(style).and_then(|k| self.svg_textures.get(k)) {
+                            unsafe {
+                                self.draw_nine_slice(cb, tex.desc_set, cx, cy, rw, rh, 0.012, aspect, [1.0, 1.0, 1.0, a]);
+                            }
+                        } else {
+                            unsafe {
+                                self.draw_quad(cb, self.white_tex.desc_set, cx, cy, rw, rh, [0.06, 0.08, 0.12, 0.88 * a]);
+                            }
+                        }
+                    } else if el.id == "stamina_fill" {
+                        let ratio = sim.stamina.clamp(0.0, 1.0);
+                        let fill_w = (rw * ratio).max(0.002);
+                        let fcx = item.rect.left() + anim.dx + fill_w * 0.5;
+                        let fill_col = if sim.exhausted {
+                            let blink = 0.65 + 0.35 * (sim.time_sec * 12.0).sin().abs();
+                            [0.95 * blink, 0.22, 0.18, 0.96 * a]
+                        } else if ratio < 0.38 {
+                            [0.96, 0.66, 0.18, 0.95 * a]
+                        } else if sim.running {
+                            [0.38, 0.90, 1.0, 0.98 * a]
+                        } else {
+                            [0.26, 0.72, 0.96, 0.92 * a]
+                        };
                         unsafe {
-                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w + 0.004, el.h + 0.008, [0.76, 0.52, 0.30, 0.90]);
-                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, el.w, el.h, [0.11, 0.09, 0.08, 0.90]);
+                            self.draw_quad(cb, self.white_tex.desc_set, fcx, cy, fill_w, rh, fill_col);
+                        }
+                    } else {
+                        let style = if el.id == "prompt_bg" {
+                            let urgent = matches!(sim.active_prompt, Some(InteractTarget::HangUpPhone))
+                                || (sim.story.stage == StoryStage::CloseFrontDoor
+                                    && sim.active_prompt == Some(InteractTarget::FrontDoor));
+                            if urgent { "danger" } else { "amber" }
+                        } else {
+                            el.nine_slice.as_deref().unwrap_or("kraft")
+                        };
+                        if el.shadow {
+                            unsafe {
+                                self.draw_shadow_under(cb, cx, cy, rw, rh, aspect, a);
+                            }
+                        }
+                        if let Some(tex) = nine_slice_asset_key(style).and_then(|k| self.svg_textures.get(k)) {
+                            unsafe {
+                                self.draw_nine_slice(cb, tex.desc_set, cx, cy, rw, rh, 0.024, aspect, [1.0, 1.0, 1.0, a]);
+                            }
+                        } else {
+                            unsafe {
+                                self.draw_quad(cb, self.white_tex.desc_set, cx, cy, rw + 0.004, rh + 0.008, [0.76, 0.52, 0.30, 0.90 * a]);
+                                self.draw_quad(cb, self.white_tex.desc_set, cx, cy, rw, rh, [0.11, 0.09, 0.08, 0.90 * a]);
+                            }
                         }
                     }
                 }
@@ -1595,35 +2341,40 @@ impl VulkanRenderer {
                     } else {
                         el.asset.as_deref().map(normalize_asset_key)
                     };
-                    let mut cx = el.x;
-                    let mut cy = el.y;
+                    let mut scx = cx;
+                    let mut scy = cy;
                     if el.id == "joy_knob" {
-                        cx += sim.joystick_offset.x;
-                        cy += sim.joystick_offset.y;
+                        scx += sim.joystick_offset.x;
+                        scy += sim.joystick_offset.y;
                     }
-                    let mut draw_w = el.w;
-                    let mut draw_h = el.h;
-                    let mut tint = [1.0, 1.0, 1.0, 1.0];
+                    let mut draw_w = rw;
+                    let mut draw_h = rh;
+                    let mut tint = [1.0, 1.0, 1.0, a];
                     if el.id == "crosshair" {
                         if let Some(prompt) = sim.active_prompt {
                             let urgent = matches!(prompt, InteractTarget::HangUpPhone)
                                 || (sim.story.stage == StoryStage::CloseFrontDoor
                                     && prompt == InteractTarget::FrontDoor);
                             tint = if urgent {
-                                [1.0, 0.28, 0.25, 1.0]
+                                [1.0, 0.28, 0.25, a]
                             } else {
-                                [1.0, 0.74, 0.20, 1.0]
+                                [1.0, 0.74, 0.20, a]
                             };
                             draw_h *= 1.24;
                         } else {
-                            tint = [1.0, 1.0, 1.0, 0.88];
+                            tint = [1.0, 1.0, 1.0, 0.88 * a];
                         }
                     }
                     if let Some(k) = asset_key {
                         if let Some(tex) = self.svg_textures.get(&k) {
-                            draw_w = self.compute_draw_w(el.keep_aspect, el.w, draw_h, tex, aspect);
+                            draw_w = self.compute_draw_w(el.keep_aspect, rw, draw_h, tex, aspect);
+                            if el.shadow {
+                                unsafe {
+                                    self.draw_shadow_under(cb, scx, scy, draw_w * 0.94, draw_h * 0.86, aspect, a * 0.72);
+                                }
+                            }
                             unsafe {
-                                self.draw_quad(cb, tex.desc_set, cx, cy, draw_w, draw_h, tint);
+                                self.draw_quad(cb, tex.desc_set, scx, scy, draw_w, draw_h, tint);
                             }
                         }
                     }
@@ -1632,18 +2383,19 @@ impl VulkanRenderer {
                             self.draw_text_centered_fit(
                                 cb,
                                 "LA PALA",
-                                el.x + draw_w * 0.14,
-                                el.y + el.h * 0.02,
-                                el.h * 0.30,
+                                FontRole::Title,
+                                scx + draw_w * 0.14,
+                                scy + draw_h * 0.02,
+                                draw_h * 0.30,
                                 draw_w * 0.58,
                                 aspect,
-                                [1.0, 0.96, 0.87, 1.0],
+                                [1.0, 0.96, 0.87, a],
                             );
                         }
                     }
                 }
                 UiKind::Button => {
-                    let mut base_w = el.w;
+                    let mut base_w = rw;
                     let mut drew_svg = false;
                     let chosen_svg = if el.id == "btn_flash" {
                         if sim.flashlight_on {
@@ -1663,83 +2415,100 @@ impl VulkanRenderer {
                     if let Some(svg_raw) = chosen_svg {
                         let k = normalize_asset_key(svg_raw);
                         if let Some(tex) = self.svg_textures.get(&k) {
-                            base_w = self.compute_draw_w(el.keep_aspect, el.w, el.h, tex, aspect);
-                            let w = if el.id == "btn_use" { base_w * pulse } else { base_w };
-                            let h = if el.id == "btn_use" { el.h * pulse } else { el.h };
+                            base_w = self.compute_draw_w(el.keep_aspect, rw, rh, tex, aspect);
+                            if el.shadow {
+                                unsafe {
+                                    self.draw_shadow_under(cb, cx, cy, base_w * 0.96, rh * 0.90, aspect, a * 0.85);
+                                }
+                            }
+                            let tint = if is_pressed {
+                                [0.88, 0.84, 0.78, a]
+                            } else {
+                                [1.0, 1.0, 1.0, a]
+                            };
                             unsafe {
-                                self.draw_quad(cb, tex.desc_set, el.x, el.y, w, h, [1.0, 1.0, 1.0, 1.0]);
+                                self.draw_quad(cb, tex.desc_set, cx, cy, base_w, rh, tint);
                             }
                             drew_svg = true;
                         }
                     }
                     if !drew_svg {
-                        let w = if el.id == "btn_use" { base_w * pulse } else { base_w };
-                        let h = if el.id == "btn_use" { el.h * pulse } else { el.h };
                         let fallback_col = if el.id == "btn_flash" && !sim.flashlight_on {
-                            [0.32, 0.34, 0.38, 0.90]
+                            [0.32, 0.34, 0.38, 0.90 * a]
                         } else if el.id == "btn_run" {
                             if sim.running {
-                                [0.22, 0.72, 0.96, 0.95]
+                                [0.22, 0.72, 0.96, 0.95 * a]
                             } else {
-                                [0.16, 0.28, 0.44, 0.90]
+                                [0.16, 0.28, 0.44, 0.90 * a]
                             }
                         } else {
-                            [0.85, 0.58, 0.22, 0.94]
+                            [0.85, 0.58, 0.22, 0.94 * a]
                         };
                         unsafe {
-                            self.draw_quad(cb, self.white_tex.desc_set, el.x, el.y, w, h, fallback_col);
+                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, base_w, rh, fallback_col);
                         }
                     }
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
                         if el.id == "btn_use" || el.id == "btn_flash" || el.id == "btn_run" {
-                            // Coloca la etiqueta debajo del botón circular para no tapar el icono
-                            let badge_y = el.y + el.h * 0.61;
+                            let badge_y = cy + rh * 0.61;
                             let badge_h = if el.id == "btn_use" { 0.052 } else { 0.046 };
                             let badge_w = (base_w * 1.24).max(0.098);
-                            let border = if el.id == "btn_flash" && !sim.flashlight_on {
-                                [0.46, 0.44, 0.42, 0.92]
+                            let badge_style = if el.id == "btn_flash" && !sim.flashlight_on {
+                                "steel"
                             } else if el.id == "btn_run" {
                                 if sim.exhausted {
-                                    [0.92, 0.25, 0.22, 0.95]
+                                    "danger"
                                 } else if sim.running || sim.run_held {
-                                    [0.38, 0.88, 1.0, 0.96]
+                                    "amber"
                                 } else {
-                                    [0.42, 0.68, 0.96, 0.90]
+                                    "steel"
                                 }
                             } else if el.id == "btn_use" && sim.active_prompt == Some(InteractTarget::HangUpPhone) {
-                                [0.95, 0.26, 0.24, 0.98]
+                                "danger"
                             } else {
-                                [0.88, 0.62, 0.24, 0.95]
+                                "amber"
                             };
                             unsafe {
-                                self.draw_quad(cb, self.white_tex.desc_set, el.x, badge_y, badge_w + 0.004, badge_h + 0.006, border);
-                                self.draw_quad(cb, self.white_tex.desc_set, el.x, badge_y, badge_w, badge_h, [0.11, 0.08, 0.06, 0.94]);
+                                self.draw_shadow_under(cb, cx, badge_y, badge_w, badge_h, aspect, a * 0.75);
+                            }
+                            if let Some(tex) = nine_slice_asset_key(badge_style).and_then(|k| self.svg_textures.get(k)) {
+                                unsafe {
+                                    self.draw_nine_slice(cb, tex.desc_set, cx, badge_y, badge_w, badge_h, 0.014, aspect, [1.0, 1.0, 1.0, a]);
+                                }
+                            } else {
+                                unsafe {
+                                    self.draw_quad(cb, self.white_tex.desc_set, cx, badge_y, badge_w, badge_h, [0.11, 0.08, 0.06, 0.94 * a]);
+                                }
+                            }
+                            unsafe {
                                 self.draw_text_centered_fit(
                                     cb,
                                     &txt,
-                                    el.x,
+                                    role,
+                                    cx,
                                     badge_y,
-                                    if el.id == "btn_use" { 0.038 } else { 0.032 },
-                                    badge_w * 0.90,
+                                    if el.id == "btn_use" { 0.036 } else { 0.030 },
+                                    badge_w * 0.88,
                                     aspect,
-                                    [1.0, 0.95, 0.84, 1.0],
+                                    [1.0, 0.95, 0.84, a],
                                 );
                             }
                         } else if el.id != "btn_pause" {
-                            let tx = el.x + base_w * 0.13;
+                            let tx = cx + base_w * 0.13;
                             let max_w = (base_w * 0.62).max(0.06);
                             let text_col = if el.id == "btn_play" || el.id == "btn_resume" || el.id == "ending_restart" {
-                                [0.15, 0.09, 0.04, 1.0]
+                                [0.15, 0.09, 0.04, a]
                             } else {
-                                [0.98, 0.95, 0.89, 1.0]
+                                [0.98, 0.95, 0.89, a]
                             };
                             unsafe {
                                 self.draw_text_centered_fit(
                                     cb,
                                     &txt,
+                                    role,
                                     tx,
-                                    el.y,
-                                    el.h * 0.36,
+                                    cy,
+                                    rh * 0.35,
                                     max_w,
                                     aspect,
                                     text_col,
@@ -1749,10 +2518,27 @@ impl VulkanRenderer {
                     }
                 }
                 UiKind::Toggle => {
-                    let (border_col, fill_col) = toggle_colors(el.id.as_str(), sim);
-                    unsafe {
-                        self.draw_quad(cb, self.white_tex.desc_set, el.x, el.y, el.w + 0.004, el.h + 0.008, border_col);
-                        self.draw_quad(cb, self.white_tex.desc_set, el.x, el.y, el.w, el.h, fill_col);
+                    let style = toggle_nine_slice_style(el.id.as_str(), sim);
+                    if el.shadow {
+                        unsafe {
+                            self.draw_shadow_under(cb, cx, cy, rw, rh, aspect, a * 0.85);
+                        }
+                    }
+                    if let Some(tex) = nine_slice_asset_key(style).and_then(|k| self.svg_textures.get(k)) {
+                        let tint = if is_pressed {
+                            [0.88, 0.85, 0.80, a]
+                        } else {
+                            [1.0, 1.0, 1.0, a]
+                        };
+                        unsafe {
+                            self.draw_nine_slice(cb, tex.desc_set, cx, cy, rw, rh, 0.022, aspect, tint);
+                        }
+                    } else {
+                        let (border_col, fill_col) = toggle_colors(el.id.as_str(), sim);
+                        unsafe {
+                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, rw + 0.004, rh + 0.008, [border_col[0], border_col[1], border_col[2], border_col[3] * a]);
+                            self.draw_quad(cb, self.white_tex.desc_set, cx, cy, rw, rh, [fill_col[0], fill_col[1], fill_col[2], fill_col[3] * a]);
+                        }
                     }
                     let has_icon = el.svg_on.is_some() || el.svg_off.is_some();
                     let svg_raw = if sim.audio_enabled {
@@ -1763,65 +2549,81 @@ impl VulkanRenderer {
                     if let Some(raw) = svg_raw {
                         let k = normalize_asset_key(raw);
                         if let Some(tex) = self.svg_textures.get(&k) {
-                            let icon_h = el.h * 0.64;
-                            let icon_w = self.compute_draw_w(true, el.w * 0.25, icon_h, tex, aspect);
+                            let icon_h = rh * 0.62;
+                            let icon_w = self.compute_draw_w(true, rw * 0.25, icon_h, tex, aspect);
                             unsafe {
                                 self.draw_quad(
                                     cb,
                                     tex.desc_set,
-                                    el.x - el.w * 0.38,
-                                    el.y,
+                                    cx - rw * 0.37,
+                                    cy,
                                     icon_w,
                                     icon_h,
-                                    [1.0, 1.0, 1.0, 1.0],
+                                    [1.0, 1.0, 1.0, a],
                                 );
                             }
                         }
                     }
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
-                        let tx = if has_icon { el.x + el.w * 0.08 } else { el.x };
-                        let max_w = if has_icon { el.w * 0.72 } else { el.w * 0.90 };
+                        let tx = if has_icon { cx + rw * 0.08 } else { cx };
+                        let max_w = if has_icon { rw * 0.72 } else { rw * 0.90 };
                         unsafe {
                             self.draw_text_centered_fit(
                                 cb,
                                 &txt,
+                                role,
                                 tx,
-                                el.y,
+                                cy,
                                 0.036,
                                 max_w,
                                 aspect,
-                                [0.97, 0.94, 0.88, 1.0],
+                                [0.97, 0.94, 0.88, a],
                             );
                         }
                     }
                 }
                 UiKind::Slider => {
+                    if let Some(style) = el.nine_slice.as_deref() {
+                        if el.shadow {
+                            unsafe {
+                                self.draw_shadow_under(cb, cx, cy, rw, rh, aspect, a * 0.72);
+                            }
+                        }
+                        if let Some(tex) = nine_slice_asset_key(style).and_then(|k| self.svg_textures.get(k)) {
+                            unsafe {
+                                self.draw_nine_slice(cb, tex.desc_set, cx, cy, rw, rh, 0.020, aspect, [1.0, 1.0, 1.0, a * 0.85]);
+                            }
+                        }
+                    }
                     let value = match el.action.as_deref() {
                         Some("set_volume") => sim.volume,
                         Some("set_fov") => sim.fov_deg,
                         _ => sim.sensitivity,
                     };
                     let t = ((value - el.min) / (el.max - el.min).max(0.01)).clamp(0.0, 1.0);
-                    let track_y = el.y + el.h * 0.24;
-                    let fill_w = el.w * t;
-                    let knob_x = el.x - el.w * 0.5 + fill_w;
-                    let knob_w = (0.052 / aspect.max(0.5)).max(0.018);
+                    let track_w = rw * 0.86;
+                    let track_y = cy + rh * 0.22;
+                    let fill_w = track_w * t;
+                    let knob_x = cx - track_w * 0.5 + fill_w;
+                    let knob_w = (0.048 / aspect.max(0.5)).max(0.018);
                     unsafe {
-                        self.draw_quad(cb, self.white_tex.desc_set, el.x, track_y, el.w, 0.022, [0.16, 0.13, 0.10, 0.95]);
-                        self.draw_quad(cb, self.white_tex.desc_set, el.x - el.w * 0.5 + fill_w * 0.5, track_y, fill_w.max(0.005), 0.022, [0.92, 0.66, 0.24, 1.0]);
-                        self.draw_quad(cb, self.white_tex.desc_set, knob_x, track_y, knob_w, 0.054, [0.98, 0.94, 0.86, 1.0]);
+                        self.draw_quad(cb, self.white_tex.desc_set, cx, track_y, track_w, 0.018, [0.10, 0.09, 0.08, 0.95 * a]);
+                        self.draw_quad(cb, self.white_tex.desc_set, cx - track_w * 0.5 + fill_w * 0.5, track_y, fill_w.max(0.005), 0.018, [0.92, 0.66, 0.24, a]);
+                        self.draw_shadow_under(cb, knob_x, track_y, knob_w, 0.048, aspect, a * 0.75);
+                        self.draw_quad(cb, self.white_tex.desc_set, knob_x, track_y, knob_w, 0.048, [0.98, 0.94, 0.86, a]);
                     }
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
                         unsafe {
                             self.draw_text_centered_fit(
                                 cb,
                                 &txt,
-                                el.x,
-                                el.y - el.h * 0.24,
-                                0.034,
-                                el.w * 0.94,
+                                role,
+                                cx,
+                                cy - rh * 0.22,
+                                0.032,
+                                rw * 0.88,
                                 aspect,
-                                [0.97, 0.94, 0.88, 1.0],
+                                [0.97, 0.94, 0.88, a],
                             );
                         }
                     }
@@ -1829,17 +2631,17 @@ impl VulkanRenderer {
                 UiKind::Text => {
                     if el.id == "subtitle_txt" {
                         if let Some((_, tex, line_count)) = &self.dialogue_tex[frame] {
-                            let fade = (sim.dialogue_elapsed * 4.5).clamp(0.0, 1.0);
+                            let fade = (sim.dialogue_elapsed * 4.5).clamp(0.0, 1.0) * a;
                             unsafe {
                                 self.draw_tex_centered_box(
                                     cb,
                                     tex,
                                     *line_count,
-                                    el.x,
-                                    el.y,
-                                    0.048,
-                                    0.545,
-                                    0.132,
+                                    cx,
+                                    cy,
+                                    0.046,
+                                    rw,
+                                    rh,
                                     aspect,
                                     [0.97, 0.94, 0.88, fade],
                                 );
@@ -1850,30 +2652,42 @@ impl VulkanRenderer {
                     if let Some(txt) = resolve_element_text(el, sim, ui) {
                         let wrap = element_wrap_chars(&el.id);
                         let (per_line_h, max_w, max_h) = match el.id.as_str() {
-                            "obj_text" => (0.044, 0.395, 0.098),
-                            "prompt_text" => (0.032, 0.22, 0.044),
-                            "ending_desc" => (0.046, 0.52, 0.145),
-                            "more_version" => (0.042, 0.62, 0.075),
-                            "more_body" => (0.044, 0.68, 0.195),
-                            "more_roadmap" => (0.038, 0.68, 0.135),
-                            "more_license" => (0.034, 0.66, 0.075),
-                            _ => ((el.size * 1.65).max(0.038), 0.88, 0.22),
+                            "obj_text" => (0.042, rw, rh),
+                            "prompt_text" => (0.032, rw, rh),
+                            "ending_title" => (0.062, rw, rh),
+                            "ending_desc" => (0.044, rw, rh),
+                            "heading" => (0.056, rw, rh),
+                            "more_version" => (0.042, rw, rh),
+                            "more_body" => (0.042, rw, rh),
+                            "more_roadmap" => (0.036, rw, rh),
+                            "more_license" => (0.032, rw, rh),
+                            _ => ((el.size * 1.55).max(0.034), rw.max(0.20), rh.max(0.055)),
                         };
                         let tint = if el.id == "prompt_text" || el.id == "more_version" {
-                            [1.0, 0.90, 0.54, 1.0]
-                        } else if el.id == "more_license" {
-                            [0.80, 0.74, 0.65, 0.95]
+                            [1.0, 0.90, 0.54, a]
+                        } else if el.id == "more_license" || el.id == "lbl_qhint" || el.id == "lbl_vulkan" {
+                            [0.82, 0.76, 0.68, 0.95 * a]
+                        } else if el.id == "ending_title" {
+                            if matches!(
+                                sim.story.stage,
+                                StoryStage::CaughtByJob | StoryStage::CaughtByShovels
+                            ) {
+                                [1.0, 0.42, 0.38, a]
+                            } else {
+                                [0.56, 0.98, 0.70, a]
+                            }
                         } else {
-                            [0.97, 0.94, 0.88, 1.0]
+                            [0.97, 0.94, 0.88, a]
                         };
                         if el.align == "left" {
                             unsafe {
                                 self.draw_text_left_box(
                                     cb,
                                     &txt,
+                                    role,
                                     wrap,
-                                    el.x,
-                                    el.y,
+                                    item.rect.left() + anim.dx,
+                                    cy,
                                     per_line_h,
                                     max_w,
                                     max_h,
@@ -1886,9 +2700,10 @@ impl VulkanRenderer {
                                 self.draw_text_centered_box(
                                     cb,
                                     &txt,
+                                    role,
                                     wrap,
-                                    el.x,
-                                    el.y,
+                                    cx,
+                                    cy,
                                     per_line_h,
                                     max_w,
                                     max_h,
@@ -1908,6 +2723,7 @@ impl VulkanRenderer {
         &self,
         cb: vk::CommandBuffer,
         text: &str,
+        role: FontRole,
         cx: f32,
         cy: f32,
         height_norm: f32,
@@ -1919,6 +2735,7 @@ impl VulkanRenderer {
             self.draw_text_centered_box(
                 cb,
                 text,
+                role,
                 DEFAULT_TEXT_WRAP,
                 cx,
                 cy,
@@ -1936,6 +2753,7 @@ impl VulkanRenderer {
         &self,
         cb: vk::CommandBuffer,
         text: &str,
+        role: FontRole,
         wrap_chars: usize,
         cx: f32,
         cy: f32,
@@ -1945,8 +2763,8 @@ impl VulkanRenderer {
         aspect: f32,
         tint: [f32; 4],
     ) {
-        let key = text_cache_key(text, wrap_chars);
-        if let Some((tex, line_count)) = self.text_cache.get(&key) {
+        let key = text_cache_key(text, role, wrap_chars);
+        if let Some((tex, line_count, _)) = self.text_cache.get(&key) {
             unsafe {
                 self.draw_tex_centered_box(cb, tex, *line_count, cx, cy, per_line_h, max_w, max_h, aspect, tint);
             }
@@ -1985,6 +2803,7 @@ impl VulkanRenderer {
         &self,
         cb: vk::CommandBuffer,
         text: &str,
+        role: FontRole,
         wrap_chars: usize,
         left_x: f32,
         cy: f32,
@@ -1994,8 +2813,8 @@ impl VulkanRenderer {
         aspect: f32,
         tint: [f32; 4],
     ) {
-        let key = text_cache_key(text, wrap_chars);
-        if let Some((tex, line_count)) = self.text_cache.get(&key) {
+        let key = text_cache_key(text, role, wrap_chars);
+        if let Some((tex, line_count, _)) = self.text_cache.get(&key) {
             let tex_aspect = (tex.width.max(1) as f32) / (tex.height.max(1) as f32);
             let mut h = (per_line_h * (*line_count).max(1) as f32).min(max_h);
             let mut w = h * tex_aspect / aspect.max(0.5);
@@ -2022,13 +2841,14 @@ impl Drop for VulkanRenderer {
                     destroy_texture(dev, &tex);
                 }
             }
-            for (tex, _) in self.text_cache.values() {
+            for (tex, _, _) in self.text_cache.values() {
                 destroy_texture(dev, tex);
             }
             for tex in self.svg_textures.values() {
                 destroy_texture(dev, tex);
             }
             destroy_texture(dev, &self.white_tex);
+            destroy_texture(dev, &self.flat_normal_tex);
 
             for model in [
                 self.house.take(),
@@ -2059,10 +2879,13 @@ impl Drop for VulkanRenderer {
                 }
             }
 
+            destroy_bloom_target(dev, &self.bloom_tmp);
             destroy_bloom_target(dev, &self.bloom_target);
             dev.destroy_render_pass(self.bloom_render_pass, None);
             destroy_offscreen_target(dev, &self.offscreen);
             dev.destroy_render_pass(self.offscreen_render_pass, None);
+            destroy_shadow_target(dev, &self.shadow_target);
+            dev.destroy_render_pass(self.shadow_render_pass, None);
 
             dev.destroy_buffer(self.ui_vb, None);
             dev.free_memory(self.ui_vb_mem, None);
@@ -2079,8 +2902,11 @@ impl Drop for VulkanRenderer {
             for sem in self.render_finished.drain(..) {
                 dev.destroy_semaphore(sem, None);
             }
+            dev.destroy_sampler(self.shadow_sampler, None);
             dev.destroy_sampler(self.sampler_repeat, None);
             dev.destroy_sampler(self.sampler_clamp, None);
+            dev.destroy_pipeline(self.shadow_pipeline, None);
+            dev.destroy_pipeline_layout(self.shadow_pipeline_layout, None);
             dev.destroy_pipeline(self.mesh_pipeline, None);
             dev.destroy_pipeline_layout(self.mesh_pipeline_layout, None);
             dev.destroy_pipeline(self.bloom_pipeline, None);
@@ -2094,6 +2920,7 @@ impl Drop for VulkanRenderer {
             }
             dev.destroy_descriptor_pool(self.descriptor_pool, None);
             dev.destroy_descriptor_set_layout(self.scene_set_layout, None);
+            dev.destroy_descriptor_set_layout(self.material_set_layout, None);
             dev.destroy_descriptor_set_layout(self.tex_set_layout, None);
         }
     }

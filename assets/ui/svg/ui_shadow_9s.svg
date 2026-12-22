@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <defs>
+    <linearGradient id="shTop" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.68"/>
+      <stop offset="55%" stop-color="#000000" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="shBot" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.68"/>
+      <stop offset="55%" stop-color="#000000" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="shLeft" x1="1" y1="0" x2="0" y2="0">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.68"/>
+      <stop offset="55%" stop-color="#000000" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="shRight" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.68"/>
+      <stop offset="55%" stop-color="#000000" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="shTL" cx="100%" cy="100%" r="100%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.68"/>
+      <stop offset="55%" stop-color="#000000" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="shTR" cx="0%" cy="100%" r="100%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.68"/>
+      <stop offset="55%" stop-color="#000000" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="shBL" cx="100%" cy="0%" r="100%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.68"/>
+      <stop offset="55%" stop-color="#000000" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="shBR" cx="0%" cy="0%" r="100%">
+      <stop offset="0%" stop-color="#000000" stop-opacity="0.68"/>
+      <stop offset="55%" stop-color="#000000" stop-opacity="0.26"/>
+      <stop offset="100%" stop-color="#000000" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect x="0" y="0" width="24" height="24" fill="url(#shTL)"/>
+  <rect x="24" y="0" width="48" height="24" fill="url(#shTop)"/>
+  <rect x="72" y="0" width="24" height="24" fill="url(#shTR)"/>
+  <rect x="0" y="24" width="24" height="48" fill="url(#shLeft)"/>
+  <rect x="24" y="24" width="48" height="48" fill="#000000" fill-opacity="0.68"/>
+  <rect x="72" y="24" width="24" height="48" fill="url(#shRight)"/>
+  <rect x="0" y="72" width="24" height="24" fill="url(#shBL)"/>
+  <rect x="24" y="72" width="48" height="24" fill="url(#shBot)"/>
+  <rect x="72" y="72" width="24" height="24" fill="url(#shBR)"/>
+</svg>

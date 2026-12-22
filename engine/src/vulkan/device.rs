@@ -315,6 +315,23 @@ impl VulkanContext {
             .map_err(|e| format!("Error reservando memoria de profundidad: {e}"))
     }
 
+    /// Selecciona un formato de profundidad muestreable en shaders para el Shadow Map de la linterna.
+    /// `D16_UNORM` es obligatorio en Vulkan 1.1 para `DEPTH_STENCIL_ATTACHMENT | SAMPLED_IMAGE`.
+    pub fn find_shadow_depth_format(&self) -> vk::Format {
+        let req = vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT
+            | vk::FormatFeatureFlags::SAMPLED_IMAGE;
+        for fmt in [vk::Format::D32_SFLOAT, vk::Format::D16_UNORM] {
+            let props = unsafe {
+                self.instance
+                    .get_physical_device_format_properties(self.physical_device, fmt)
+            };
+            if props.optimal_tiling_features.contains(req) {
+                return fmt;
+            }
+        }
+        vk::Format::D16_UNORM
+    }
+
     pub fn create_image_view(
         &self,
         image: vk::Image,

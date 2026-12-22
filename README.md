@@ -1,6 +1,6 @@
 # La pala
 
-Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar la pala»**, desarrollado con un motor propio a medida en **Rust 1.100.1** (edición 2024), renderizador estricto **Vulkan 1.1** (sin OpenGL ES), arquitectura exclusiva de **64 bits (`arm64-v8a`)**, interfaz y guión declarativos en **Lua 5.5.1**, gráficos vectoriales **SVG 2** y textos editables en `.txt`.
+Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar la pala»**, desarrollado con un motor propio a medida en **Rust 1.100.1** (edición 2024), renderizador estricto **Vulkan 1.1** (sin OpenGL ES), arquitectura exclusiva de **64 bits (`arm64-v8a`)**, interfaz responsiva en **Lua 5.5.1 (anclajes + Flexbox + animaciones declarativas)**, paneles **9-slice SVG 2** con degradados y sombras suaves, tipografía anti-aliased **multi-peso** y textos editables en `.txt`.
 
 > **Estado del proyecto:** actualmente apenas estamos en la **v1.0** jugable en Android horizontal (ver pantalla **«Más del juego»**). **Más adelante se irán añadiendo más cosas y mejoras continuas** (visuales, iluminación, audio, animaciones, interacciones, optimización y contenido) siguiendo el plan en [`ROADMAP.md`](ROADMAP.md).
 
@@ -21,7 +21,7 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 6. Al encontrarlo ves la **llamada entrante estática de «La Pala»**; la cuelgas y recuerdas que dejaste la puerta principal abierta.
 7. Al volver a cerrarla ves **4 palas acercándose por el jardín**: si **no cierras la puerta a tiempo** (o te quedas parado enfrente), **las palas entran a la casa y pierdes** (*¡¡AGARRASTE LA PALA!!*). Si alcanzas a cerrarla, se dispara la animación de portazo... **¡y se va la luz en toda la casa!**
 8. Una **hoja PNG de Solicitud de Empleo** se mete por la ventana de la sala y te persigue **respetando paredes y rodeando muebles**. Usa el botón **`CORRER`** (con barra de energía) para abrir una ventana y escapar antes de que te atrape.
-9. **Al abrir una ventana de escape** se ejecuta una **animación física de apertura de doble hoja (`window_sash.glb`)** y salto al exterior, seguida de una **cinemática realista (`6,45 s`)** donde corres con balanceo/inclinación de cámara y vistazo hacia atrás, **te tropiezas y caes con gravedad, impacto y rebote al asfalto**, y la **Solicitud de Empleo** te alcanza con un **jumpscare aterrador** (flash estroboscópico, primer plano y grito). Al despertar descubres que estás atrapado en una **ciudad extensa de pesadilla** —en secreto, todo es un sueño— con **Tu casa**, **negocios cerrados** con persianas metálicas, **tiendas abiertas con estantes** (Almacén 24H, Ferretería Nocturna, Café de Madrugada), **casas vecinas en las que puedes entrar** y un parque nocturno.
+9. **Al abrir una ventana de escape** se ejecuta una **animación física de apertura de doble hoja (`window_sash.glb`)** y salto al exterior, seguida de una **cinemática realista (`6,45 s`)** donde corres con balanceo/inclinación de cámara y vistazo hacia atrás, **te tropiezas y caes con gravedad, impacto y rebote al asfalto**, y la **Solicitud de Empleo** te alcanza con un **jumpscare aterrador** (flash estroboscópico, primer plano y grito). Al despertar descubres que estás atrapado en una **ciudad extensa y oscura** con **Tu casa**, **negocios cerrados** con persianas metálicas, **tiendas abiertas con estantes** (Almacén 24H, Ferretería Nocturna, Café de Madrugada), **casas vecinas en las que puedes entrar** y un parque nocturno (los diálogos del jugador mantienen el misterio sin revelar la verdad).
 10. Dentro de tu casa ahora también hay un **ático habitable** (3.er nivel, `Y = 6.00..9.35 m`) con puerta, escalera, interruptor propio, cajas, baúl y una pala polvorienta escondida.
 
 ## Tecnologías y versiones objetivo
@@ -30,15 +30,17 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 | Rust | `1.100.1` (edición 2024) | Motor propio, Vulkan 1.1, física de 2 pisos/escalera, audio, persecución y multitáctil |
 | `ash` | `0.38.0` | Bindings Vulkan 1.1 de bajo nivel |
 | `glam` | `0.33` | Álgebra lineal 3D |
-| Lua (`mlua`) | `5.5.1` (`mlua 0.12.3`, `vendored`) | Tema, pantallas (`layout.lua`) y máquina narrativa (`story_flow.lua`) |
-| SVG 2 (`resvg`) | `0.51.0` | Rasterización vectorial de iconos y botones a texturas RGBA |
+| Lua (`mlua`) | `5.5.1` (`mlua 0.12.3`, `vendored`) | Tema (`theme.lua`), pantallas con anclajes/Flexbox (`layout.lua`), animaciones declarativas (`animations.lua`) y máquina narrativa (`story_flow.lua`) |
+| SVG 2 (`resvg`) | `0.51.0` | Iconos, botones con degradados, **7 paneles/sombras 9-slice** (`*_9s.svg`) rasterizados a RGBA sin deformar esquinas |
 | `.txt` | UTF-8 (`clave=valor`) | Textos en español editables desde el teléfono |
 | `cpal` + `hound` | `0.18.2` + `3.5` | Audio multicapa WAV PCM (`door_knock`, `scream`, `door_creak`, `light_switch`, `footstep`, `ambient_horror`, `phone_ring`, `power_out`) |
-| `gltf` + `image` | `1.4` + `0.25` | Modelos 3D `.glb` con texturas PNG embebidas |
+| `gltf` + `image` | `1.4` + `0.25` | Modelos 3D `.glb` (AO en `COLOR_0`, normal y MR), texturas PNG y atlas tipográfico anti-aliased multi-peso |
+| Tipografía | DejaVu Sans Bold / Book | Atlas anti-aliased **`1024×512`** con **4 pesos** (`title`, `button`, `normal`, `small`, 468 glifos; licencia permisiva Bitstream Vera / DejaVu, respaldo `5×7`) |
+| Gráficos 3D | Vulkan 1.1 estricto | **PBR real (Cook-Torrance GGX)**, **sombras reales en linterna (Shadow Map `1024²` + PCF 3×3)**, **AO horneado**, bloom gaussiano separable, **ACES Filmic** + dithering anti-banding y **UI 9-slice con `UiPush` de 32 B** |
 | Gradle / `gradlew` | `9.9.4` | Empaquetado Android |
 | Android Gradle Plugin | `9.5.0` | Kotlin integrado nativamente (`jvmToolchain(17)`) |
 | Android NDK | `28.0.13004108` | Compilación `aarch64-linux-android` y `glslc --target-env=vulkan1.1` |
-| Python | `3.11+` (stdlib) | Generación procedural 3D (casa de 3 niveles + ciudad), 45 texturas PBR, capturas de consola y tests |
+| Python | `3.11+` (stdlib) | Generación procedural 3D (casa de 3 niveles + ciudad), 45 albedos + 29 mapas normales + 29 mapas MR + AO horneado + atlas de fuente + previews y tests |
 
 ## Instalación y pruebas rápidas (modelos y assets)
 ```bash
@@ -58,7 +60,7 @@ python3 -m unittest tools/test_assets.py -v
 4. Descarga el artefacto `LaPala-arm64-vulkan11-apk`.
 
 ## Pantallas del juego
-La interfaz está separada en **7 pantallas declarativas** definidas en `assets/ui/layout.lua`:
+La interfaz está separada en **7 pantallas declarativas y responsivas** definidas en `assets/ui/layout.lua` (anclajes + márgenes seguros + contenedores Flexbox + presets de `animations.lua` + paneles 9-slice SVG 2):
 - **Inicio (`title`):** logo **«LA PALA»** de cartón y acero, subtítulo, `JUGAR`, `AJUSTES`, `CONTROLES` y `MÁS DEL JUEGO` sobre el cuarto gamer a las 3:33 AM.
 - **Juego (`hud`):** objetivo con icono dinámico, barra de energía (`stamina`), botón exclusivo de linterna (`btn_flash`, bloqueado tras el susto de la pala), botón mantener para correr (`btn_run`), pausa, **retícula reactiva** (se colorea en ámbar/rojo al apuntar a un objeto interactuable y muestra su nombre debajo), joystick virtual izquierdo, cámara derecha, botón contextual `USAR` / `COLGAR`, **subtítulos con efecto máquina de escribir** (letra por letra) y panel con **3 finales** (`¡¡CONTRATADO!!` / `¡¡AGARRASTE LA PALA!!` / `¡ESCAPASTE!`) con reinicio.
 - **Pausa (`pause`):** continuar, ajustes, reiniciar o volver al inicio.

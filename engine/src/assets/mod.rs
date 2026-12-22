@@ -11,6 +11,7 @@ pub struct Vertex {
     pub pos: [f32; 3],
     pub normal: [f32; 3],
     pub uv: [f32; 2],
+    pub ao: f32,
 }
 
 #[derive(Debug, Clone)]
@@ -26,6 +27,8 @@ pub struct LoadedPrimitive {
     pub indices: Vec<u32>,
     pub base_color: [f32; 4],
     pub base_color_image: Option<usize>,
+    pub normal_image: Option<usize>,
+    pub mr_image: Option<usize>,
     pub metallic: f32,
     pub roughness: f32,
     pub emissive_strength: f32,
@@ -35,6 +38,8 @@ pub struct LoadedPrimitive {
 pub struct LoadedModel {
     pub primitives: Vec<LoadedPrimitive>,
     pub images: Vec<DecodedImage>,
+    /// `true` para mapas lineales (normal / metallic-roughness) que deben subirse como UNORM.
+    pub is_linear_image: Vec<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -352,6 +357,7 @@ pub fn load_glb_model(glb_bytes: &[u8]) -> Result<LoadedModel, String> {
     let (doc, buffers, raw_images) =
         gltf::import_slice(glb_bytes).map_err(|e| format!("Error leyendo GLB: {e}"))?;
     let images: Vec<DecodedImage> = raw_images.iter().map(to_rgba8).collect();
+    let mut is_linear_image = vec![false; images.len()];
     let mut primitives = Vec::new();
 
     for mesh in doc.meshes() {
@@ -369,6 +375,10 @@ pub fn load_glb_model(glb_bytes: &[u8]) -> Result<LoadedModel, String> {
                 .read_tex_coords(0)
                 .map(|tc| tc.into_f32().collect())
                 .unwrap_or_else(|| vec![Vec2::ZERO.to_array(); positions.len()]);
+            let aos: Vec<f32> = reader
+                .read_colors(0)
+                .map(|c| c.into_rgba_f32().map(|rgba| rgba[0].clamp(0.25, 1.0)).collect())
+                .unwrap_or_else(|| vec![1.0; positions.len()]);
             let indices: Vec<u32> = reader
                 .read_indices()
                 .ok_or_else(|| "Primitiva sin índices".to_string())?
@@ -379,7 +389,13 @@ pub fn load_glb_model(glb_bytes: &[u8]) -> Result<LoadedModel, String> {
                 .into_iter()
                 .zip(normals)
                 .zip(uvs)
-                .map(|((pos, normal), uv)| Vertex { pos, normal, uv })
+                .zip(aos)
+                .map(|(((pos, normal), uv), ao)| Vertex {
+                    pos,
+                    normal,
+                    uv,
+                    ao,
+                })
                 .collect();
 
             let mat = prim.material();
@@ -389,12 +405,31 @@ pub fn load_glb_model(glb_bytes: &[u8]) -> Result<LoadedModel, String> {
             let base_color_image = pbr
                 .base_color_texture()
                 .map(|info| info.texture().source().index());
+            let normal_image = mat
+                .normal_texture()
+                .map(|info| info.texture().source().index());
+            let mr_image = pbr
+                .metallic_roughness_texture()
+                .map(|info| info.texture().source().index());
+
+            if let Some(idx) = normal_image {
+                if let Some(flag) = is_linear_image.get_mut(idx) {
+                    *flag = true;
+                }
+            }
+            if let Some(idx) = mr_image {
+                if let Some(flag) = is_linear_image.get_mut(idx) {
+                    *flag = true;
+                }
+            }
 
             primitives.push(LoadedPrimitive {
                 vertices,
                 indices,
                 base_color: pbr.base_color_factor(),
                 base_color_image,
+                normal_image,
+                mr_image,
                 metallic: pbr.metallic_factor(),
                 roughness: pbr.roughness_factor(),
                 emissive_strength,
@@ -402,5 +437,9 @@ pub fn load_glb_model(glb_bytes: &[u8]) -> Result<LoadedModel, String> {
         }
     }
 
-    Ok(LoadedModel { primitives, images })
+    Ok(LoadedModel {
+        primitives,
+        images,
+        is_linear_image,
+    })
 }

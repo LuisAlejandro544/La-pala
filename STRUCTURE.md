@@ -44,7 +44,7 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   │   ├── job_app.glb / .obj / .mtl  # Hoja flotante PNG doble cara de Solicitud de Empleo
 │   │   ├── city.glb / .obj / .mtl     # Ciudad de pesadilla 124×120 m (tiendas, estantes, casas vecinas, parque)
 │   │   └── spade.glb / .obj / .mtl
-│   ├── textures/                      # 45 texturas PNG procedurales (casa, setup RGB, teléfono, empleo y ciudad)
+│   ├── textures/                      # 45 albedos + 29 normal maps (*_n.png) + 29 mapas MR (*_mr.png)
 │   │   ├── phone_back.png             # Espalda azul metálica sin logo
 │   │   ├── phone_screen.png           # Pantalla con notch de gota y llamada entrante de La Pala
 │   │   ├── job_app.png                # Solicitud de empleo recortada con borde carmesí
@@ -53,17 +53,22 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   │   ├── pc_rgb_fan.png             # Ventilador arcoíris RGB saturado (sin marcas)
 │   │   ├── asphalt_road.png / sidewalk_concrete.png / brick_wall.png
 │   │   ├── shop_shutter.png / shop_sign_open.png / shop_sign_closed.png / shelf_goods.png
-│   │   └── ...                        # Resto de texturas PBR de la casa, muebles, caja, PC y pala
+│   │   └── *_n.png / *_mr.png         # Mapas lineales de relieve y metallic-roughness glTF 2.0
 │   └── ui/
-│       ├── theme.lua                  # Paleta de colores, métricas táctiles y tiempos (Lua 5.5.1)
-│       ├── layout.lua                 # 7 pantallas (title, hud, pause, settings, filters, controls, more)
+│       ├── font_atlas.png / .txt      # Atlas tipográfico anti-aliased multi-peso (1024×512, 4 pesos, 468 glifos)
+│       ├── FONT_LICENSE.txt           # Licencia permisiva Bitstream Vera / DejaVu (DejaVu Sans Bold / Book)
+│       ├── theme.lua                  # Paleta, márgenes seguros (safe_area), 9-slice, jerarquía y tiempos (Lua 5.5.1)
+│       ├── animations.lua             # 11 presets declarativos de entrada, easing, idle y pulsación táctil (Lua 5.5.1)
+│       ├── layout.lua                 # 7 pantallas responsivas (anclajes + contenedores Flexbox + 9-slice + font_weight + anim)
 │       ├── story_flow.lua             # Flujo completo hasta llamada, apagón, persecución y finales
-│       ├── svg/                       # 21 archivos SVG 2 (incl. linterna ON/OFF, correr ON/OFF, teléfono, ventana)
+│       ├── svg/                       # 28 archivos SVG 2 (iconos, botones con degradados y 7 paneles/sombras 9-slice)
 │       │   ├── logo_pala.svg
 │       │   ├── btn_play.svg / btn_settings.svg / btn_controls.svg / btn_pause.svg / btn_back.svg
 │       │   ├── btn_interact.svg
 │       │   ├── btn_flashlight.svg / btn_flashlight_off.svg
 │       │   ├── btn_run.svg / btn_run_active.svg
+│       │   ├── panel_kraft_9s.svg / panel_dark_9s.svg / panel_steel_9s.svg
+│       │   ├── panel_danger_9s.svg / panel_success_9s.svg / badge_amber_9s.svg / ui_shadow_9s.svg
 │       │   ├── joystick_base.svg / joystick_knob.svg / crosshair.svg
 │       │   ├── icon_box.svg / icon_door.svg / icon_phone.svg / icon_window.svg
 │       │   └── icon_spade_alert.svg / icon_audio_on.svg / icon_audio_off.svg
@@ -76,8 +81,10 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   ├── Cargo.toml                     # Rust 1.100.1 (edición 2024), crates MIT/Apache-2.0 únicamente
 │   ├── build.rs                       # Compila GLSL 450 → SPIR-V Vulkan 1.1 con glslc
 │   ├── shaders/
-│   │   ├── mesh.vert / mesh.frag      # Pipeline 3D PBR con corte por distancia y 12 luces dinámicas
-│   │   ├── post.vert / post.frag      # Post-procesado Terror 3:33 + VHS / Bloom / Visión Nocturna / Cine
+│   │   ├── shadow.vert                # Shadow Map solo-profundidad para la linterna (Vulkan 1.1)
+│   │   ├── mesh.vert / mesh.frag      # PBR Cook-Torrance GGX, normal mapping, MR, AO (COLOR_0), PCF 3×3 y ACES Filmic
+│   │   ├── bloom.frag                 # Blur gaussiano separable en 2 pasadas (1/4 resolución)
+│   │   ├── post.vert / post.frag      # Split-toning Terror 3:33, nitidez adaptativa, dithering anti-banding + extras
 │   │   └── ui.vert / ui.frag          # Pipeline 2D con alfa premultiplicado
 │   └── src/
 │       ├── lib.rs                     # Entrada android_main, carga GLB/WAV, poll sin bloqueo y bucle Vulkan 1.1
@@ -91,7 +98,9 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │       │   ├── physics.rs             # Colisiones AABB (Copy), advance_chaser y muestreo de 3 pisos/escaleras
 │       │   └── audio.rs               # Motor WAV multicapa cpal + hound con master_volume (set_volume)
 │       ├── lua_ui/
-│       │   ├── mod.rs                 # VM Lua 5.5.1 (mlua), parseo de pantallas/etapas y SVGs
+│       │   ├── mod.rs                 # VM Lua 5.5.1 (mlua), parseo recursivo Flexbox, presets de animaciones y SVGs 9-slice
+│       │   ├── layout_solver.rs       # Solucionador responsivo compartido (anclajes + safe_area + Flexbox + tests unitarios)
+│       │   ├── anim.rs                # Evaluador de animaciones declarativas (easing, entradas, idle, pulsación + tests unitarios)
 │       │   ├── svg_atlas.rs           # Rasterización SVG 2 → RGBA8 con resvg 0.51.0
 │       │   └── text_table.rs          # Parser clave=valor para archivos .txt
 │       └── vulkan/
@@ -101,12 +110,15 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │           ├── gpu_resources.rs       # Creación/subida de buffers, texturas, offscreen/bloom targets y modelos GLB
 │           ├── pipelines.rs           # Layouts y pipelines Vulkan 1.1 (mesh CCW, bloom, post, UI)
 │           ├── scene_pass.rs          # Cámaras con roll 3D (correr, abrir ventana, caída y jumpscare) y luces
-│           ├── ui_text.rs             # Construcción de textos dinámicos (prompts, volumen y Más del juego)
-│           ├── renderer.rs            # Grabación de comandos, city.glb, window_sash.glb, ático, flash y sliders
-│           └── font.rs                # Fuente bitmap 5×7 UTF-8 con acentos españoles
+│           ├── ui_text.rs             # Jerarquía FontRole, estilos 9-slice de toggles y textos dinámicos
+│           ├── renderer.rs            # Grabación Shadow+PBR+Bloom2P+Post+UI (malla 9-slice 3×3 + sombras + anims), LRU texto
+│           └── font.rs                # Atlas tipográfico anti-aliased multi-peso (title/button/normal/small) + respaldo 5×7
 ├── tools/
-│   ├── mesh_lib.py                    # Geometría procedural + exportadores OBJ/MTL y glTF 2.0 binario (.glb)
-│   ├── textures.py                    # Generador PNG sin dependencias externas (45 texturas)
+│   ├── mesh_lib.py                    # Geometría procedural + exportadores OBJ/MTL y glTF 2.0 (.glb con COLOR_0/normal/MR)
+│   ├── textures.py                    # Generador PNG sin dependencias externas (45 albedos)
+│   ├── pbr_maps.py                    # Genera 29 normal maps (*_n.png) y 29 mapas metallic-roughness (*_mr.png)
+│   ├── bake_ao.py                     # Baking de AO por vértice (9 rayos + oclusión piso/techo)
+│   ├── build_font_atlas.py            # Genera font_atlas.png/.txt multi-peso (1024×512) y FONT_LICENSE.txt (DejaVu Bold/Book)
 │   ├── build_setup.py                 # Banquito plástico, torre PC panorámica RGB y monitor de oficina 60 Hz (sin marcas)
 │   ├── chat_meme_rgba.bin             # Meme del chat empaquetado para el monitor de la PC gamer
 │   ├── phone_call_rgba.bin            # Imagen estática de llamada entrante de La Pala
@@ -115,11 +127,11 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   ├── build_boxes.py                 # Modelado 3D de caja cerrada y caja abierta
 │   ├── build_phone.py                 # Modelado 3D del celular azul y la hoja de Solicitud de Empleo
 │   ├── build_house.py                 # Casa de 3 niveles (incl. ático), escaleras, patio y manifiesto extendido
-│   ├── build_city.py                  # Ciudad extensa de pesadilla (calles, tiendas abiertas/cerradas, estantes, casas vecinas y parque)
-│   ├── build_assets.py                # Orquesta generación de modelos (incluida city.glb) y scene_manifest.json
+│   ├── build_city.py                  # Ciudad extensa (calles, tiendas abiertas/cerradas, estantes, casas vecinas y parque)
+│   ├── build_assets.py                # Orquesta modelos, mapas PBR, baking de AO y scene_manifest.json
 │   ├── rasterizer.c                   # Rasterizador C11 con Z-buffer para capturas locales
 │   ├── render_preview.py              # Genera láminas PNG de inspección en renders/ (incl. attic_city_sheet.png)
-│   └── test_assets.py                 # Suite unittest (7 pruebas: GLB, city, ático, WAV, marcas, SVG, Lua/TXT y Android)
+│   └── test_assets.py                 # Suite unittest (7 pruebas: GLB+PBR+AO, city, ático, WAV, marcas, SVG 9-slice, Lua/anim, fuente multi-peso y Android)
 ├── renders/                           # Hojas visuales generadas por consola (spade_sheet, boxes_sheet, house_*, attic_city_sheet)
 ├── src/                               # Solo Hello World web para mantener activo el entorno de previsualización
 │   ├── App.tsx

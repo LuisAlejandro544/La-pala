@@ -15,6 +15,7 @@ pub const JUMPSCARE_SECS: f32 = 1.65;
 impl GameSimulation {
     pub fn tick(&mut self, dt: f32) -> Vec<StoryEvent> {
         self.time_sec += dt;
+        self.screen_elapsed += dt;
         let mut emitted = std::mem::take(&mut self.pending_events);
 
         // Decaimiento suave de flash de susto y zoom dramático

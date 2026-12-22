@@ -8,6 +8,7 @@ use std::process::Command;
 fn main() {
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR no definido"));
     let shaders = [
+        ("shaders/shadow.vert", "shadow.vert.spv"),
         ("shaders/mesh.vert", "mesh.vert.spv"),
         ("shaders/mesh.frag", "mesh.frag.spv"),
         ("shaders/bloom.frag", "bloom.frag.spv"),

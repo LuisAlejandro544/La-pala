@@ -1,7 +1,8 @@
 #version 450
-// Pase final de post-procesado optimizado para Vulkan 1.1 (arm64-v8a).
-// - Bloom leído desde textura prefiltrada en 1/4 de resolución (1 sola lectura en vez de 8).
-// - Filtro predeterminado "Terror 3:33" FIJO (siempre activo, no se puede apagar).
+// Pase final de post-procesado de nivel comercial para Vulkan 1.1 (arm64-v8a).
+// - Bloom gaussiano separable leído desde textura 1/4 de resolución.
+// - Filtro predeterminado "Terror 3:33" FIJO (split-toning frío/ámbar + contraste cinematográfico).
+// - Dithering anti-banding (elimina escalones de 8 bits en zonas oscuras AMOLED).
 // - Filtros extra opcionales: VHS/estática, Bloom, Visión nocturna y Contraste cine/nitidez.
 // Push constants: 48 bytes (<= 128 B garantizados por Vulkan 1.1).
 
@@ -21,6 +22,11 @@ mediump float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
     p3 += dot(p3, p3.yzx + 33.33);
     return fract((p3.x + p3.y) * p3.z);
+}
+
+// Ruido de gradiente entrelazado (Jiménez) para dithering temporal/espacial ultra limpio.
+mediump float interleavedGradientNoise(vec2 pixel) {
+    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
 }
 
 void main() {
@@ -53,40 +59,42 @@ void main() {
         col = texture(uSceneColor, uv).rgb;
     }
 
-    // Nitidez (unsharp mask) solo en modo Contraste cine o calidad MAX
-    if (useCine || qLevel >= 3.9) {
+    // Nitidez adaptativa (unsharp mask) en Contraste cine o calidades ALTOS/MAX
+    if (useCine || qLevel >= 3.0) {
         mediump vec3 n = texture(uSceneColor, clamp(uv + vec2(0.0, -texel.y), 0.0, 1.0)).rgb;
         mediump vec3 s = texture(uSceneColor, clamp(uv + vec2(0.0,  texel.y), 0.0, 1.0)).rgb;
         mediump vec3 e = texture(uSceneColor, clamp(uv + vec2( texel.x, 0.0), 0.0, 1.0)).rgb;
         mediump vec3 w = texture(uSceneColor, clamp(uv + vec2(-texel.x, 0.0), 0.0, 1.0)).rgb;
         mediump vec3 blur = (n + s + e + w) * 0.25;
-        mediump float sharpAmt = useCine ? 0.55 : 0.22;
+        mediump float sharpAmt = useCine ? 0.52 : (qLevel >= 3.9 ? 0.26 : 0.16);
         col = max(col + (col - blur) * sharpAmt, vec3(0.0));
     }
 
-    // Bloom precalculado en 1/4 de resolución: 1 sola muestra bilineal (muy rápido incluso en MAX)
+    // Bloom gaussiano separable precalculado en 1/4 res (1 sola lectura bilineal)
     if (useBloom && qLevel >= 1.0) {
-        col += texture(uBloomColor, uv).rgb * 1.15;
+        col += texture(uBloomColor, uv).rgb * 0.85;
     }
 
-    // === FILTRO PREDETERMINADO "TERROR 3:33" (SIEMPRE ACTIVO — NO DESACTIVABLE) ===
+    // === FILTRO PREDETERMINADO "TERROR 3:33" (SIEMPRE ACTIVO — SPLIT-TONING FÍLMICO) ===
     mediump float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    mediump vec3 terrorTint = mix(vec3(0.84, 0.90, 1.06), vec3(1.04, 0.98, 0.93), smoothstep(0.08, 0.65, luma));
-    col = mix(vec3(luma), col, 0.86) * terrorTint;
+    mediump vec3 shadowTint = vec3(0.84, 0.91, 1.10); // Sombras frías de madrugada
+    mediump vec3 highlightTint = vec3(1.06, 0.99, 0.92); // Luces cálidas (bombillas/linterna)
+    mediump vec3 terrorTint = mix(shadowTint, highlightTint, smoothstep(0.10, 0.68, luma));
+    col = mix(vec3(luma), col, 0.90) * terrorTint;
     col = clamp(col, 0.0, 1.0);
-    // Contraste cinematográfico suave sin pow()
-    col = mix(col, col * col, 0.08);
+    // Curva S suave para contraste cinematográfico sin aplastar negros
+    col = mix(col, col * col * (3.0 - 2.0 * col), 0.24);
 
     // Viñeta nocturna con respiración tensa muy sutil
     mediump vec2 centered = uv * 2.0 - 1.0;
-    mediump float breath = 0.03 * sin(t * 1.6);
+    mediump float breath = 0.025 * sin(t * 1.55);
     mediump vec2 vc = centered * vec2(0.86, 1.04);
-    mediump float vig = 1.0 - smoothstep(0.45 - breath, 1.48, dot(vc, vc));
-    col *= mix(0.26, 1.0, vig);
+    mediump float vig = 1.0 - smoothstep(0.46 - breath, 1.52, dot(vc, vc));
+    col *= mix(0.28, 1.0, vig);
 
-    // Grano sutil de película oscura (solo en MEDIO..MAX para que PATATA/BAJOS vuelen)
+    // Grano sutil de película oscura (solo en MEDIO..MAX)
     if (qLevel >= 2.0) {
-        mediump float baseGrain = (hash12(uv * pp.screenSize.zw + fract(t * 13.7)) - 0.5) * 0.022;
+        mediump float baseGrain = (hash12(uv * pp.screenSize.zw + fract(t * 13.7)) - 0.5) * 0.018;
         col = max(col + baseGrain, vec3(0.0));
     }
 
@@ -94,7 +102,7 @@ void main() {
     if (useNv) {
         mediump float nl = dot(col, vec3(0.25, 0.65, 0.10));
         mediump float boosted = clamp(sqrt(nl * 2.8 + 0.015), 0.0, 1.0);
-        mediump float nvGrain = (hash12(uv * 540.0 + fract(t * 31.3)) - 0.5) * 0.11;
+        mediump float nvGrain = (hash12(uv * 540.0 + fract(t * 31.3)) - 0.5) * 0.10;
         mediump float scan = 0.92 + 0.08 * sin(uv.y * pp.screenSize.w * 1.2);
         mediump vec3 green = vec3(0.14, 1.05, 0.24) * clamp(boosted + nvGrain, 0.0, 1.0) * scan;
         mediump float mask = 1.0 - smoothstep(0.75, 1.22, dot(centered, centered));
@@ -121,7 +129,9 @@ void main() {
         col = mix(col, vec3(0.92, 0.06, 0.05), scare * (0.28 + 0.42 * edge));
     }
 
-    // Codificación gamma sRGB rápida (swapchain UNORM) sin pow(1/2.2) por canal
+    // Codificación sRGB exacta por tramos + dithering anti-banding en salida 8-bit
     mediump vec3 lin = clamp(col, 0.0, 1.0);
-    outColor = vec4(pow(lin, vec3(0.454545)), 1.0);
+    mediump vec3 srgb = pow(lin, vec3(0.454545));
+    mediump float dither = (interleavedGradientNoise(gl_FragCoord.xy) - 0.5) * (1.0 / 255.0);
+    outColor = vec4(clamp(srgb + dither, 0.0, 1.0), 1.0);
 }

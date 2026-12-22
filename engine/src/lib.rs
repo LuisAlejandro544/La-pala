@@ -11,6 +11,8 @@ pub mod lua_ui;
 pub mod vulkan;
 
 #[cfg(target_os = "android")]
+use android_activity::input::InputEvent;
+#[cfg(target_os = "android")]
 use android_activity::{AndroidApp, InputStatus, MainEvent, PollEvent};
 #[cfg(target_os = "android")]
 use std::ffi::CString;
@@ -103,6 +105,19 @@ pub fn android_main(app: AndroidApp) {
     );
     log::info!("Iniciando motor Rust + Vulkan 1.1 + Lua 5.5.1 + SVG 2 (64 bits)...");
 
+    // Carga atlas tipográfico anti-aliased (si falta, font.rs cae al respaldo 5×7 sin error fatal).
+    match (
+        read_asset_bytes(&app, "ui/font_atlas.png"),
+        read_asset_bytes(&app, "ui/font_atlas.txt")
+            .and_then(|b| String::from_utf8(b).map_err(|e| e.to_string())),
+    ) {
+        (Ok(png), Ok(txt)) => match vulkan::font::init_font_atlas(&png, &txt) {
+            Ok(()) => log::info!("Atlas tipográfico multi-peso anti-aliased cargado (title/button/normal/small)."),
+            Err(err) => log::warn!("Atlas tipográfico inválido (usando respaldo 5×7): {err}"),
+        },
+        _ => log::warn!("No se encontró ui/font_atlas.{png,txt}; usando respaldo 5×7."),
+    }
+
     let mut ui_runtime = match lua_ui::LuaUiRuntime::from_android_assets(&app) {
         Ok(rt) => rt,
         Err(err) => {
@@ -175,9 +190,14 @@ pub fn android_main(app: AndroidApp) {
             .map(|e| e.viewport_size())
             .unwrap_or((1920.0, 1080.0));
         if let Ok(mut iter) = app.input_events_iter() {
-            while iter.next(|event| {
-                sim.handle_android_input(event, &ui_runtime, vp_w, vp_h);
-                InputStatus::Handled
+            while iter.next(|event| match event {
+                InputEvent::MotionEvent(_) => {
+                    sim.handle_android_input(event, &ui_runtime, vp_w, vp_h);
+                    InputStatus::Handled
+                }
+                // Deja pasar teclas de hardware (volumen, silencio, atrás) para que Android
+                // muestre la barra de volumen del sistema y ajuste el canal multimedia.
+                _ => InputStatus::Unhandled,
             }) {}
         }
 

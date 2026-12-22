@@ -133,7 +133,17 @@ class TestGeneratedAssets(unittest.TestCase):
     def test_todos_los_svg_son_xml_validos(self):
         svg_dir = os.path.join(ROOT, "assets", "ui", "svg")
         svgs = [f for f in os.listdir(svg_dir) if f.endswith(".svg")]
-        self.assertGreaterEqual(len(svgs), 12)
+        self.assertGreaterEqual(len(svgs), 19)
+        for req_9s in (
+            "panel_kraft_9s.svg",
+            "panel_dark_9s.svg",
+            "panel_steel_9s.svg",
+            "panel_danger_9s.svg",
+            "panel_success_9s.svg",
+            "badge_amber_9s.svg",
+            "ui_shadow_9s.svg",
+        ):
+            self.assertIn(req_9s, svgs, f"Falta panel/sombra 9-slice SVG 2: {req_9s}")
         for fn in svgs:
             tree = ET.parse(os.path.join(svg_dir, fn))
             root = tree.getroot()
@@ -145,6 +155,7 @@ class TestGeneratedAssets(unittest.TestCase):
             "theme.lua",
             "layout.lua",
             "story_flow.lua",
+            "animations.lua",
             "texts/es_ui.txt",
             "texts/es_objectives.txt",
             "texts/es_dialogues.txt",
@@ -155,26 +166,74 @@ class TestGeneratedAssets(unittest.TestCase):
             with open(path, "r", encoding="utf-8") as f:
                 self.assertGreater(len(f.read().strip()), 80)
 
+        with open(os.path.join(ui_dir, "animations.lua"), "r", encoding="utf-8") as f:
+            anims = f.read()
+        self.assertIn("presets", anims)
+        self.assertIn("return Animations", anims)
+
         with open(os.path.join(ui_dir, "layout.lua"), "r", encoding="utf-8") as f:
             layout = f.read()
-        self.assertIn("filters", layout)
-        self.assertIn("btn_quality", layout)
-        self.assertIn("keep_aspect", layout)
-        self.assertIn("sld_vol", layout)
-        self.assertIn("set_volume", layout)
-        self.assertIn("btn_fps", layout)
-        self.assertIn("cycle_fps", layout)
-        self.assertIn("sld_fov", layout)
-        self.assertIn("set_fov", layout)
-        self.assertIn("more", layout)
-        self.assertIn("btn_more", layout)
-        self.assertIn("open_more", layout)
+        for key in (
+            "filters",
+            "btn_quality",
+            "keep_aspect",
+            "sld_vol",
+            "set_volume",
+            "btn_fps",
+            "cycle_fps",
+            "sld_fov",
+            "set_fov",
+            "more",
+            "btn_more",
+            "open_more",
+            "container",
+            "flex_direction",
+            "anchor",
+            "nine_slice",
+            "font_weight",
+            "anim",
+        ):
+            self.assertIn(key, layout, f"Falta clave '{key}' en layout.lua")
 
         with open(os.path.join(ui_dir, "texts", "es_ui.txt"), "r", encoding="utf-8") as f:
             es_ui = f.read()
         self.assertIn("title_name=La pala", es_ui)
         self.assertIn("more_title=MÁS DEL JUEGO", es_ui)
         self.assertIn("v1.0", es_ui)
+
+        # Verifica que los diálogos visibles no revelen que es un sueño
+        with open(os.path.join(ui_dir, "texts", "es_dialogues.txt"), "r", encoding="utf-8") as f:
+            dlg_txt = f.read().lower()
+        for spoiler in ("soñando", "sueño", "dormido", "pesadilla"):
+            self.assertNotIn(spoiler, dlg_txt, f"Spoiler narrativo '{spoiler}' detectado en es_dialogues.txt")
+
+        # Atlas tipográfico anti-aliased multi-peso + licencia permisiva
+        for rel in ("font_atlas.png", "font_atlas.txt", "FONT_LICENSE.txt"):
+            fpath = os.path.join(ui_dir, rel)
+            self.assertTrue(os.path.exists(fpath), f"Falta archivo tipográfico: {rel}")
+            self.assertGreater(os.path.getsize(fpath), 128, f"Archivo tipográfico demasiado pequeño: {rel}")
+        with open(os.path.join(ui_dir, "font_atlas.txt"), "r", encoding="utf-8") as f:
+            atlas_meta = f.read()
+        for role in ("title", "button", "normal", "small"):
+            self.assertIn(f"STYLE|{role}|", atlas_meta, f"Falta peso '{role}' en font_atlas.txt")
+
+        # Verifica PBR (normalTexture + metallicRoughnessTexture) y AO horneado (COLOR_0) en house.glb
+        house_doc, _ = self._read_glb(os.path.join(ROOT, "assets", "models", "house.glb"))
+        self.assertTrue(
+            any("COLOR_0" in p.get("attributes", {}) for p in house_doc["meshes"][0]["primitives"]),
+            "house.glb debería incluir AO horneado en COLOR_0",
+        )
+        self.assertTrue(
+            any("normalTexture" in m for m in house_doc.get("materials", [])),
+            "house.glb debería incluir mapas de relieve (normalTexture)",
+        )
+        self.assertTrue(
+            any(
+                "metallicRoughnessTexture" in m.get("pbrMetallicRoughness", {})
+                for m in house_doc.get("materials", [])
+            ),
+            "house.glb debería incluir mapas metallicRoughnessTexture",
+        )
 
         license_path = os.path.join(ROOT, "LICENSE")
         self.assertTrue(os.path.exists(license_path), "Falta archivo LICENSE")
@@ -185,7 +244,16 @@ class TestGeneratedAssets(unittest.TestCase):
 
     def test_shaders_vulkan_y_android_64_bits(self):
         shader_dir = os.path.join(ROOT, "engine", "shaders")
-        for sh in ("mesh.vert", "mesh.frag", "bloom.frag", "post.vert", "post.frag", "ui.vert", "ui.frag"):
+        for sh in (
+            "shadow.vert",
+            "mesh.vert",
+            "mesh.frag",
+            "bloom.frag",
+            "post.vert",
+            "post.frag",
+            "ui.vert",
+            "ui.frag",
+        ):
             self.assertTrue(os.path.exists(os.path.join(shader_dir, sh)), f"Falta shader {sh}")
 
         with open(os.path.join(ROOT, "android", "app", "build.gradle.kts"), "r", encoding="utf-8") as f:

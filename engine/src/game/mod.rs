@@ -117,6 +117,8 @@ pub struct GameSimulation {
     pub(crate) look_last: Vec2,
     pub(crate) slider_pointer: Option<i32>,
     pub(crate) active_slider_action: Option<String>,
+    pub screen_elapsed: f32,
+    pub pressed_element_id: Option<String>,
 }
 
 impl Default for GameSimulation {
@@ -216,6 +218,8 @@ impl GameSimulation {
             look_last: Vec2::ZERO,
             slider_pointer: None,
             active_slider_action: None,
+            screen_elapsed: 0.0,
+            pressed_element_id: None,
         }
     }
 
@@ -392,7 +396,15 @@ impl GameSimulation {
         self.active_prompt = None;
         self.pending_events.clear();
         self.rebuild_world_collision();
-        self.screen = ScreenId::Hud;
+        self.set_screen(ScreenId::Hud);
+    }
+
+    pub fn set_screen(&mut self, next: ScreenId) {
+        if self.screen != next {
+            self.screen = next;
+            self.screen_elapsed = 0.0;
+            self.pressed_element_id = None;
+        }
     }
 
     pub fn is_switch_on(&self, id: &str) -> bool {
@@ -456,11 +468,11 @@ impl GameSimulation {
                     self.set_dialogue(None, 7.0);
                     self.knock_timer = 0.20;
                 }
-                self.screen = ScreenId::Hud;
+                self.set_screen(ScreenId::Hud);
             }
             "open_pause" => {
                 self.prev_screen = self.screen;
-                self.screen = ScreenId::Pause;
+                self.set_screen(ScreenId::Pause);
                 self.move_input = Vec2::ZERO;
                 self.joystick_offset = Vec2::ZERO;
                 self.joy_pointer = None;
@@ -470,24 +482,24 @@ impl GameSimulation {
                 self.running = false;
             }
             "resume_game" => {
-                self.screen = ScreenId::Hud;
+                self.set_screen(ScreenId::Hud);
             }
             "open_settings" => {
                 if self.screen != ScreenId::Filters {
                     self.prev_screen = self.screen;
                 }
-                self.screen = ScreenId::Settings;
+                self.set_screen(ScreenId::Settings);
             }
             "open_filters" => {
-                self.screen = ScreenId::Filters;
+                self.set_screen(ScreenId::Filters);
             }
             "open_controls" => {
                 self.prev_screen = self.screen;
-                self.screen = ScreenId::Controls;
+                self.set_screen(ScreenId::Controls);
             }
             "open_more" => {
                 self.prev_screen = self.screen;
-                self.screen = ScreenId::More;
+                self.set_screen(ScreenId::More);
             }
             "back_screen" => {
                 let target =
@@ -496,11 +508,11 @@ impl GameSimulation {
                     } else {
                         self.prev_screen
                     };
-                self.screen = target;
+                self.set_screen(target);
             }
             "restart_game" => self.restart(),
             "go_title" => {
-                self.screen = ScreenId::Title;
+                self.set_screen(ScreenId::Title);
                 self.move_input = Vec2::ZERO;
                 self.joystick_offset = Vec2::ZERO;
                 self.joy_pointer = None;

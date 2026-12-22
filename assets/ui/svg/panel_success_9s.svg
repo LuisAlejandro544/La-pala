@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <defs>
+    <linearGradient id="successFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#132e22" stop-opacity="0.96"/>
+      <stop offset="100%" stop-color="#091811" stop-opacity="0.97"/>
+    </linearGradient>
+    <linearGradient id="successBorder" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#7ef5ab"/>
+      <stop offset="55%" stop-color="#2ec970"/>
+      <stop offset="100%" stop-color="#166e3c"/>
+    </linearGradient>
+    <linearGradient id="successSheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#d8ffe6" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#d8ffe6" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="92" height="92" rx="18" fill="url(#successFill)" stroke="url(#successBorder)" stroke-width="4"/>
+  <rect x="6" y="6" width="84" height="84" rx="14" fill="none" stroke="#05130c" stroke-opacity="0.7" stroke-width="2"/>
+  <rect x="8" y="7" width="80" height="24" rx="10" fill="url(#successSheen)"/>
+</svg>

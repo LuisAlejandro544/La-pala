@@ -1,5 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 84">
-  <rect x="4" y="4" width="232" height="76" rx="18" fill="#3a2c20" stroke="#c8925a" stroke-width="5"/>
+  <defs>
+    <linearGradient id="setFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4c392a"/>
+      <stop offset="52%" stop-color="#33261c"/>
+      <stop offset="100%" stop-color="#211811"/>
+    </linearGradient>
+    <linearGradient id="setBorder" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#e8b674"/>
+      <stop offset="100%" stop-color="#8c5f30"/>
+    </linearGradient>
+    <linearGradient id="setSheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe7c2" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#ffe7c2" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="232" height="76" rx="18" fill="url(#setFill)" stroke="url(#setBorder)" stroke-width="4.5"/>
+  <rect x="9" y="8" width="222" height="68" rx="14" fill="none" stroke="#160f0a" stroke-opacity="0.55" stroke-width="1.5"/>
+  <rect x="12" y="9" width="216" height="24" rx="11" fill="url(#setSheen)"/>
   <circle cx="52" cy="42" r="16" fill="none" stroke="#f7efe0" stroke-width="5"/>
   <circle cx="52" cy="42" r="6" fill="#eba83d"/>
   <path d="M52,18 v6 M52,60 v6 M28,42 h6 M70,42 h6 M35,25 l4,4 M65,55 l4,4 M69,25 l-4,4 M39,55 l-4,4" stroke="#f7efe0" stroke-width="4" stroke-linecap="round"/>
