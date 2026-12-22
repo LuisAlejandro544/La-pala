@@ -115,7 +115,7 @@ pub fn android_main(app: AndroidApp) {
             Ok(()) => log::info!("Atlas tipográfico multi-peso anti-aliased cargado (title/button/normal/small)."),
             Err(err) => log::warn!("Atlas tipográfico inválido (usando respaldo 5×7): {err}"),
         },
-        _ => log::warn!("No se encontró ui/font_atlas.{png,txt}; usando respaldo 5×7."),
+        _ => log::warn!("No se encontró ui/font_atlas.png / ui/font_atlas.txt; usando respaldo 5×7."),
     }
 
     let mut ui_runtime = match lua_ui::LuaUiRuntime::from_android_assets(&app) {
