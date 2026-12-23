@@ -18,11 +18,14 @@ Un juego móvil 3D para Android (`arm64-v8a`, **Vulkan 1.1 estricto**) basado en
 
 ## Comprobación rápida de estado
 - **Web (`src/App.tsx`):** debe seguir siendo solo `Hello World`.
-- **Assets locales:**
+- **Assets locales (generar → probar → limpiar):**
   ```bash
+  python3 tools/build_assets.py
   python3 -m unittest tools/test_assets.py -v
+  python3 tools/clean_assets.py
   ```
-- **Rust / Android APK:** `debug` se compila en `.github/workflows/android-build.yml` y `release` firmado (solo en releases `>= v1.0`) en `.github/workflows/android-release.yml`; ambos excluyen `assets/textures/` y `models/*.obj`/`.mtl` y comparten la misma firma.
+  `tools/clean_assets.py` elimina únicamente `assets/models/` (`.glb`/`.obj`/`.mtl`), `assets/textures/` y `assets/scene_manifest.json` para mantener liviano el repositorio y el explorador (sin crear `.gitignore`); preserva intactos `assets/audio/` y `assets/ui/`.
+- **Rust / Android APK:** `debug` se compila en `.github/workflows/android-build.yml` y `release` firmado (solo en releases `>= v1.0`) en `.github/workflows/android-release.yml`; ambos regeneran los assets con `python3 tools/build_assets.py`, excluyen `assets/textures/` y `models/*.obj`/`.mtl` del APK y comparten la misma firma.
 
 ## Antes de responder al usuario
 - Recuerda que el usuario trabaja **desde su teléfono (sin PC)**.

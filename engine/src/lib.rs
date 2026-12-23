@@ -81,6 +81,19 @@ fn load_audio_bank(app: &AndroidApp) -> game::audio::AudioBank {
         }
     };
 
+    let load_surface_steps = |surface: &str| -> game::audio::SurfaceSteps {
+        game::audio::SurfaceSteps {
+            walk: [
+                load_clip(&format!("audio/step_{surface}_walk_1.wav")),
+                load_clip(&format!("audio/step_{surface}_walk_2.wav")),
+            ],
+            run: [
+                load_clip(&format!("audio/step_{surface}_run_1.wav")),
+                load_clip(&format!("audio/step_{surface}_run_2.wav")),
+            ],
+        }
+    };
+
     game::audio::AudioBank {
         door_knock: load_clip("audio/door_knock.wav"),
         scream: load_clip("audio/scream.wav"),
@@ -90,6 +103,12 @@ fn load_audio_bank(app: &AndroidApp) -> game::audio::AudioBank {
         ambient_horror: load_clip("audio/ambient_horror.wav"),
         phone_ring: load_clip("audio/phone_ring.wav"),
         power_out: load_clip("audio/power_out.wav"),
+        steps_wood: load_surface_steps("wood"),
+        steps_tile: load_surface_steps("tile"),
+        steps_rug: load_surface_steps("rug"),
+        steps_stairs: load_surface_steps("stairs"),
+        steps_concrete: load_surface_steps("concrete"),
+        steps_grass: load_surface_steps("grass"),
     }
 }
 

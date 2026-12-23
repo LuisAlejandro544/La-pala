@@ -102,6 +102,10 @@ class TestGeneratedAssets(unittest.TestCase):
             "phone_ring.wav",
             "power_out.wav",
         ]
+        for surface in ("wood", "tile", "rug", "stairs", "concrete", "grass"):
+            for mode in ("walk", "run"):
+                for variant in (1, 2):
+                    expected.append(f"step_{surface}_{mode}_{variant}.wav")
         for name in expected:
             path = os.path.join(audio_dir, name)
             self.assertTrue(os.path.exists(path), f"Falta audio real {name}")

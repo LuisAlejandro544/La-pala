@@ -22,17 +22,18 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │           └── java/com/golpedelapala/game/
 │               └── MainActivity.kt    # Host mínimo en Kotlin con corrutinas, fullscreen inmersivo y cutout shortEdges
 ├── assets/
-│   ├── scene_manifest.json            # Coordenadas 3 niveles (incl. ático), interruptores, escaleras, city y AABBs
-│   ├── audio/                         # 8 efectos WAV PCM reales (LICENSES.txt)
+│   ├── scene_manifest.json            # [Generado por build_assets.py / limpiable con clean_assets.py] Coordenadas 3 niveles, interruptores, escaleras, city y AABBs
+│   ├── audio/                         # 32 WAV PCM reales (8 base + 24 pasos CC0 multi-superficie) + LICENSES.txt — NO se borra con clean_assets.py
 │   │   ├── ambient_horror.wav
 │   │   ├── door_creak.wav
 │   │   ├── door_knock.wav
 │   │   ├── footstep.wav
+│   │   ├── step_*_{walk,run}_{1,2}.wav # 24 pasos CC0 (wood, tile, rug, stairs, concrete, grass)
 │   │   ├── light_switch.wav
 │   │   ├── phone_ring.wav
 │   │   ├── power_out.wav
 │   │   └── scream.wav
-│   ├── models/                        # Modelos 3D generados por Python (.glb con PNG embebidos + .obj/.mtl)
+│   ├── models/                        # [Generado por build_assets.py / limpiable con clean_assets.py] .glb con PNG embebidos + .obj/.mtl
 │   │   ├── house.glb / .obj / .mtl
 │   │   ├── house_cutaway.obj / .mtl
 │   │   ├── door_bedroom.glb / .obj / .mtl
@@ -46,7 +47,7 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   │   ├── job_app.glb / .obj / .mtl  # Hoja flotante PNG doble cara de Solicitud de Empleo
 │   │   ├── city.glb / .obj / .mtl     # Ciudad de pesadilla 124×120 m (tiendas, estantes, casas vecinas, parque)
 │   │   └── spade.glb / .obj / .mtl
-│   ├── textures/                      # 45 albedos + 29 normal maps (*_n.png) + 29 mapas MR (*_mr.png)
+│   ├── textures/                      # [Generado por build_assets.py / limpiable con clean_assets.py] 45 albedos + 29 *_n.png + 29 *_mr.png
 │   │   ├── phone_back.png             # Espalda azul metálica sin logo
 │   │   ├── phone_screen.png           # Pantalla con notch de gota y llamada entrante de La Pala
 │   │   ├── job_app.png                # Solicitud de empleo recortada con borde carmesí
@@ -130,7 +131,8 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   ├── build_phone.py                 # Modelado 3D del celular azul y la hoja de Solicitud de Empleo
 │   ├── build_house.py                 # Casa de 3 niveles (incl. ático), escaleras, patio y manifiesto extendido
 │   ├── build_city.py                  # Ciudad extensa (calles, tiendas abiertas/cerradas, estantes, casas vecinas y parque)
-│   ├── build_assets.py                # Orquesta modelos, mapas PBR, baking de AO y scene_manifest.json
+│   ├── build_assets.py                # Orquesta modelos (.glb/.obj/.mtl), mapas PBR, baking de AO y scene_manifest.json
+│   ├── clean_assets.py                # Elimina assets/models/, assets/textures/ y scene_manifest.json (preserva audio/ y ui/)
 │   ├── rasterizer.c                   # Rasterizador C11 con Z-buffer para capturas locales
 │   ├── render_preview.py              # Genera láminas PNG de inspección en renders/ (incl. attic_city_sheet.png)
 │   └── test_assets.py                 # Suite unittest (7 pruebas: GLB+PBR+AO, city, ático, WAV, marcas, SVG 9-slice, Lua/anim, fuente multi-peso y Android)

@@ -96,6 +96,7 @@ Contexto técnico consolidado del proyecto **La pala** para que cualquier asiste
 - El entorno contenedor local **no** tiene `rustc`, `cargo`, `glslc` ni Android NDK; la compilación Rust/SPIR-V/APK se verifica en GitHub Actions.
 - El contenedor local sí tiene `python3` (stdlib), `gcc`, `ImageMagick`, `node`, `npm` y `playwright-cli`.
 - La versión actual del juego es **`v1.0`** en toda la documentación (`CHANGELOG.md`, `README.md`, `ROADMAP.md`, `STRUCTURE.md`, `README_AI.md`, `AI_CONTEXT.md`).
+- Los artefactos 3D regenerables (`assets/models/` con `.glb`/`.obj`/`.mtl`, `assets/textures/` y `assets/scene_manifest.json`) se eliminan tras validar con `python3 tools/clean_assets.py` para mantener liviano el repo/explorador (sin `.gitignore`); `assets/audio/` y `assets/ui/` nunca se borran y CI (`android-build.yml` / `android-release.yml`) vuelve a ejecutar `python3 tools/build_assets.py` antes de `gradlew`.
 
 ---
 
@@ -118,4 +119,4 @@ Contexto técnico consolidado del proyecto **La pala** para que cualquier asiste
 - Ciudad de pesadilla (`city`): `wake_up_pos: [-8.2, 0.0, 2.2]`, `16` luces (`city.lights`), `65` colisionadores (`city.colliders`), `11` POIs (`3` `shelf` en tiendas abiertas, `7` `closed_shop` con persianas, `1` `home` en Tu casa) y 3 casas vecinas huecas accesibles.
 - Velocidades: caminar `2.55 m/s`, correr `4.46 m/s` (`btn_run` + energía), persecución solicitud de empleo `2.65 m/s`.
 - Regla de cámara/movimiento: `forward = (sin(yaw), 0, cos(yaw))`, `right = (-cos(yaw), 0, sin(yaw))`.
-- Nota sobre verificación local: en este contenedor se validan `python3 tools/build_assets.py`, `python3 -m unittest tools/test_assets.py -v` (7/7 OK) y `python3 tools/render_preview.py`; la compilación Rust/Vulkan/APK se verifica en GitHub Actions (`cargo check --all-targets`, `cargo test --lib`, `cargo ndk`).
+- Nota sobre verificación local: en este contenedor se validan `python3 tools/build_assets.py`, `python3 -m unittest tools/test_assets.py -v` (7/7 OK), opcionalmente `python3 tools/render_preview.py` y al final `python3 tools/clean_assets.py` (nunca antes de `test_assets.py`); la compilación Rust/Vulkan/APK se verifica en GitHub Actions (`cargo check --all-targets`, `cargo test --lib`, `cargo ndk`).

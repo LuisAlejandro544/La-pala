@@ -2,7 +2,7 @@
 //! (puertas, puerta del ático, interruptores, armarios, caja, pala, teléfono,
 //! ventanas de escape y puntos de interés de la ciudad de pesadilla).
 
-use super::{state, GameSimulation, InteractTarget, StoryEvent, StoryStage};
+use super::{physics, state, GameSimulation, InteractTarget, StoryEvent, StoryStage};
 use glam::{Vec2, Vec3};
 
 impl GameSimulation {
@@ -20,7 +20,6 @@ impl GameSimulation {
             return Some(InteractTarget::GamingChair);
         }
 
-        let p = self.player_pos + Vec3::Y * 0.9;
         let eye = self.player_pos + Vec3::Y * self.eye_height;
         let yaw = self.player_yaw_deg.to_radians();
         let pitch = self.player_pitch_deg.to_radians();
@@ -28,22 +27,53 @@ impl GameSimulation {
             yaw.sin() * pitch.cos(),
             pitch.sin(),
             yaw.cos() * pitch.cos(),
-        );
+        )
+        .normalize_or_zero();
 
         let mut best: Option<(f32, InteractTarget)> = None;
-        let mut consider = |target_pos: Vec3, max_r: f32, bonus: f32, target: InteractTarget| {
-            let dist_sq = state::StoryState::dist3_sq(p, target_pos);
-            if dist_sq > max_r * max_r {
+        // Selección precisa por retícula + oclusión física (sin zona ciega por proximidad).
+        let mut consider_ex = |target_pos: Vec3,
+                               max_r: f32,
+                               bonus: f32,
+                               min_dot: f32,
+                               max_perp: f32,
+                               los_tol: f32,
+                               target: InteractTarget| {
+            let offset = target_pos - eye;
+            let dist = offset.length();
+            if dist > max_r || dist <= 0.05 {
                 return;
             }
-            let to_t = (target_pos - eye).normalize_or_zero();
-            let dot = cam_forward.dot(to_t);
-            if dot < 0.22 && dist_sq > 1.35 * 1.35 {
+            let along = offset.dot(cam_forward);
+            if along <= 0.0 {
                 return;
             }
-            let score = dist_sq + (1.0 - dot.clamp(-1.0, 1.0)) * 2.1 - bonus;
+            let dot = along / dist;
+            if dot < min_dot {
+                return;
+            }
+            let perp = (offset - cam_forward * along).length();
+            if perp > max_perp {
+                return;
+            }
+            if !physics::is_line_of_sight_clear(eye, target_pos, &self.colliders, los_tol) {
+                return;
+            }
+            let score = (1.0 - dot) * 6.0 + perp * 1.4 + dist * 0.28 - bonus;
             if best.map(|(bs, _)| score < bs).unwrap_or(true) {
                 best = Some((score, target));
+            }
+        };
+        let mut consider = |target_pos: Vec3, max_r: f32, bonus: f32, target: InteractTarget| {
+            match target {
+                // Objetos pequeños (interruptores, celular): requieren apuntar con precisión
+                InteractTarget::LightSwitch(_) | InteractTarget::BedroomPhone => {
+                    consider_ex(target_pos, max_r, bonus, 0.90, 0.36, 0.10, target);
+                }
+                // Puertas, ventanas y muebles grandes: tolerancia cómoda sobre su silueta
+                _ => {
+                    consider_ex(target_pos, max_r, bonus, 0.72, 0.75, 0.22, target);
+                }
             }
         };
 
@@ -292,6 +322,7 @@ impl GameSimulation {
             }
             InteractTarget::PatioDoor => {
                 self.patio_door_open = !self.patio_door_open;
+                self.rebuild_world_collision();
                 self.set_dialogue(Some("dlg_door_toggle"), 2.8);
                 if self.audio_enabled {
                     if let Some(a) = &self.audio {
@@ -327,6 +358,7 @@ impl GameSimulation {
                     StoryStage::FreeRoam | StoryStage::DreamCityRoam | StoryStage::EscapeWindow
                 ) {
                     self.bedroom_door_open = !self.bedroom_door_open;
+                    self.rebuild_world_collision();
                     if self.audio_enabled {
                         if let Some(a) = &self.audio {
                             a.play_door_creak();
@@ -335,6 +367,7 @@ impl GameSimulation {
                     return None;
                 }
                 self.bedroom_door_open = true;
+                self.rebuild_world_collision();
                 if self.audio_enabled {
                     if let Some(a) = &self.audio {
                         a.play_door_creak();
@@ -349,6 +382,7 @@ impl GameSimulation {
             InteractTarget::FrontDoor => {
                 if self.story.stage == StoryStage::CloseFrontDoor {
                     self.front_door_open = false;
+                    self.rebuild_world_collision();
                     self.door_close_timer = 1.9;
                     self.shovel_approach_progress = self.shovel_approach_progress.max(0.45);
                     if self.audio_enabled {
@@ -365,6 +399,7 @@ impl GameSimulation {
                 }
                 if matches!(self.story.stage, StoryStage::FreeRoam | StoryStage::DreamCityRoam) {
                     self.front_door_open = !self.front_door_open;
+                    self.rebuild_world_collision();
                     if self.audio_enabled {
                         if let Some(a) = &self.audio {
                             a.play_door_creak();
@@ -373,6 +408,7 @@ impl GameSimulation {
                     return None;
                 }
                 self.front_door_open = true;
+                self.rebuild_world_collision();
                 if self.audio_enabled {
                     if let Some(a) = &self.audio {
                         a.play_door_creak();

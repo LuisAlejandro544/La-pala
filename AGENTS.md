@@ -38,8 +38,13 @@ Instrucciones obligatorias para cualquier agente o asistente automatizado que tr
   - `cargo clean`
   - `cargo ndk -t arm64-v8a --platform 29 -o ../android/app/src/main/jniLibs build --release`
 - Antes de terminar cualquier tarea:
-  - Si se modifican `tools/` o `assets/`, ejecutar `python3 tools/build_assets.py` y `python3 -m unittest tools/test_assets.py -v`.
-  - Si se cambian modelos 3D, regenerar y revisar visualmente las capturas en `renders/` con `python3 tools/render_preview.py`.
+  - Si se modifican `tools/` o `assets/`, ejecutar el ciclo completo:
+    1. `python3 tools/build_assets.py` (regenera `assets/models/` con `.glb`/`.obj`/`.mtl`, `assets/textures/` y `assets/scene_manifest.json`)
+    2. `python3 -m unittest tools/test_assets.py -v`
+    3. *(Opcional, si se cambian modelos 3D)* `python3 tools/render_preview.py` y revisar visualmente `renders/`
+    4. `python3 tools/clean_assets.py` (elimina únicamente los assets 3D regenerables para mantener liviano el repositorio y el explorador; **nunca** ejecutarlo antes de `test_assets.py` ni en CI antes de `gradlew`)
+  - No borrar `assets/audio/` (grabaciones CC0 reales y `LICENSES.txt`) ni `assets/ui/` (Lua, SVG, `.txt`, `font_atlas.*`), y **no crear ni modificar `.gitignore`**.
+  - Los workflows `.github/workflows/android-build.yml` y `android-release.yml` regeneran los assets automáticamente con `python3 tools/build_assets.py` antes de compilar el APK.
   - No leer archivos irrelevantes ni usar `cd` en comandos de consola.
   - Verificar que las dependencias agregadas funcionen realmente (sin soluciones frágiles sin librerías cuando corresponda usar una dependencia sólida).
 - **Mejora continua:** al proponer o aplicar nuevas funciones, seguir las prioridades y espíritu de [`ROADMAP.md`](ROADMAP.md) sin romper la versión jugable actual.

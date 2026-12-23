@@ -1,16 +1,31 @@
 //! Motor de audio multicapa real con `cpal` (Apache-2.0) y decodificación
 //! WAV PCM con `hound` (Apache-2.0).
-//! Reproduce grabaciones reales CC0 / Dominio Público ubicadas en `assets/audio/`:
-//! - `door_knock.wav` (golpes reales en madera, con atenuación por distancia)
-//! - `scream.wav` (grito real al descubrir la pala)
-//! - `door_creak.wav` (crujido real de puerta)
-//! - `light_switch.wav` (click real de interruptor)
-//! - `footstep.wav` (pasos suaves en madera)
-//! - `ambient_horror.wav` (ambiente oscuro continuo a las 3:33 AM)
+//! Reproduce grabaciones reales CC0 / Dominio Público y pasos realistas por
+//! superficie (madera, baldosa, alfombra, escalera, concreto y césped) al caminar
+//! y correr ubicados en `assets/audio/`.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::io::Cursor;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+
+/// Tipo de superficie física para elegir el timbre y volumen real del paso.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FootstepSurface {
+    Wood,
+    Tile,
+    Rug,
+    Stairs,
+    Concrete,
+    Grass,
+}
+
+/// Dos tomas para caminar y dos para correr por cada superficie.
+#[derive(Clone, Default)]
+pub struct SurfaceSteps {
+    pub walk: [Option<AudioClip>; 2],
+    pub run: [Option<AudioClip>; 2],
+}
 
 #[derive(Clone)]
 pub struct AudioClip {
@@ -70,12 +85,43 @@ pub struct AudioBank {
     pub ambient_horror: Option<AudioClip>,
     pub phone_ring: Option<AudioClip>,
     pub power_out: Option<AudioClip>,
+    pub steps_wood: SurfaceSteps,
+    pub steps_tile: SurfaceSteps,
+    pub steps_rug: SurfaceSteps,
+    pub steps_stairs: SurfaceSteps,
+    pub steps_concrete: SurfaceSteps,
+    pub steps_grass: SurfaceSteps,
+}
+
+impl AudioBank {
+    pub fn pick_footstep(
+        &self,
+        surface: FootstepSurface,
+        running: bool,
+        variant: usize,
+    ) -> Option<&AudioClip> {
+        let group = match surface {
+            FootstepSurface::Wood => &self.steps_wood,
+            FootstepSurface::Tile => &self.steps_tile,
+            FootstepSurface::Rug => &self.steps_rug,
+            FootstepSurface::Stairs => &self.steps_stairs,
+            FootstepSurface::Concrete => &self.steps_concrete,
+            FootstepSurface::Grass => &self.steps_grass,
+        };
+        let list = if running { &group.run } else { &group.walk };
+        list[variant % 2]
+            .as_ref()
+            .or_else(|| list[(variant + 1) % 2].as_ref())
+            .or_else(|| group.walk[0].as_ref())
+            .or_else(|| self.footstep.as_ref())
+    }
 }
 
 struct ActiveVoice {
     clip: AudioClip,
     cursor: f32,
     gain: f32,
+    playback_rate: f32,
     looping: bool,
 }
 
@@ -83,6 +129,7 @@ pub struct AudioEngine {
     voices: Arc<Mutex<Vec<ActiveVoice>>>,
     muted: Arc<Mutex<bool>>,
     master_volume: Arc<Mutex<f32>>,
+    step_counter: AtomicU32,
     bank: AudioBank,
     _keep_alive: Option<cpal::Stream>,
 }
@@ -95,7 +142,7 @@ impl AudioEngine {
         let out_sr = config.sample_rate() as f32;
         let channels = config.channels().max(1) as usize;
 
-        let voices: Arc<Mutex<Vec<ActiveVoice>>> = Arc::new(Mutex::new(Vec::with_capacity(8)));
+        let voices: Arc<Mutex<Vec<ActiveVoice>>> = Arc::new(Mutex::new(Vec::with_capacity(12)));
         let muted = Arc::new(Mutex::new(false));
         let master_volume = Arc::new(Mutex::new(0.85_f32));
         let v_clone = Arc::clone(&voices);
@@ -142,7 +189,7 @@ impl AudioEngine {
                                 let frac = v.cursor - i0 as f32;
                                 let s = v.clip.samples[i0] * (1.0 - frac) + v.clip.samples[i1] * frac;
                                 mix += s * v.gain;
-                                v.cursor += v.clip.sample_rate / out_sr.max(1.0);
+                                v.cursor += (v.clip.sample_rate / out_sr.max(1.0)) * v.playback_rate;
                                 idx += 1;
                             }
                         }
@@ -162,6 +209,7 @@ impl AudioEngine {
             voices,
             muted,
             master_volume,
+            step_counter: AtomicU32::new(0),
             bank: AudioBank::default(),
             _keep_alive: Some(stream),
         })
@@ -194,18 +242,19 @@ impl AudioEngine {
                     clip,
                     cursor: 0.0,
                     gain: 0.34,
+                    playback_rate: 1.0,
                     looping: true,
                 });
             }
         }
     }
 
-    fn spawn(&self, clip: Option<&AudioClip>, gain: f32) {
+    fn spawn_with_rate(&self, clip: Option<&AudioClip>, gain: f32, playback_rate: f32) {
         let Some(clip) = clip.cloned() else {
             return;
         };
         if let Ok(mut list) = self.voices.lock() {
-            if list.len() >= 10 {
+            if list.len() >= 12 {
                 if let Some(pos) = list.iter().position(|v| !v.looping) {
                     list.swap_remove(pos);
                 }
@@ -214,9 +263,14 @@ impl AudioEngine {
                 clip,
                 cursor: 0.0,
                 gain: gain.clamp(0.0, 1.5),
+                playback_rate: playback_rate.clamp(0.7, 1.4),
                 looping: false,
             });
         }
+    }
+
+    fn spawn(&self, clip: Option<&AudioClip>, gain: f32) {
+        self.spawn_with_rate(clip, gain, 1.0);
     }
 
     pub fn play_door_knock(&self, volume: f32) {
@@ -235,8 +289,30 @@ impl AudioEngine {
         self.spawn(self.bank.light_switch.as_ref(), 0.75);
     }
 
+    /// Reproduce un paso realista según la superficie actual y si está corriendo,
+    /// alternando pie izquierdo/derecho y aplicando una ligera variación de tono.
+    pub fn play_footstep_surface(&self, surface: FootstepSurface, running: bool, gain_scale: f32) {
+        let step_idx = self.step_counter.fetch_add(1, Ordering::Relaxed);
+        let variant = (step_idx as usize) % 2;
+        // Variación determinista pseudoaleatoria sin depender de crates externos
+        let jitter = (((step_idx.wrapping_mul(1_664_525).wrapping_add(1_013_904_223)) >> 16) % 100)
+            as f32
+            / 100.0;
+        let rate = 0.94 + jitter * 0.12 + if running { 0.03 } else { 0.0 };
+        let base_gain = match surface {
+            FootstepSurface::Wood => if running { 0.62 } else { 0.44 },
+            FootstepSurface::Tile => if running { 0.64 } else { 0.46 },
+            FootstepSurface::Rug => if running { 0.40 } else { 0.27 },
+            FootstepSurface::Stairs => if running { 0.70 } else { 0.50 },
+            FootstepSurface::Concrete => if running { 0.66 } else { 0.48 },
+            FootstepSurface::Grass => if running { 0.52 } else { 0.36 },
+        };
+        let clip = self.bank.pick_footstep(surface, running, variant);
+        self.spawn_with_rate(clip, base_gain * gain_scale, rate);
+    }
+
     pub fn play_footstep(&self) {
-        self.spawn(self.bank.footstep.as_ref(), 0.38);
+        self.play_footstep_surface(FootstepSurface::Wood, false, 1.0);
     }
 
     pub fn play_phone_ring(&self, volume: f32) {

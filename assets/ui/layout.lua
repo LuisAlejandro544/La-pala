@@ -53,10 +53,9 @@ global Layout = {
             id = "hud",
             backdrop = "none",
             elements = {
-                -- Tarjeta de objetivo (anclada arriba-izquierda)
-                { id = "obj_panel",      kind = "panel",  anchor = "top_left",     offset_x = 0.004, offset_y = 0.006, w = 0.47, h = 0.118, nine_slice = "kraft", shadow = true, anim = "hud_badge" },
-                { id = "obj_icon",       kind = "svg",    anchor = "top_left",     offset_x = 0.016, offset_y = 0.028, w = 0.056, h = 0.074, asset = "svg/icon_box.svg", keep_aspect = true, anim = "hud_badge" },
-                { id = "obj_text",       kind = "text",   anchor = "top_left",     offset_x = 0.080, offset_y = 0.018, w = 0.375, h = 0.094, bind = "objective", size = 0.029, align = "left", font_weight = "normal", anim = "hud_badge" },
+                -- Objetivo flotante sin cuadro de fondo (arriba-izquierda con sombra legible)
+                { id = "obj_icon",       kind = "svg",    anchor = "top_left",     offset_x = 0.014, offset_y = 0.024, w = 0.056, h = 0.074, asset = "svg/icon_box.svg", keep_aspect = true, shadow = true, anim = "hud_badge" },
+                { id = "obj_text",       kind = "text",   anchor = "top_left",     offset_x = 0.078, offset_y = 0.014, w = 0.400, h = 0.094, bind = "objective", size = 0.029, align = "left", font_weight = "normal", anim = "hud_badge" },
 
                 -- Barra de energía (debajo de la tarjeta de objetivo)
                 { id = "stamina_bg",     kind = "panel",  anchor = "top_left",     offset_x = 0.004, offset_y = 0.136, w = 0.30, h = 0.028, nine_slice = "steel", shadow = true, visible_if = "show_stamina" },
@@ -66,16 +65,15 @@ global Layout = {
                 { id = "btn_pause",      kind = "button", anchor = "top_right",    offset_x = -0.006, offset_y = 0.008, w = 0.075, h = 0.102, svg = "svg/btn_pause.svg", action = "open_pause", keep_aspect = true, shadow = true, anim = "hud_action" },
                 { id = "carry_badge",    kind = "svg",    anchor = "top_right",    offset_x = -0.020, offset_y = 0.132, w = 0.068, h = 0.088, asset = "svg/icon_box.svg", visible_if = "carrying_box", keep_aspect = true, shadow = true, anim = "hud_action_pulse" },
 
-                -- Retícula y prompt de interacción (anclados al centro)
+                -- Retícula y prompt de interacción flotante sin cuadro (anclados al centro)
                 { id = "crosshair",      kind = "svg",    anchor = "center",       offset_x = 0.0,   offset_y = 0.0,   w = 0.038, h = 0.044, asset = "svg/crosshair.svg", visible_if = "not_ending", keep_aspect = true },
-                { id = "prompt_bg",      kind = "panel",  anchor = "center",       offset_x = 0.0,   offset_y = 0.068, w = 0.25,  h = 0.056, nine_slice = "dark", shadow = true, visible_if = "can_interact", anim = "panel_card" },
-                { id = "prompt_text",    kind = "text",   anchor = "center",       offset_x = 0.0,   offset_y = 0.068, w = 0.225, h = 0.044, bind = "prompt_name", size = 0.026, font_weight = "button", visible_if = "can_interact" },
+                { id = "prompt_text",    kind = "text",   anchor = "center",       offset_x = 0.0,   offset_y = 0.068, w = 0.280, h = 0.048, bind = "prompt_name", size = 0.028, font_weight = "button", visible_if = "can_interact" },
 
                 -- Alerta dramática de la pala
                 { id = "alert_badge",    kind = "svg",    anchor = "top_center",   offset_x = 0.0,   offset_y = 0.115, w = 0.28,  h = 0.18, asset = "svg/icon_spade_alert.svg", visible_if = "spade_shock", keep_aspect = true, shadow = true, anim = "alert_spade" },
 
-                -- Joystick táctil (anclado abajo-izquierda)
-                { id = "joy_base",       kind = "svg",    anchor = "bottom_left",  offset_x = 0.012, offset_y = -0.020, w = 0.21, h = 0.26, asset = "svg/joystick_base.svg", visible_if = "not_ending", keep_aspect = true },
+                -- Joystick táctil (anclado abajo-izquierda; el motor centra joy_knob sobre joy_base)
+                { id = "joy_base",       kind = "svg",    anchor = "bottom_left",  offset_x = 0.012, offset_y = -0.020, w = 0.155, h = 0.26, asset = "svg/joystick_base.svg", visible_if = "not_ending", keep_aspect = true },
                 { id = "joy_knob",       kind = "svg",    anchor = "bottom_left",  offset_x = 0.012, offset_y = -0.020, w = 0.095, h = 0.115, asset = "svg/joystick_knob.svg", visible_if = "not_ending", keep_aspect = true },
 
                 -- Controles de acción derechos (anclados abajo-derecha)
@@ -83,9 +81,8 @@ global Layout = {
                 { id = "btn_flash",      kind = "button", anchor = "bottom_right", offset_x = -0.155, offset_y = -0.095, w = 0.110, h = 0.140, key = "btn_flashlight", svg = "svg/btn_flashlight.svg", svg_on = "svg/btn_flashlight.svg", svg_off = "svg/btn_flashlight_off.svg", action = "toggle_flashlight", visible_if = "flashlight_available", keep_aspect = true, shadow = true, font_weight = "small", anim = "hud_action" },
                 { id = "btn_use",        kind = "button", anchor = "bottom_right", offset_x = -0.015, offset_y = -0.075, w = 0.145, h = 0.180, key = "btn_interact",   svg = "svg/btn_interact.svg", action = "interact", visible_if = "can_interact", keep_aspect = true, shadow = true, font_weight = "button", anim = "hud_action_pulse" },
 
-                -- Caja de subtítulos / diálogos (anclada abajo-centro)
-                { id = "subtitle_box",   kind = "panel",  anchor = "bottom_center", offset_x = 0.0, offset_y = -0.014, w = 0.56, h = 0.150, nine_slice = "dark", shadow = true, visible_if = "has_dialogue", anim = "panel_card" },
-                { id = "subtitle_txt",   kind = "text",   anchor = "bottom_center", offset_x = 0.0, offset_y = -0.024, w = 0.52, h = 0.128, bind = "dialogue", size = 0.032, font_weight = "normal", visible_if = "has_dialogue" },
+                -- Subtítulos / diálogos flotantes sin cuadro de fondo (abajo-centro con sombra legible)
+                { id = "subtitle_txt",   kind = "text",   anchor = "bottom_center", offset_x = 0.0, offset_y = -0.030, w = 0.56, h = 0.132, bind = "dialogue", size = 0.033, font_weight = "normal", visible_if = "has_dialogue" },
 
                 -- Tarjeta modal de Final / Game Over (centrada con Flexbox interno)
                 {

@@ -246,12 +246,32 @@ impl GameSimulation {
         }
     }
 
-    /// Reconstruye colisionadores y superficies caminables según puerta del ático y ciudad.
+    /// Reconstruye colisionadores y superficies caminables según puertas cerradas, ático y ciudad.
     pub fn rebuild_world_collision(&mut self) {
         let Some(m) = &self.manifest else {
             return;
         };
         let mut cols = m.colliders.clone();
+        if !self.bedroom_door_open {
+            cols.push(physics::closed_door_aabb(
+                m.doors.bedroom.hinge,
+                m.doors.bedroom.closed_yaw_deg,
+            ));
+        }
+        if !self.front_door_open {
+            cols.push(physics::closed_door_aabb(
+                m.doors.front.hinge,
+                m.doors.front.closed_yaw_deg,
+            ));
+        }
+        if !self.patio_door_open {
+            if let Some(patio) = &m.doors.patio {
+                cols.push(physics::closed_door_aabb(
+                    patio.hinge,
+                    patio.closed_yaw_deg,
+                ));
+            }
+        }
         if !self.attic_hatch_open {
             if let Some(blocker) = m.props.attic_hatch.as_ref().and_then(|a| a.blocker) {
                 cols.push(blocker);

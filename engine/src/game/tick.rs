@@ -224,7 +224,7 @@ impl GameSimulation {
                         self.camera_fov_boost = 4.5;
                         if self.audio_enabled {
                             if let Some(a) = &self.audio {
-                                a.play_footstep();
+                                a.play_footstep_surface(audio::FootstepSurface::Concrete, true, 1.25);
                             }
                         }
                     }
@@ -253,7 +253,7 @@ impl GameSimulation {
                     self.footstep_timer -= dt;
                     if self.footstep_timer <= 0.0 {
                         if let Some(a) = &self.audio {
-                            a.play_footstep();
+                            a.play_footstep_surface(audio::FootstepSurface::Concrete, true, 1.0);
                         }
                         self.footstep_timer = (0.31 - accel * 0.10).max(0.19);
                     }
@@ -454,9 +454,9 @@ impl GameSimulation {
             // Velocidad con rampa de aceleración suave entre caminar y correr
             let speed = self.walk_speed * (1.0 + 0.78 * self.sprint_blend);
             let mag = wish.clamp_length_max(1.0);
-            let proposed = self.player_pos + mag * (speed * dt);
+            let delta = mag * (speed * dt);
             let mut next =
-                physics::resolve_horizontal(proposed, self.player_radius, &self.colliders);
+                physics::move_with_sliding(self.player_pos, delta, self.player_radius, &self.colliders);
             if self.city_unlocked {
                 if let Some(city) = self.manifest.as_ref().and_then(|m| m.city.as_ref()) {
                     next.x = next.x.clamp(city.bounds.min_x + 0.6, city.bounds.max_x - 0.6);
@@ -464,7 +464,7 @@ impl GameSimulation {
                 }
             }
             let target_y = physics::sample_floor_height(next, &self.walk_surfaces);
-            let rate = if target_y > next.y { 18.0 } else { 12.0 };
+            let rate = if target_y > next.y { 28.0 } else { 18.0 };
             next.y += (target_y - next.y) * (dt * rate).min(1.0);
             self.player_pos = next;
 
@@ -476,7 +476,9 @@ impl GameSimulation {
                 self.footstep_timer -= dt;
                 if self.footstep_timer <= 0.0 {
                     if let Some(a) = &self.audio {
-                        a.play_footstep();
+                        let surface = physics::detect_surface(self.player_pos, self.city_unlocked);
+                        let is_running = self.running || self.sprint_blend > 0.45;
+                        a.play_footstep_surface(surface, is_running, 1.0);
                     }
                     self.footstep_timer = 0.46 - self.sprint_blend * 0.20;
                 }

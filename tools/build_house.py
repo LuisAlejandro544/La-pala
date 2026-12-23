@@ -478,8 +478,9 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
     # Postes de baranda de la escalera abajo
     model.add_box("walnut_mat", (4.05, 1.5, -1.50), (0.12, 3.0, 0.12))
     model.add_box("walnut_mat", (4.05, 0.55, 3.00), (0.12, 1.1, 0.12))
-    # Evita entrar de lado bajo la parte alta sólida de la escalera desde planta baja
+    # Evita entrar de lado bajo o por la mitad de la escalera desde planta baja
     colliders.append({"min": [3.98, 0.0, -1.52], "max": [4.12, Y1, 2.20]})
+    colliders.append({"min": [3.98, 0.0, 2.20], "max": [4.12, 1.05, 2.94]})
     # Baranda superior rodeando el hueco (evita caer al vacío)
     model.add_box("walnut_mat", (4.05, Y1 + 0.92, 1.52), (0.10, 0.08, 6.05))
     for bz in (-1.2, -0.2, 0.8, 1.8, 2.8, 3.8):

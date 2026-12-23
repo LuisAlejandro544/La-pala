@@ -147,7 +147,7 @@ impl GameSimulation {
     fn update_joystick(&mut self, ui: &LuaUiRuntime, nx: f32, ny: f32) {
         let center = self.joystick_center(ui);
         let aspect = self.last_aspect.max(0.5);
-        let max_r_y = 0.095;
+        let max_r_y = 0.070;
         let dx_sq = (nx - center.x) * aspect;
         let dy_sq = ny - center.y;
         let diff = Vec2::new(dx_sq, dy_sq);

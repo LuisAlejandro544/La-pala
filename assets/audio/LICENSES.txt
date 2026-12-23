@@ -11,7 +11,24 @@ licencia CC0 (sin obligación de abrir el código del proyecto):
   Wikimedia Commons), recortado y normalizado.
 - light_switch.wav: Derivado de "Clickick switch.ogg" (Dominio Público,
   Wikimedia Commons), recortado y normalizado.
-- footstep.wav: Derivado de golpe suave sobre madera de "Knocking on wood or
-  door.ogg" (Dominio Público, Wikimedia Commons).
+- footstep.wav: Grabación real de paso sobre madera (`sfx100v2_footstep_wood_01.ogg`,
+  paquete "100 CC0 SFX #2", OpenGameArt, licencia CC0 / Dominio Público).
+- step_wood_{walk,run}_{1,2}.wav: Grabaciones reales de pasos en madera
+  (`sfx100v2_footstep_wood_01..04.ogg`, "100 CC0 SFX #2", OpenGameArt, CC0).
+- step_tile_{walk,run}_{1,2}.wav: Grabaciones reales de pasos en superficie dura/baldosa
+  (`sfx100v2_footstep_01..02.ogg`, "100 CC0 SFX #2", OpenGameArt, CC0).
+- step_stairs_{walk,run}_{1,2}.wav: Grabaciones reales de pasos en escalera de madera
+  (`footstep00..03.ogg`, "50 RPG sound effects", Kenney / OpenGameArt, CC0).
+- step_rug_{walk,run}_{1,2}.wav: Grabaciones reales de pasos suaves/tela para alfombra
+  (`step_cloth1..4.ogg`, "Footsteps Leather, Cloth, Armor", OpenGameArt, doble licencia
+  elegida: CC0 / Dominio Público).
+- step_concrete_{walk,run}_{1,2}.wav: Grabaciones reales de pasos en piedra/concreto/pavimento
+  (`Fantozzi-StoneL1..2.ogg`, `Fantozzi-StoneR1..2.ogg`, "Fantozzi's Footsteps",
+  OpenGameArt, CC0).
+- step_grass_{walk,run}_{1,2}.wav: Grabaciones reales de pasos en césped/tierra exterior
+  (`Fantozzi-SandL1..2.ogg`, `Fantozzi-SandR1..2.ogg`, "Fantozzi's Footsteps",
+  OpenGameArt, CC0).
+  (Todos recortados, ecualizados levemente, normalizados y convertidos a WAV PCM
+  22050 Hz mono 16 bits con ffmpeg.)
 - ambient_horror.wav: Bucle de atmósfera nocturna grave (zumbido y ruido rosa
   filtrado) generado localmente para el juego.

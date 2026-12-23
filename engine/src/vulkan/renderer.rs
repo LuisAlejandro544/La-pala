@@ -2223,6 +2223,11 @@ impl VulkanRenderer {
             |cond| sim.is_visible(cond),
             |el| self.lookup_element_svg_aspect(el),
         );
+        // Centro exacto del anillo `joy_base` para bloquear `joy_knob` en cualquier pantalla.
+        let joy_base_center = resolved
+            .iter()
+            .find(|r| r.element.id == "joy_base")
+            .map(|r| (r.rect.x, r.rect.y));
 
         for item in resolved {
             let el = item.element;
@@ -2308,15 +2313,11 @@ impl VulkanRenderer {
                         unsafe {
                             self.draw_quad(cb, self.white_tex.desc_set, fcx, cy, fill_w, rh, fill_col);
                         }
+                    } else if matches!(el.id.as_str(), "obj_panel" | "prompt_bg" | "subtitle_box") {
+                        // Textos flotantes sin cuadro de fondo (estilo juego de terror)
+                        continue;
                     } else {
-                        let style = if el.id == "prompt_bg" {
-                            let urgent = matches!(sim.active_prompt, Some(InteractTarget::HangUpPhone))
-                                || (sim.story.stage == StoryStage::CloseFrontDoor
-                                    && sim.active_prompt == Some(InteractTarget::FrontDoor));
-                            if urgent { "danger" } else { "amber" }
-                        } else {
-                            el.nine_slice.as_deref().unwrap_or("kraft")
-                        };
+                        let style = el.nine_slice.as_deref().unwrap_or("kraft");
                         if el.shadow {
                             unsafe {
                                 self.draw_shadow_under(cb, cx, cy, rw, rh, aspect, a);
@@ -2344,8 +2345,9 @@ impl VulkanRenderer {
                     let mut scx = cx;
                     let mut scy = cy;
                     if el.id == "joy_knob" {
-                        scx += sim.joystick_offset.x;
-                        scy += sim.joystick_offset.y;
+                        let (bx, by) = joy_base_center.unwrap_or((cx, cy));
+                        scx = bx + anim.dx + sim.joystick_offset.x;
+                        scy = by + anim.dy + sim.joystick_offset.y;
                     }
                     let mut draw_w = rw;
                     let mut draw_h = rh;
@@ -2633,17 +2635,17 @@ impl VulkanRenderer {
                         if let Some((_, tex, line_count)) = &self.dialogue_tex[frame] {
                             let fade = (sim.dialogue_elapsed * 4.5).clamp(0.0, 1.0) * a;
                             unsafe {
-                                self.draw_tex_centered_box(
+                                self.draw_tex_shadowed_centered_box(
                                     cb,
                                     tex,
                                     *line_count,
                                     cx,
                                     cy,
-                                    0.046,
+                                    0.048,
                                     rw,
                                     rh,
                                     aspect,
-                                    [0.97, 0.94, 0.88, fade],
+                                    [0.98, 0.96, 0.91, fade],
                                 );
                             }
                         }
@@ -2653,7 +2655,7 @@ impl VulkanRenderer {
                         let wrap = element_wrap_chars(&el.id);
                         let (per_line_h, max_w, max_h) = match el.id.as_str() {
                             "obj_text" => (0.042, rw, rh),
-                            "prompt_text" => (0.032, rw, rh),
+                            "prompt_text" => (0.036, rw, rh),
                             "ending_title" => (0.062, rw, rh),
                             "ending_desc" => (0.044, rw, rh),
                             "heading" => (0.056, rw, rh),
@@ -2663,7 +2665,13 @@ impl VulkanRenderer {
                             "more_license" => (0.032, rw, rh),
                             _ => ((el.size * 1.55).max(0.034), rw.max(0.20), rh.max(0.055)),
                         };
-                        let tint = if el.id == "prompt_text" || el.id == "more_version" {
+                        let urgent_prompt = el.id == "prompt_text"
+                            && (matches!(sim.active_prompt, Some(InteractTarget::HangUpPhone))
+                                || (sim.story.stage == StoryStage::CloseFrontDoor
+                                    && sim.active_prompt == Some(InteractTarget::FrontDoor)));
+                        let tint = if urgent_prompt {
+                            [1.0, 0.36, 0.32, a]
+                        } else if el.id == "prompt_text" || el.id == "more_version" {
                             [1.0, 0.90, 0.54, a]
                         } else if el.id == "more_license" || el.id == "lbl_qhint" || el.id == "lbl_vulkan" {
                             [0.82, 0.76, 0.68, 0.95 * a]
@@ -2677,11 +2685,12 @@ impl VulkanRenderer {
                                 [0.56, 0.98, 0.70, a]
                             }
                         } else {
-                            [0.97, 0.94, 0.88, a]
+                            [0.98, 0.96, 0.90, a]
                         };
+                        let floating_hud = matches!(el.id.as_str(), "obj_text" | "prompt_text");
                         if el.align == "left" {
                             unsafe {
-                                self.draw_text_left_box(
+                                self.draw_text_left_box_ex(
                                     cb,
                                     &txt,
                                     role,
@@ -2693,11 +2702,12 @@ impl VulkanRenderer {
                                     max_h,
                                     aspect,
                                     tint,
+                                    floating_hud,
                                 );
                             }
                         } else {
                             unsafe {
-                                self.draw_text_centered_box(
+                                self.draw_text_centered_box_ex(
                                     cb,
                                     &txt,
                                     role,
@@ -2709,6 +2719,7 @@ impl VulkanRenderer {
                                     max_h,
                                     aspect,
                                     tint,
+                                    floating_hud,
                                 );
                             }
                         }
@@ -2763,10 +2774,41 @@ impl VulkanRenderer {
         aspect: f32,
         tint: [f32; 4],
     ) {
+        unsafe {
+            self.draw_text_centered_box_ex(
+                cb, text, role, wrap_chars, cx, cy, per_line_h, max_w, max_h, aspect, tint, false,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_text_centered_box_ex(
+        &self,
+        cb: vk::CommandBuffer,
+        text: &str,
+        role: FontRole,
+        wrap_chars: usize,
+        cx: f32,
+        cy: f32,
+        per_line_h: f32,
+        max_w: f32,
+        max_h: f32,
+        aspect: f32,
+        tint: [f32; 4],
+        shadowed: bool,
+    ) {
         let key = text_cache_key(text, role, wrap_chars);
         if let Some((tex, line_count, _)) = self.text_cache.get(&key) {
             unsafe {
-                self.draw_tex_centered_box(cb, tex, *line_count, cx, cy, per_line_h, max_w, max_h, aspect, tint);
+                if shadowed {
+                    self.draw_tex_shadowed_centered_box(
+                        cb, tex, *line_count, cx, cy, per_line_h, max_w, max_h, aspect, tint,
+                    );
+                } else {
+                    self.draw_tex_centered_box(
+                        cb, tex, *line_count, cx, cy, per_line_h, max_w, max_h, aspect, tint,
+                    );
+                }
             }
         }
     }
@@ -2798,8 +2840,46 @@ impl VulkanRenderer {
         }
     }
 
+    /// Dibuja texto flotante sin recuadro con contorno/sombra oscura para legibilidad
+    /// sobre paredes claras y habitaciones oscuras (estilo juego de terror).
     #[allow(clippy::too_many_arguments)]
-    unsafe fn draw_text_left_box(
+    unsafe fn draw_tex_shadowed_centered_box(
+        &self,
+        cb: vk::CommandBuffer,
+        tex: &GpuTexture,
+        line_count: usize,
+        cx: f32,
+        cy: f32,
+        per_line_h: f32,
+        max_w: f32,
+        max_h: f32,
+        aspect: f32,
+        tint: [f32; 4],
+    ) {
+        let tex_aspect = (tex.width.max(1) as f32) / (tex.height.max(1) as f32);
+        let mut h = (per_line_h * line_count.max(1) as f32).min(max_h);
+        let mut w = h * tex_aspect / aspect.max(0.5);
+        if w > max_w {
+            let s = max_w / w.max(0.001);
+            w = max_w;
+            h *= s;
+        }
+        let ox = 0.0022 / aspect.max(0.5);
+        let oy = 0.0032;
+        let outline = [0.0, 0.0, 0.0, 0.85 * tint[3]];
+        let drop = [0.0, 0.0, 0.0, 0.72 * tint[3]];
+        unsafe {
+            self.draw_quad(cb, tex.desc_set, cx - ox, cy - oy, w, h, outline);
+            self.draw_quad(cb, tex.desc_set, cx + ox, cy - oy, w, h, outline);
+            self.draw_quad(cb, tex.desc_set, cx - ox, cy + oy, w, h, outline);
+            self.draw_quad(cb, tex.desc_set, cx + ox, cy + oy, w, h, outline);
+            self.draw_quad(cb, tex.desc_set, cx + ox * 1.15, cy + oy * 1.45, w, h, drop);
+            self.draw_quad(cb, tex.desc_set, cx, cy, w, h, tint);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_text_left_box_ex(
         &self,
         cb: vk::CommandBuffer,
         text: &str,
@@ -2812,6 +2892,7 @@ impl VulkanRenderer {
         max_h: f32,
         aspect: f32,
         tint: [f32; 4],
+        shadowed: bool,
     ) {
         let key = text_cache_key(text, role, wrap_chars);
         if let Some((tex, line_count, _)) = self.text_cache.get(&key) {
@@ -2823,8 +2904,20 @@ impl VulkanRenderer {
                 w = max_w;
                 h *= s;
             }
+            let cx = left_x + w * 0.5;
             unsafe {
-                self.draw_quad(cb, tex.desc_set, left_x + w * 0.5, cy, w, h, tint);
+                if shadowed {
+                    let ox = 0.0022 / aspect.max(0.5);
+                    let oy = 0.0032;
+                    let outline = [0.0, 0.0, 0.0, 0.85 * tint[3]];
+                    let drop = [0.0, 0.0, 0.0, 0.72 * tint[3]];
+                    self.draw_quad(cb, tex.desc_set, cx - ox, cy - oy, w, h, outline);
+                    self.draw_quad(cb, tex.desc_set, cx + ox, cy - oy, w, h, outline);
+                    self.draw_quad(cb, tex.desc_set, cx - ox, cy + oy, w, h, outline);
+                    self.draw_quad(cb, tex.desc_set, cx + ox, cy + oy, w, h, outline);
+                    self.draw_quad(cb, tex.desc_set, cx + ox * 1.15, cy + oy * 1.45, w, h, drop);
+                }
+                self.draw_quad(cb, tex.desc_set, cx, cy, w, h, tint);
             }
         }
     }
