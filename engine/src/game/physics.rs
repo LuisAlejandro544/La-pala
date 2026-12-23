@@ -229,9 +229,9 @@ pub fn resolve_horizontal(mut pos: Vec3, radius: f32, colliders: &[Aabb]) -> Vec
     pos
 }
 
-/// Mueve al jugador con deslizamiento por ejes (intento completo -> solo X -> solo Z)
+/// Ejecuta un único paso de movimiento con deslizamiento por ejes (completo -> X -> Z)
 /// para evitar atascos en esquinas y marcos de puertas.
-pub fn move_with_sliding(pos: Vec3, delta: Vec3, radius: f32, colliders: &[Aabb]) -> Vec3 {
+fn move_single_step(pos: Vec3, delta: Vec3, radius: f32, colliders: &[Aabb]) -> Vec3 {
     let desired_sq = delta.x * delta.x + delta.z * delta.z;
     if desired_sq <= 1e-8 {
         return resolve_horizontal(pos, radius, colliders);
@@ -254,6 +254,23 @@ pub fn move_with_sliding(pos: Vec3, delta: Vec3, radius: f32, colliders: &[Aabb]
     } else {
         full
     }
+}
+
+/// Mueve al jugador con deslizamiento por ejes y subpasos anti-tunneling para que
+/// ningún frame lento o paso largo atraviese puertas ni tabiques delgados.
+pub fn move_with_sliding(mut pos: Vec3, delta: Vec3, radius: f32, colliders: &[Aabb]) -> Vec3 {
+    let horiz_len = (delta.x * delta.x + delta.z * delta.z).sqrt();
+    if horiz_len <= 1e-4 {
+        return resolve_horizontal(pos, radius, colliders);
+    }
+    // Cada subpaso avanza como máximo ~45 % del radio para no saltar una hoja de 0.14 m.
+    let max_substep = (radius * 0.45).max(0.05);
+    let steps = ((horiz_len / max_substep).ceil() as usize).clamp(1, 16);
+    let sub_delta = delta / (steps as f32);
+    for _ in 0..steps {
+        pos = move_single_step(pos, sub_delta, radius, colliders);
+    }
+    pos
 }
 
 /// Avanza un perseguidor (la solicitud de empleo) respetando las colisiones AABB
@@ -415,7 +432,7 @@ mod tests {
         // Escalera empinada del ático: 3 -> 6 incluso con pasos rápidos (0.35 m)
         let mut ay = 3.0;
         let mut az = 4.10;
-        while az > 2.4 {
+        while az > 2.2 {
             ay = sample_floor_height(Vec3::new(2.50, ay, az), &surfaces);
             az -= 0.35;
         }
