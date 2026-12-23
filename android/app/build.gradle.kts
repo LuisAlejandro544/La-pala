@@ -98,4 +98,8 @@ kotlin {
 
 dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+    // Cliente HTTP robusto (Apache-2.0) para consultar y descargar Releases desde GitHub.
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // FileProvider seguro (Apache-2.0) para instalar el APK descargado en Android 10+.
+    implementation("androidx.core:core:1.15.0")
 }

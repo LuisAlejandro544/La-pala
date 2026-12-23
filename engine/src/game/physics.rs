@@ -466,6 +466,22 @@ mod tests {
     }
 
     #[test]
+    fn linea_de_vision_permite_agarrar_celular_sobre_colchon() {
+        let mattress = Aabb { min: [-4.64, 3.00, 3.06], max: [-2.42, 3.52, 4.38] };
+        let headboard = Aabb { min: [-4.64, 3.00, 3.04], max: [-4.50, 4.06, 4.40] };
+        let south_wall = Aabb { min: [-4.80, 3.00, 4.52], max: [1.00, 5.80, 4.68] };
+        let phone_target = Vec3::new(-3.98, 3.58, 3.72);
+        let eye_beside_bed = Vec3::new(-3.20, 4.62, 2.70);
+        let eye_foot_of_bed = Vec3::new(-1.90, 4.62, 3.72);
+        let eye_outside_wall = Vec3::new(-3.98, 4.62, 5.10);
+        let cols = [mattress, headboard, south_wall];
+
+        assert!(is_line_of_sight_clear(eye_beside_bed, phone_target, &cols, 0.28));
+        assert!(is_line_of_sight_clear(eye_foot_of_bed, phone_target, &cols, 0.28));
+        assert!(!is_line_of_sight_clear(eye_outside_wall, phone_target, &cols, 0.28));
+    }
+
+    #[test]
     fn solicitud_de_empleo_respeta_paredes_y_no_las_atraviesa() {
         let wall = Aabb { min: [-1.0, 0.0, -1.0], max: [-0.8, 2.8, 1.0] };
         let start = Vec3::new(-1.8, 0.0, 0.0);

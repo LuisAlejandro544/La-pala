@@ -66,9 +66,17 @@ impl GameSimulation {
         };
         let mut consider = |target_pos: Vec3, max_r: f32, bonus: f32, target: InteractTarget| {
             match target {
-                // Objetos pequeños (interruptores, celular): requieren apuntar con precisión
-                InteractTarget::LightSwitch(_) | InteractTarget::BedroomPhone => {
+                // Interruptores en pared: requieren apuntar con precisión
+                InteractTarget::LightSwitch(_) => {
                     consider_ex(target_pos, max_r, bonus, 0.90, 0.36, 0.10, target);
+                }
+                // Celular apoyado sobre el colchón junto a la almohada
+                InteractTarget::BedroomPhone => {
+                    consider_ex(target_pos + Vec3::Y * 0.08, max_r, bonus, 0.80, 0.52, 0.28, target);
+                }
+                // Monitor PC situado sobre el escritorio (evita que el borde frontal del mueble lo tape)
+                InteractTarget::InspectPc => {
+                    consider_ex(target_pos, max_r, bonus, 0.78, 0.65, 0.40, target);
                 }
                 // Puertas, ventanas y muebles grandes: tolerancia cómoda sobre su silueta
                 _ => {

@@ -17,6 +17,7 @@ import kotlinx.coroutines.launch
  */
 class MainActivity : NativeActivity() {
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private lateinit var updater: AppUpdater
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,6 +25,17 @@ class MainActivity : NativeActivity() {
         // de volumen de Android y subir o bajar el sonido del juego directamente.
         volumeControlStream = AudioManager.STREAM_MUSIC
         hideSystemBarsAsync()
+        updater = AppUpdater(
+            activity = this,
+            scope = uiScope,
+            onOverlayDismissed = { hideSystemBarsAsync() },
+        )
+        updater.checkForUpdateOnce()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updater.onResume()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -54,6 +66,9 @@ class MainActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        if (::updater.isInitialized) {
+            updater.dispose()
+        }
         uiScope.cancel()
         super.onDestroy()
     }

@@ -550,7 +550,9 @@ def build_house(tex: Dict[str, str], include_ceiling: bool = False, cutaway: boo
         model.add_box("pillow_mat", (-3.53, Y1 + 0.38, 3.72), (1.98, 0.20, 1.22))
         model.add_box("blanket_mat", (-3.14, Y1 + 0.44, 3.72), (1.32, 0.20, 1.26))
         model.add_box("pillow_mat", (-4.22, Y1 + 0.56, 3.72), (0.44, 0.16, 0.84), rz=-0.08)
-        colliders.append({"min": [-4.64, Y1, 3.06], "max": [-2.42, Y1 + 0.95, 4.38]})
+        # Colisionadores separados (colchón bajo y cabecera) para no bloquear la línea de visión al celular
+        colliders.append({"min": [-4.64, Y1, 3.06], "max": [-2.42, Y1 + 0.52, 4.38]})
+        colliders.append({"min": [-4.64, Y1, 3.04], "max": [-4.50, Y1 + 1.06, 4.40]})
 
         # Mesa de noche con RELOJ DIGITAL 3:33 AM (brilla rojo en la oscuridad)
         model.add_box("walnut_mat", (-4.26, Y1 + 0.28, 2.52), (0.52, 0.56, 0.48))
