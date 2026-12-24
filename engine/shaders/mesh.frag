@@ -1,10 +1,17 @@
 #version 450
 // Fragment shader PBR real (Cook-Torrance GGX) nocturno (3:33 AM) para Vulkan 1.1 (arm64-v8a):
-// - Textura albedo en R8G8B8A8_SRGB + normal map y metallic-roughness en UNORM lineal.
-// - Marco cotangente por derivadas (dFdx/dFdy) sin inflar los vértices con tangentes.
-// - AO horneado por vértice (`inAO`) aplicado al ambiente, cielo y micro-reflexión.
-// - Shadow Map de la linterna con filtrado suave PCF de 9 taps (compatible 100% con Vulkan 1.1).
-// - Tone mapping ACES Filmic en espacio lineal antes del post-procesado.
+// - Salida HDR lineal pura (ACES Filmic se aplica DESPUÉS del bloom en post.frag).
+// - Shadow Map de la linterna con Hardware PCF (sampler2DShadow + compare_enable=true).
+// - Specialization Constants Vulkan 1.1 para eliminar ramas muertas y presión de registros por preset.
+// - Textura albedo en SRGB + normal map y metallic-roughness en UNORM lineal (ASTC/ETC2 o PNG).
+
+layout(constant_id = 0) const bool SPEC_USE_NORMAL_MAP = true;
+layout(constant_id = 1) const bool SPEC_USE_GGX        = true;
+layout(constant_id = 2) const bool SPEC_USE_SHADOW     = true;
+layout(constant_id = 3) const bool SPEC_USE_RIM        = true;
+layout(constant_id = 4) const bool SPEC_USE_FOG        = true;
+layout(constant_id = 5) const int  SPEC_MAX_LIGHTS     = 12;
+layout(constant_id = 6) const float SPEC_NORMAL_MIX    = 1.0;
 
 layout(set = 0, binding = 0) uniform SceneLights {
     mat4 viewProj;
@@ -18,7 +25,8 @@ layout(set = 0, binding = 0) uniform SceneLights {
     vec4 lightCol[12]; // rgb = color, a = intensidad
 } uScene;
 
-layout(set = 0, binding = 1) uniform sampler2D uShadowMap;
+// Hardware PCF: sampler2DShadow ejecuta comparación + filtrado bilineal 2x2 por lectura en GPU.
+layout(set = 0, binding = 1) uniform sampler2DShadow uShadowMap;
 
 layout(set = 1, binding = 0) uniform sampler2D uAlbedo;
 layout(set = 1, binding = 1) uniform sampler2D uNormal;
@@ -37,7 +45,7 @@ layout(location = 2) in vec2 inUV;
 layout(location = 3) in float inAO;
 layout(location = 4) in vec4 inLightClip;
 
-layout(location = 0) out mediump vec4 outColor;
+layout(location = 0) out vec4 outColor;
 
 const float PI = 3.14159265359;
 
@@ -84,7 +92,7 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
     return F0 + (1.0 - F0) * (f2 * f2 * f);
 }
 
-// Filtrado suave PCF de 9 taps (kernel 3x3) compatible con cualquier GPU Vulkan 1.1.
+// Hardware PCF rotado de 4 taps (= hasta 16 comparaciones bilineales reales por hardware).
 float computeFlashlightShadow(vec4 lightClip, float ndl, float invRes, float biasScale) {
     if (lightClip.w <= 0.001) {
         return 1.0;
@@ -94,27 +102,15 @@ float computeFlashlightShadow(vec4 lightClip, float ndl, float invRes, float bia
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || proj.z <= 0.0 || proj.z >= 1.0) {
         return 1.0;
     }
-    float bias = max(0.0030 * (1.0 - ndl), 0.00065) * biasScale;
-    float currentDepth = proj.z - bias;
+    float bias = max(0.0028 * (1.0 - ndl), 0.00055) * biasScale;
+    float refDepth = clamp(proj.z - bias, 0.0, 1.0);
+    float r = invRes * 1.15;
     float lit = 0.0;
-    float step = invRes * 1.35;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            float sampleDepth = texture(uShadowMap, clamp(uv + vec2(x, y) * step, 0.001, 0.999)).r;
-            lit += (currentDepth <= sampleDepth) ? 1.0 : 0.0;
-        }
-    }
-    return lit * (1.0 / 9.0);
-}
-
-// Curva ACES Filmic (Narkowicz 2015): negros ricos, luces altas suaves sin quemar.
-vec3 acesFilm(vec3 x) {
-    const float a = 2.51;
-    const float b = 0.03;
-    const float c = 2.43;
-    const float d = 0.59;
-    const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+    lit += texture(uShadowMap, vec3(clamp(uv + vec2(-0.37, -0.92) * r, 0.001, 0.999), refDepth));
+    lit += texture(uShadowMap, vec3(clamp(uv + vec2( 0.92, -0.37) * r, 0.001, 0.999), refDepth));
+    lit += texture(uShadowMap, vec3(clamp(uv + vec2( 0.37,  0.92) * r, 0.001, 0.999), refDepth));
+    lit += texture(uShadowMap, vec3(clamp(uv + vec2(-0.92,  0.37) * r, 0.001, 0.999), refDepth));
+    return lit * 0.25;
 }
 
 void main() {
@@ -130,8 +126,7 @@ void main() {
         metallic = clamp(mr.b, 0.0, 1.0);
     }
 
-    int activeLights = clamp(int(uScene.renderFlags.x + 0.5), 0, 12);
-    float qLevel = uScene.renderFlags.y; // 0=Patata, 1=Bajos, 2=Medio, 3=Altos, 4=Max
+    int activeLights = clamp(int(uScene.renderFlags.x + 0.5), 0, SPEC_MAX_LIGHTS);
     float ao = clamp(inAO, 0.25, 1.0);
 
     vec3 geomN = normalize(inNormal);
@@ -144,9 +139,9 @@ void main() {
     }
 
     vec3 N = geomN;
-    if (qLevel >= 1.0 && pc.pbrFlags.x > 0.5) {
+    if (SPEC_USE_NORMAL_MAP && pc.pbrFlags.x > 0.5) {
         vec3 mapN = texture(uNormal, inUV).rgb;
-        float nScale = pc.pbrFlags.y * mix(0.65, 1.0, clamp(qLevel / 3.0, 0.0, 1.0));
+        float nScale = pc.pbrFlags.y * SPEC_NORMAL_MIX;
         N = perturbNormal(geomN, inWorldPos, inUV, mapN, nScale);
     }
 
@@ -159,19 +154,18 @@ void main() {
     float hemi = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 skyEnv = mix(vec3(0.020, 0.024, 0.036), vec3(0.062, 0.082, 0.125), hemi);
     vec3 diffAmbient = albedo * (1.0 - metallic) * skyEnv * ao;
-    // Reflexión ambiental especular sutil (resalta metales y charcos incluso lejos de bombillas)
     vec3 R = reflect(-V, N);
     float rHemi = clamp(R.y * 0.5 + 0.5, 0.0, 1.0);
     vec3 envSpecColor = mix(vec3(0.025, 0.028, 0.040), vec3(0.095, 0.125, 0.190), rHemi);
     vec3 envF = fresnelSchlick(ndv, F0);
-    vec3 specAmbient = envF * envSpecColor * (1.0 - roughness * 0.78) * ao * (qLevel >= 2.0 ? 1.0 : 0.35);
+    float specAmbScale = SPEC_USE_GGX ? 1.0 : 0.35;
+    vec3 specAmbient = envF * envSpecColor * (1.0 - roughness * 0.78) * ao * specAmbScale;
     vec3 color = diffAmbient + specAmbient;
 
-    bool doGGX = (qLevel >= 2.0);
-    bool doShadow = (uScene.shadowParams.x > 0.5) && (qLevel >= 2.0);
+    bool doShadow = SPEC_USE_SHADOW && (uScene.shadowParams.x > 0.5);
     vec3 camForward = normalize(uScene.camDir.xyz);
 
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < SPEC_MAX_LIGHTS; i++) {
         if (i >= activeLights) {
             break;
         }
@@ -194,7 +188,7 @@ void main() {
         win *= win;
         float atten = intensity * win / (1.0 + 0.15 * dist + 0.082 * d2);
 
-        // Cono focal de la linterna + sombra proyectada real PCF 3x3
+        // Cono focal de la linterna + sombra proyectada real Hardware PCF
         if (uScene.lightPos[i].w > 1.5) {
             float cosAng = dot(-L, camForward);
             float cone = smoothstep(0.70, 0.94, cosAng);
@@ -217,7 +211,7 @@ void main() {
 
         vec3 radiance = uScene.lightCol[i].rgb * atten;
         vec3 brdf;
-        if (doGGX) {
+        if (SPEC_USE_GGX) {
             vec3 H = normalize(L + V);
             float ndh = max(dot(N, H), 0.0);
             float vdh = max(dot(V, H), 0.0);
@@ -230,29 +224,28 @@ void main() {
         } else {
             brdf = albedo * (1.0 - metallic * 0.7) * (1.0 / PI);
         }
-        // Atenuación suave del rebote por AO en esquinas muy cerradas sin apagar luces directas.
         float aoBounce = mix(0.62, 1.0, ao);
         color += brdf * radiance * ndl * (2.65 * aoBounce);
     }
 
     // Luz de contorno cinematográfica (silueta fría en ALTOS y MAX)
-    if (qLevel >= 3.0) {
+    if (SPEC_USE_RIM) {
         float rim = 1.0 - ndv;
         rim = rim * rim * rim;
         color += vec3(0.032, 0.052, 0.092) * rim * ao * (0.60 + 0.40 * hemi);
     }
 
-    // Materiales emisivos: reloj 3:33 AM, monitor gamer, RGB, TV estática y bombillas
-    color += albedo * pc.params.z * 1.65;
+    // Materiales emisivos HDR (> 1.0 alimenta el bloom real antes del tone mapping)
+    color += albedo * pc.params.z * 2.15;
 
-    // Niebla exponencial nocturna (se omite en modo Patata para máximo rendimiento)
+    // Niebla exponencial nocturna (eliminada por Specialization Constant en Patata)
     float fogDensity = uScene.fogParams.a;
-    if (qLevel >= 1.0 && fogDensity > 0.0001) {
+    if (SPEC_USE_FOG && fogDensity > 0.0001) {
         float fogAmt = 1.0 - exp2(-camDist2 * fogDensity * fogDensity * 1.442695);
         fogAmt = clamp(fogAmt, 0.0, 0.88);
         color = mix(color, uScene.fogParams.rgb, fogAmt);
     }
 
-    // Exposición calibrada + ACES Filmic en espacio lineal (sRGB se codifica una vez en post.frag)
-    outColor = vec4(acesFilm(color * 1.12), texel.a * pc.baseColor.a);
+    // Salida lineal HDR (sin recortar a [0..1]); evita negativos/NaNs en targets B10G11R11.
+    outColor = vec4(clamp(color * 1.12, vec3(0.0), vec3(32.0)), texel.a * pc.baseColor.a);
 }

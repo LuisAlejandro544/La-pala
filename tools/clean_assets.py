@@ -26,6 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGET_DIRS = (
     os.path.join("assets", "models"),
     os.path.join("assets", "textures"),
+    os.path.join("assets", "textures_gpu"),
 )
 TARGET_FILES = (
     os.path.join("assets", "scene_manifest.json"),

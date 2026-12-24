@@ -19,6 +19,8 @@ pub struct SwapchainBundle {
     pub depth_memory: vk::DeviceMemory,
     pub depth_view: vk::ImageView,
     pub depth_format: vk::Format,
+    pub pre_transform: vk::SurfaceTransformFlagsKHR,
+    pub pre_rotate_z_deg: f32,
     pub framebuffers: Vec<vk::Framebuffer>,
 }
 
@@ -26,12 +28,17 @@ pub struct SwapchainBundle {
 pub struct VulkanContext {
     _entry: Entry,
     pub instance: Instance,
+    #[cfg(feature = "debug-validation")]
+    debug_messenger: Option<super::debug_validation::DebugMessenger>,
     pub surface_loader: surface::Instance,
     pub android_surface_loader: android_surface::Instance,
     pub surface: vk::SurfaceKHR,
     pub physical_device: vk::PhysicalDevice,
     pub device_api_version: u32,
     pub mem_props: vk::PhysicalDeviceMemoryProperties,
+    pub max_anisotropy: f32,
+    pub supports_astc: bool,
+    pub supports_etc2: bool,
     pub device: ash::Device,
     pub graphics_family: u32,
     pub graphics_queue: vk::Queue,
@@ -55,6 +62,7 @@ impl VulkanContext {
     pub fn create_android(
         window: &ndk::native_window::NativeWindow,
         required_api: u32,
+        cache_dir: Option<&std::path::Path>,
     ) -> Result<Self, String> {
         let entry =
             unsafe { Entry::load() }.map_err(|e| format!("libvulkan.so no disponible: {e}"))?;
@@ -68,17 +76,46 @@ impl VulkanContext {
             .engine_version(vk::make_api_version(0, 1, 0, 0))
             .api_version(required_api);
 
-        let inst_exts = [
+        let mut inst_exts = vec![
             surface::NAME.as_ptr(),
             android_surface::NAME.as_ptr(),
         ];
 
-        let create_info = vk::InstanceCreateInfo::default()
+        #[cfg(feature = "debug-validation")]
+        let mut val_setup = super::debug_validation::prepare(&entry, cache_dir);
+        #[cfg(not(feature = "debug-validation"))]
+        let _ = cache_dir;
+
+        #[cfg(feature = "debug-validation")]
+        if val_setup.enable_debug_utils {
+            inst_exts.push(ash::ext::debug_utils::NAME.as_ptr());
+        }
+
+        #[cfg(feature = "debug-validation")]
+        let layer_ptrs: Vec<*const std::ffi::c_char> = val_setup
+            .layer_name_c
+            .iter()
+            .map(|c| c.as_ptr())
+            .collect();
+
+        let mut create_info = vk::InstanceCreateInfo::default()
             .application_info(&app_info)
             .enabled_extension_names(&inst_exts);
 
+        #[cfg(feature = "debug-validation")]
+        if !layer_ptrs.is_empty() {
+            create_info = create_info.enabled_layer_names(&layer_ptrs);
+        }
+        #[cfg(feature = "debug-validation")]
+        if val_setup.enable_debug_utils {
+            create_info = create_info.push_next(&mut val_setup.messenger_info);
+        }
+
         let instance = unsafe { entry.create_instance(&create_info, None) }
             .map_err(|e| format!("Error creando instancia Vulkan 1.1: {e}"))?;
+
+        #[cfg(feature = "debug-validation")]
+        let debug_messenger = super::debug_validation::attach(&entry, &instance, &val_setup);
 
         let surface_loader = surface::Instance::new(&entry, &instance);
         let android_surface_loader = android_surface::Instance::new(&entry, &instance);
@@ -131,8 +168,27 @@ impl VulkanContext {
             );
         }
 
+        let supported_features = unsafe { instance.get_physical_device_features(physical_device) };
+        let device_props = unsafe { instance.get_physical_device_properties(physical_device) };
+        let max_anisotropy = if supported_features.sampler_anisotropy == vk::TRUE {
+            device_props.limits.max_sampler_anisotropy.clamp(1.0, 8.0)
+        } else {
+            0.0
+        };
+        let supports_astc = supported_features.texture_compression_astc_ldr == vk::TRUE;
+        let supports_etc2 = supported_features.texture_compression_etc2 == vk::TRUE;
+
         let dev_exts = [swapchain::NAME.as_ptr()];
-        let features = vk::PhysicalDeviceFeatures::default();
+        let mut features = vk::PhysicalDeviceFeatures::default();
+        if max_anisotropy >= 1.0 {
+            features = features.sampler_anisotropy(true);
+        }
+        if supports_astc {
+            features = features.texture_compression_astc_ldr(true);
+        }
+        if supports_etc2 {
+            features = features.texture_compression_etc2(true);
+        }
         let dev_info = vk::DeviceCreateInfo::default()
             .queue_create_infos(&queue_infos)
             .enabled_extension_names(&dev_exts)
@@ -182,15 +238,26 @@ impl VulkanContext {
             vk::SwapchainKHR::null(),
         )?;
 
+        log::info!(
+            "Capacidades Vulkan 1.1: anisotropia={max_anisotropy:.1}x, ASTC={supports_astc}, ETC2={supports_etc2}, pre_transform={:?} ({:.0}°)",
+            swapchain_bundle.pre_transform,
+            swapchain_bundle.pre_rotate_z_deg
+        );
+
         Ok(Self {
             _entry: entry,
             instance,
+            #[cfg(feature = "debug-validation")]
+            debug_messenger,
             surface_loader,
             android_surface_loader,
             surface: surface_khr,
             physical_device,
             device_api_version,
             mem_props,
+            max_anisotropy,
+            supports_astc,
+            supports_etc2,
             device,
             graphics_family,
             graphics_queue,
@@ -303,6 +370,57 @@ impl VulkanContext {
         props.optimal_tiling_features.contains(req)
     }
 
+    /// Indica si un formato soporta muestreo con `Filter::LINEAR` (útil para Hardware PCF).
+    pub fn supports_linear_filter(&self, format: vk::Format) -> bool {
+        let props = unsafe {
+            self.instance
+                .get_physical_device_format_properties(self.physical_device, format)
+        };
+        props
+            .optimal_tiling_features
+            .contains(vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR)
+    }
+
+    /// Selecciona el formato HDR lineal más eficiente para GPUs móviles TBDR:
+    /// `B10G11R11_UFLOAT_PACK32` (32 bpp) -> `R16G16B16A16_SFLOAT` (64 bpp) -> `R8G8B8A8_UNORM`.
+    pub fn find_hdr_color_format(&self) -> vk::Format {
+        let req = vk::FormatFeatureFlags::COLOR_ATTACHMENT
+            | vk::FormatFeatureFlags::SAMPLED_IMAGE
+            | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR;
+        for fmt in [
+            vk::Format::B10G11R11_UFLOAT_PACK32,
+            vk::Format::R16G16B16A16_SFLOAT,
+            vk::Format::R8G8B8A8_UNORM,
+        ] {
+            let props = unsafe {
+                self.instance
+                    .get_physical_device_format_properties(self.physical_device, fmt)
+            };
+            if props.optimal_tiling_features.contains(req) {
+                return fmt;
+            }
+        }
+        vk::Format::R8G8B8A8_UNORM
+    }
+
+    /// Devuelve el tamaño lógico horizontal del viewport tras aplicar pre-rotación nativa.
+    pub fn logical_extent(&self) -> vk::Extent2D {
+        let e = self.swapchain.extent;
+        if self.swapchain.pre_transform.intersects(
+            vk::SurfaceTransformFlagsKHR::ROTATE_90 | vk::SurfaceTransformFlagsKHR::ROTATE_270,
+        ) {
+            vk::Extent2D {
+                width: e.height.max(1),
+                height: e.width.max(1),
+            }
+        } else {
+            vk::Extent2D {
+                width: e.width.max(1),
+                height: e.height.max(1),
+            }
+        }
+    }
+
     /// Reserva memoria GPU priorizando `LAZILY_ALLOCATED` (TBDR SRAM) con respaldo `DEVICE_LOCAL`.
     pub fn allocate_depth_memory(&self, type_bits: u32, size: vk::DeviceSize) -> Result<vk::DeviceMemory, String> {
         let mem_idx = self
@@ -315,21 +433,33 @@ impl VulkanContext {
             .map_err(|e| format!("Error reservando memoria de profundidad: {e}"))
     }
 
-    /// Selecciona un formato de profundidad muestreable en shaders para el Shadow Map de la linterna.
-    /// `D16_UNORM` es obligatorio en Vulkan 1.1 para `DEPTH_STENCIL_ATTACHMENT | SAMPLED_IMAGE`.
-    pub fn find_shadow_depth_format(&self) -> vk::Format {
-        let req = vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT
-            | vk::FormatFeatureFlags::SAMPLED_IMAGE;
-        for fmt in [vk::Format::D32_SFLOAT, vk::Format::D16_UNORM] {
+    /// Selecciona formato de profundidad para Shadow Map con Hardware PCF (`sampler2DShadow`).
+    /// Prefiere formatos que soporten `SAMPLED_IMAGE_FILTER_LINEAR` para PCF 2x2 nativo.
+    pub fn find_shadow_depth_format(&self) -> (vk::Format, bool) {
+        let req_linear = vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT
+            | vk::FormatFeatureFlags::SAMPLED_IMAGE
+            | vk::FormatFeatureFlags::SAMPLED_IMAGE_FILTER_LINEAR;
+        for fmt in [vk::Format::D16_UNORM, vk::Format::D32_SFLOAT] {
             let props = unsafe {
                 self.instance
                     .get_physical_device_format_properties(self.physical_device, fmt)
             };
-            if props.optimal_tiling_features.contains(req) {
-                return fmt;
+            if props.optimal_tiling_features.contains(req_linear) {
+                return (fmt, true);
             }
         }
-        vk::Format::D16_UNORM
+        let req_base = vk::FormatFeatureFlags::DEPTH_STENCIL_ATTACHMENT
+            | vk::FormatFeatureFlags::SAMPLED_IMAGE;
+        for fmt in [vk::Format::D16_UNORM, vk::Format::D32_SFLOAT] {
+            let props = unsafe {
+                self.instance
+                    .get_physical_device_format_properties(self.physical_device, fmt)
+            };
+            if props.optimal_tiling_features.contains(req_base) {
+                return (fmt, false);
+            }
+        }
+        (vk::Format::D16_UNORM, false)
     }
 
     pub fn create_image_view(
@@ -401,6 +531,10 @@ impl Drop for VulkanContext {
             self.device.destroy_render_pass(self.render_pass, None);
             self.device.destroy_device(None);
             self.surface_loader.destroy_surface(self.surface, None);
+            #[cfg(feature = "debug-validation")]
+            if let Some(messenger) = self.debug_messenger.take() {
+                messenger.destroy();
+            }
             self.instance.destroy_instance(None);
         }
     }
@@ -628,9 +762,19 @@ fn create_swapchain_bundle(
     win_h: u32,
     old_swapchain: vk::SwapchainKHR,
 ) -> Result<SwapchainBundle, String> {
-    // Preferimos IDENTITY en Android para que el compositor rote la imagen a horizontal
-    // automáticamente y evitar que el juego 3D y la UI salgan girados 90°.
-    let pre_transform = if caps
+    // Pre-rotación nativa para GPUs móviles TBDR: usa `current_transform` sin forzar rotación
+    // en el compositor de Android; `post_swap.vert` y `ui.vert` rotan en shader con costo cero.
+    let supported_pre = [
+        vk::SurfaceTransformFlagsKHR::IDENTITY,
+        vk::SurfaceTransformFlagsKHR::ROTATE_90,
+        vk::SurfaceTransformFlagsKHR::ROTATE_180,
+        vk::SurfaceTransformFlagsKHR::ROTATE_270,
+    ];
+    let pre_transform = if supported_pre.contains(&caps.current_transform)
+        && caps.supported_transforms.contains(caps.current_transform)
+    {
+        caps.current_transform
+    } else if caps
         .supported_transforms
         .contains(vk::SurfaceTransformFlagsKHR::IDENTITY)
     {
@@ -639,12 +783,14 @@ fn create_swapchain_bundle(
         caps.current_transform
     };
 
-    let rotated_90_or_270 = caps.current_transform
-        .intersects(
-            vk::SurfaceTransformFlagsKHR::ROTATE_90 | vk::SurfaceTransformFlagsKHR::ROTATE_270,
-        );
+    let pre_rotate_z_deg = match pre_transform {
+        vk::SurfaceTransformFlagsKHR::ROTATE_90 => 90.0,
+        vk::SurfaceTransformFlagsKHR::ROTATE_180 => 180.0,
+        vk::SurfaceTransformFlagsKHR::ROTATE_270 => 270.0,
+        _ => 0.0,
+    };
 
-    let mut extent = if caps.current_extent.width != u32::MAX {
+    let extent = if caps.current_extent.width != u32::MAX {
         caps.current_extent
     } else {
         vk::Extent2D {
@@ -652,24 +798,6 @@ fn create_swapchain_bundle(
             height: win_h.clamp(caps.min_image_extent.height, caps.max_image_extent.height),
         }
     };
-
-    // Si elegimos IDENTITY sobre una pantalla físicamente vertical en modo horizontal,
-    // invertimos extent a horizontal (respetando min/max del driver Vulkan).
-    if pre_transform == vk::SurfaceTransformFlagsKHR::IDENTITY
-        && rotated_90_or_270
-        && extent.height > extent.width
-    {
-        let swapped_w = extent
-            .height
-            .clamp(caps.min_image_extent.width, caps.max_image_extent.width);
-        let swapped_h = extent
-            .width
-            .clamp(caps.min_image_extent.height, caps.max_image_extent.height);
-        extent = vk::Extent2D {
-            width: swapped_w,
-            height: swapped_h,
-        };
-    }
 
     let mut image_count = caps.min_image_count.saturating_add(1);
     if caps.max_image_count > 0 && image_count > caps.max_image_count {
@@ -802,6 +930,8 @@ fn create_swapchain_bundle(
         depth_memory,
         depth_view,
         depth_format,
+        pre_transform,
+        pre_rotate_z_deg,
         framebuffers,
     })
 }

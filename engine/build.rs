@@ -13,6 +13,7 @@ fn main() {
         ("shaders/mesh.frag", "mesh.frag.spv"),
         ("shaders/bloom.frag", "bloom.frag.spv"),
         ("shaders/post.vert", "post.vert.spv"),
+        ("shaders/post_swap.vert", "post_swap.vert.spv"),
         ("shaders/post.frag", "post.frag.spv"),
         ("shaders/ui.vert", "ui.vert.spv"),
         ("shaders/ui.frag", "ui.frag.spv"),

@@ -3,8 +3,10 @@
 //! - NO incluye código OpenGL ni OpenGL ES de respaldo.
 //! - Verifica explícitamente que el dispositivo físico soporte `VK_API_VERSION_1_1`.
 
+pub mod debug_validation;
 pub mod device;
 pub mod font;
+pub mod gpu_alloc;
 pub mod gpu_resources;
 pub mod pipelines;
 pub mod renderer;
@@ -31,14 +33,15 @@ pub struct VulkanEngine {
 #[cfg(target_os = "android")]
 impl VulkanEngine {
     /// Inicializa Vulkan 1.1 completo (instancia, superficie, swapchain, pipelines,
-    /// modelos 3D `.glb` con texturas y capa UI Lua 5.5.1 / SVG 2 / `.txt`).
+    /// modelos 3D `.glb` con texturas ASTC/ETC2 o PNG y capa UI Lua 5.5.1 / SVG 2 / `.txt`).
     pub fn new_strict_vulkan_11(
         window: &ndk::native_window::NativeWindow,
         models: &renderer::SceneModels,
         ui: &LuaUiRuntime,
+        cache_dir: Option<&std::path::Path>,
     ) -> Result<Self, String> {
-        let ctx = device::VulkanContext::create_android(window, REQUIRED_VULKAN_API)?;
-        let inner = renderer::VulkanRenderer::new(ctx, models, ui)?;
+        let ctx = device::VulkanContext::create_android(window, REQUIRED_VULKAN_API, cache_dir)?;
+        let inner = renderer::VulkanRenderer::new(ctx, models, ui, cache_dir)?;
         Ok(Self { inner })
     }
 

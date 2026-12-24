@@ -254,11 +254,24 @@ class TestGeneratedAssets(unittest.TestCase):
             "mesh.frag",
             "bloom.frag",
             "post.vert",
+            "post_swap.vert",
             "post.frag",
             "ui.vert",
             "ui.frag",
         ):
             self.assertTrue(os.path.exists(os.path.join(shader_dir, sh)), f"Falta shader {sh}")
+
+        with open(os.path.join(shader_dir, "mesh.frag"), "r", encoding="utf-8") as f:
+            mesh_frag = f.read()
+        self.assertIn("sampler2DShadow", mesh_frag)
+        self.assertIn("SPEC_USE_GGX", mesh_frag)
+        self.assertNotIn("acesFilm", mesh_frag)
+
+        with open(os.path.join(shader_dir, "post.frag"), "r", encoding="utf-8") as f:
+            post_frag = f.read()
+        self.assertIn("acesFilm", post_frag)
+        self.assertIn("SPEC_USE_BLOOM", post_frag)
+        self.assertIn("preRot", post_frag)
 
         with open(os.path.join(ROOT, "android", "app", "build.gradle.kts"), "r", encoding="utf-8") as f:
             gradle = f.read()
@@ -295,6 +308,103 @@ class TestGeneratedAssets(unittest.TestCase):
             "la_pala_store_logo_1024.png",
         ):
             self.assertTrue(os.path.exists(os.path.join(ROOT, "store_assets", rel)), f"Falta asset de tienda: {rel}")
+
+    def test_compresion_ktx1_nombres_gltf_y_workflows_ci(self):
+        import sys
+        import tempfile
+
+        tools_dir = os.path.join(ROOT, "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import compress_textures as ct
+
+        self.assertEqual(ct.classify_texture("wood_oak_n"), "normal")
+        self.assertEqual(ct.classify_texture("metal_mr"), "mr")
+        self.assertEqual(ct.classify_texture("asphalt_road"), "albedo")
+
+        # Verifica escritura KTX1 little-endian compatible con engine/src/assets/ktx.rs
+        with tempfile.NamedTemporaryFile(suffix=".ktx", delete=False) as tf:
+            tmp_ktx = tf.name
+        try:
+            ct.write_ktx1(tmp_ktx, ct.GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6_KHR, 6, 6, [b"\xaa" * 16, b"\xbb" * 16])
+            with open(tmp_ktx, "rb") as f:
+                blob = f.read()
+            self.assertEqual(blob[:12], ct.KTX1_MAGIC)
+            endian, gl_type, _, _, gl_ifmt, _, w, h, _, _, _, mips, _ = struct.unpack_from("<13I", blob, 12)
+            self.assertEqual(endian, 0x04030201)
+            self.assertEqual(gl_type, 0)
+            self.assertEqual(gl_ifmt, ct.GL_COMPRESSED_SRGB8_ALPHA8_ASTC_6x6_KHR)
+            self.assertEqual((w, h, mips), (6, 6, 2))
+        finally:
+            if os.path.exists(tmp_ktx):
+                os.remove(tmp_ktx)
+
+        # Verifica que house.glb conserva el campo "name" en imágenes para emparejar .ktx
+        house_doc, _ = self._read_glb(os.path.join(ROOT, "assets", "models", "house.glb"))
+        self.assertTrue(
+            all(isinstance(im.get("name"), str) and len(im["name"]) > 0 for im in house_doc.get("images", [])),
+            "Todas las imágenes de house.glb deben incluir 'name' para emparejar assets/textures_gpu/*.ktx",
+        )
+
+        # Verifica que ambos workflows (Debug y Release) ejecuten compress_textures.py
+        for wf in ("android-build.yml", "android-release.yml"):
+            with open(os.path.join(ROOT, ".github", "workflows", wf), "r", encoding="utf-8") as f:
+                txt = f.read()
+            self.assertIn("compress_textures.py --format astc", txt, f"Falta compresión ASTC en {wf}")
+            self.assertIn("astcenc-5.2.0-linux-x64.zip", txt, f"Falta descarga astcenc en {wf}")
+
+    def test_validacion_khronos_y_logs_solo_en_debug(self):
+        # Feature explícito en Cargo.toml (desactivado por defecto en Release)
+        with open(os.path.join(ROOT, "engine", "Cargo.toml"), "r", encoding="utf-8") as f:
+            cargo_toml = f.read()
+        self.assertIn("default = []", cargo_toml)
+        self.assertIn("debug-validation = []", cargo_toml)
+
+        # Archivos Rust y Android obligatorios para validación y visor de registros
+        required_paths = [
+            ("engine", "src", "debug_log.rs"),
+            ("engine", "src", "vulkan", "debug_validation.rs"),
+            ("android", "app", "src", "debug", "AndroidManifest.xml"),
+            ("android", "app", "src", "debug", "res", "xml", "file_paths.xml"),
+            ("android", "app", "src", "debug", "java", "com", "golpedelapala", "game", "DebugHooks.kt"),
+            ("android", "app", "src", "debug", "java", "com", "golpedelapala", "game", "DebugLogActivity.kt"),
+            ("android", "app", "src", "release", "java", "com", "golpedelapala", "game", "DebugHooks.kt"),
+        ]
+        for parts in required_paths:
+            full = os.path.join(ROOT, *parts)
+            self.assertTrue(os.path.exists(full), f"Falta archivo de diagnóstico Debug/Release: {'/'.join(parts)}")
+
+        # El stub de Release no debe referenciar DebugLogActivity ni el logger de archivo
+        release_hooks_path = os.path.join(
+            ROOT, "android", "app", "src", "release", "java", "com", "golpedelapala", "game", "DebugHooks.kt"
+        )
+        with open(release_hooks_path, "r", encoding="utf-8") as f:
+            release_hooks = f.read()
+        self.assertNotIn("DebugLogActivity", release_hooks)
+        self.assertNotIn("debug_logs.txt", release_hooks)
+
+        # El FileProvider de Release/main debe seguir limitado a updates/
+        main_fp_path = os.path.join(ROOT, "android", "app", "src", "main", "res", "xml", "file_paths.xml")
+        with open(main_fp_path, "r", encoding="utf-8") as f:
+            main_fp = f.read()
+        self.assertNotIn("debug_logs", main_fp)
+
+        # CI Debug descarga, enlaza y verifica la capa de Khronos solo para arm64-v8a
+        with open(os.path.join(ROOT, ".github", "workflows", "android-build.yml"), "r", encoding="utf-8") as f:
+            debug_wf = f.read()
+        for token in (
+            "KhronosGroup/Vulkan-ValidationLayers",
+            "libVkLayer_khronos_validation.so",
+            "arm64-v8a",
+            "--features debug-validation",
+        ):
+            self.assertIn(token, debug_wf, f"Falta '{token}' en android-build.yml")
+
+        # CI Release permanece libre de validación y librerías de depuración
+        with open(os.path.join(ROOT, ".github", "workflows", "android-release.yml"), "r", encoding="utf-8") as f:
+            release_wf = f.read()
+        self.assertNotIn("debug-validation", release_wf)
+        self.assertNotIn("libVkLayer_khronos_validation.so", release_wf)
 
 
 if __name__ == "__main__":

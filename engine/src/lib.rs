@@ -6,6 +6,7 @@
 //! - `game`: máquina de estados narrativa, física AABB, audio procedural y táctil.
 
 pub mod assets;
+pub mod debug_log;
 pub mod game;
 pub mod lua_ui;
 pub mod vulkan;
@@ -28,6 +29,52 @@ fn read_asset_bytes(app: &AndroidApp, path: &str) -> Result<Vec<u8>, String> {
         .ok_or_else(|| format!("Asset no encontrado: {path}"))?;
     let bytes = asset.buffer().map_err(|e| e.to_string())?;
     Ok(bytes.to_vec())
+}
+
+#[cfg(target_os = "android")]
+fn load_compressed_textures(app: &AndroidApp) -> std::collections::HashMap<String, Vec<u8>> {
+    use std::collections::HashMap;
+    #[derive(serde::Deserialize)]
+    struct TexEntry {
+        file: String,
+    }
+    #[derive(serde::Deserialize)]
+    struct TexManifest {
+        format: String,
+        textures: HashMap<String, TexEntry>,
+    }
+
+    let mut out = HashMap::new();
+    let raw_manifest = match read_asset_bytes(app, "textures_gpu/manifest.json") {
+        Ok(b) => b,
+        Err(_) => {
+            log::info!("Sin textures_gpu/manifest.json; usando PNG embebidos en .glb.");
+            return out;
+        }
+    };
+    let manifest: TexManifest = match serde_json::from_slice(&raw_manifest) {
+        Ok(m) => m,
+        Err(e) => {
+            log::warn!("Manifiesto KTX1 inválido (respaldo a PNG): {e}");
+            return out;
+        }
+    };
+
+    let mut total_bytes = 0usize;
+    for (stem, entry) in manifest.textures {
+        let asset_path = format!("textures_gpu/{}", entry.file);
+        if let Ok(bytes) = read_asset_bytes(app, &asset_path) {
+            total_bytes += bytes.len();
+            out.insert(stem, bytes);
+        }
+    }
+    log::info!(
+        "Texturas GPU comprimidas cargadas ({}): {} archivos ({:.1} KB).",
+        manifest.format.to_uppercase(),
+        out.len(),
+        total_bytes as f32 / 1024.0
+    );
+    out
 }
 
 #[cfg(target_os = "android")]
@@ -63,6 +110,7 @@ fn load_scene_models(app: &AndroidApp) -> vulkan::renderer::SceneModels {
         phone: load("models/phone.glb"),
         job_app: load("models/job_app.glb"),
         city: load("models/city.glb"),
+        compressed_ktx: load_compressed_textures(app),
     }
 }
 
@@ -117,11 +165,7 @@ fn load_audio_bank(app: &AndroidApp) -> game::audio::AudioBank {
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
-    android_logger::init_once(
-        android_logger::Config::default()
-            .with_tag("LaPala")
-            .with_max_level(log::LevelFilter::Info),
-    );
+    debug_log::init(app.internal_data_path().as_deref());
     log::info!("Iniciando motor Rust + Vulkan 1.1 + Lua 5.5.1 + SVG 2 (64 bits)...");
 
     // Carga atlas tipográfico anti-aliased (si falta, font.rs cae al respaldo 5×7 sin error fatal).
@@ -172,7 +216,13 @@ pub fn android_main(app: AndroidApp) {
         app.poll_events(Some(poll_wait), |event| match event {
             PollEvent::Main(MainEvent::InitWindow { .. }) => {
                 if let Some(window) = app.native_window() {
-                    match vulkan::VulkanEngine::new_strict_vulkan_11(&window, &models, &ui_runtime) {
+                    let cache_dir = app.internal_data_path();
+                    match vulkan::VulkanEngine::new_strict_vulkan_11(
+                        &window,
+                        &models,
+                        &ui_runtime,
+                        cache_dir.as_deref(),
+                    ) {
                         Ok(eng) => {
                             log::info!("Vulkan 1.1 inicializado y presentando frames correctamente.");
                             renderer = Some(eng);

@@ -1,10 +1,15 @@
 #version 450
-// Pase final de post-procesado de nivel comercial para Vulkan 1.1 (arm64-v8a).
-// - Bloom gaussiano separable leído desde textura 1/4 de resolución.
+// Pase final HDR -> ACES Filmic -> sRGB para Vulkan 1.1 (arm64-v8a).
+// - Suma Bloom gaussiano HDR precalculado en 1/4 res ANTES del tone mapping ACES Filmic.
+// - Usa Specialization Constants Vulkan 1.1 por calidad gráfica (PATATA..MAX).
 // - Filtro predeterminado "Terror 3:33" FIJO (split-toning frío/ámbar + contraste cinematográfico).
-// - Dithering anti-banding (elimina escalones de 8 bits en zonas oscuras AMOLED).
-// - Filtros extra opcionales: VHS/estática, Bloom, Visión nocturna y Contraste cine/nitidez.
-// Push constants: 48 bytes (<= 128 B garantizados por Vulkan 1.1).
+// - Dithering anti-banding en salida de 8 bits para pantallas AMOLED.
+// Push constants: 64 bytes (<= 128 B garantizados por Vulkan 1.1).
+
+layout(constant_id = 0) const bool  SPEC_USE_SHARPEN  = true;
+layout(constant_id = 1) const bool  SPEC_USE_BLOOM    = true;
+layout(constant_id = 2) const bool  SPEC_USE_GRAIN    = true;
+layout(constant_id = 3) const float SPEC_SHARP_AMOUNT = 0.26;
 
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
 layout(set = 1, binding = 0) uniform sampler2D uBloomColor;
@@ -13,10 +18,21 @@ layout(push_constant) uniform PostPush {
     vec4 params0;    // x = timeSec, y = scareFlash, z = qualityLevel (0..4), w = aspect
     vec4 flags;      // x = vhs, y = bloom, z = nightVision, w = cinematic
     vec4 screenSize; // x = 1/w, y = 1/h, z = w, w = h
+    vec4 preRot;     // x = cos(angle), y = sin(angle), z = unused, w = unused
 } pp;
 
 layout(location = 0) in vec2 inUV;
 layout(location = 0) out mediump vec4 outColor;
+
+// Curva ACES Filmic (Narkowicz 2015) aplicada ahora sobre señal HDR lineal real (+ bloom).
+vec3 acesFilm(vec3 x) {
+    const float a = 2.51;
+    const float b = 0.03;
+    const float c = 2.43;
+    const float d = 0.59;
+    const float e = 0.14;
+    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
 
 mediump float hash12(vec2 p) {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -32,10 +48,9 @@ mediump float interleavedGradientNoise(vec2 pixel) {
 void main() {
     float t = pp.params0.x;
     mediump float scare = clamp(pp.params0.y, 0.0, 1.0);
-    mediump float qLevel = pp.params0.z;
     vec2 texel = pp.screenSize.xy;
     bool useVhs = pp.flags.x > 0.5;
-    bool useBloom = pp.flags.y > 0.5;
+    bool useBloom = SPEC_USE_BLOOM && (pp.flags.y > 0.5);
     bool useNv = pp.flags.z > 0.5;
     bool useCine = pp.flags.w > 0.5;
 
@@ -49,7 +64,7 @@ void main() {
         uv = clamp(uv, 0.001, 0.999);
     }
 
-    mediump vec3 col;
+    vec3 col;
     if (useVhs) {
         float ca = 0.0028 + scare * 0.0045;
         col.r = texture(uSceneColor, clamp(uv + vec2(ca, 0.0), 0.0, 1.0)).r;
@@ -59,21 +74,24 @@ void main() {
         col = texture(uSceneColor, uv).rgb;
     }
 
-    // Nitidez adaptativa (unsharp mask) en Contraste cine o calidades ALTOS/MAX
-    if (useCine || qLevel >= 3.0) {
-        mediump vec3 n = texture(uSceneColor, clamp(uv + vec2(0.0, -texel.y), 0.0, 1.0)).rgb;
-        mediump vec3 s = texture(uSceneColor, clamp(uv + vec2(0.0,  texel.y), 0.0, 1.0)).rgb;
-        mediump vec3 e = texture(uSceneColor, clamp(uv + vec2( texel.x, 0.0), 0.0, 1.0)).rgb;
-        mediump vec3 w = texture(uSceneColor, clamp(uv + vec2(-texel.x, 0.0), 0.0, 1.0)).rgb;
-        mediump vec3 blur = (n + s + e + w) * 0.25;
-        mediump float sharpAmt = useCine ? 0.52 : (qLevel >= 3.9 ? 0.26 : 0.16);
+    // Nitidez adaptativa (unsharp mask) en espacio lineal HDR
+    if (SPEC_USE_SHARPEN || useCine) {
+        vec3 n = texture(uSceneColor, clamp(uv + vec2(0.0, -texel.y), 0.0, 1.0)).rgb;
+        vec3 s = texture(uSceneColor, clamp(uv + vec2(0.0,  texel.y), 0.0, 1.0)).rgb;
+        vec3 e = texture(uSceneColor, clamp(uv + vec2( texel.x, 0.0), 0.0, 1.0)).rgb;
+        vec3 w = texture(uSceneColor, clamp(uv + vec2(-texel.x, 0.0), 0.0, 1.0)).rgb;
+        vec3 blur = (n + s + e + w) * 0.25;
+        float sharpAmt = useCine ? 0.42 : SPEC_SHARP_AMOUNT;
         col = max(col + (col - blur) * sharpAmt, vec3(0.0));
     }
 
-    // Bloom gaussiano separable precalculado en 1/4 res (1 sola lectura bilineal)
-    if (useBloom && qLevel >= 1.0) {
-        col += texture(uBloomColor, uv).rgb * 0.85;
+    // Suma del Bloom gaussiano HDR en espacio lineal ANTES de ACES Filmic
+    if (useBloom) {
+        col += texture(uBloomColor, uv).rgb * 0.48;
     }
+
+    // Tone mapping cinematográfico ACES Filmic (HDR -> [0..1] lineal)
+    col = acesFilm(col);
 
     // === FILTRO PREDETERMINADO "TERROR 3:33" (SIEMPRE ACTIVO — SPLIT-TONING FÍLMICO) ===
     mediump float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -82,7 +100,6 @@ void main() {
     mediump vec3 terrorTint = mix(shadowTint, highlightTint, smoothstep(0.10, 0.68, luma));
     col = mix(vec3(luma), col, 0.90) * terrorTint;
     col = clamp(col, 0.0, 1.0);
-    // Curva S suave para contraste cinematográfico sin aplastar negros
     col = mix(col, col * col * (3.0 - 2.0 * col), 0.24);
 
     // Viñeta nocturna con respiración tensa muy sutil
@@ -92,8 +109,8 @@ void main() {
     mediump float vig = 1.0 - smoothstep(0.46 - breath, 1.52, dot(vc, vc));
     col *= mix(0.28, 1.0, vig);
 
-    // Grano sutil de película oscura (solo en MEDIO..MAX)
-    if (qLevel >= 2.0) {
+    // Grano sutil de película oscura (eliminado por Specialization Constant en Patata/Bajos)
+    if (SPEC_USE_GRAIN) {
         mediump float baseGrain = (hash12(uv * pp.screenSize.zw + fract(t * 13.7)) - 0.5) * 0.018;
         col = max(col + baseGrain, vec3(0.0));
     }
@@ -129,7 +146,7 @@ void main() {
         col = mix(col, vec3(0.92, 0.06, 0.05), scare * (0.28 + 0.42 * edge));
     }
 
-    // Codificación sRGB exacta por tramos + dithering anti-banding en salida 8-bit
+    // Codificación sRGB + dithering anti-banding en salida 8-bit
     mediump vec3 lin = clamp(col, 0.0, 1.0);
     mediump vec3 srgb = pow(lin, vec3(0.454545));
     mediump float dither = (interleavedGradientNoise(gl_FragCoord.xy) - 0.5) * (1.0 / 255.0);

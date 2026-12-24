@@ -93,6 +93,22 @@ jobs:
           python3 tools/build_assets.py
           python3 -m unittest tools/test_assets.py
 
+      - name: Instalar astcenc y comprimir texturas a ASTC KTX1 (GPU móvil)
+        if: steps.check_tag.outputs.valid == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/astcenc"
+          curl -fsSL "https://github.com/ARM-software/astc-encoder/releases/download/5.2.0/astcenc-5.2.0-linux-x64.zip" -o "$RUNNER_TEMP/astcenc.zip"
+          unzip -q "$RUNNER_TEMP/astcenc.zip" -d "$RUNNER_TEMP/astcenc"
+          ASTC_BIN=$(find "$RUNNER_TEMP/astcenc" -type f \( -name "astcenc-sse4.1" -o -name "astcenc-avx2" -o -name "astcenc" \) | head -n 1)
+          if [ -z "$ASTC_BIN" ]; then
+            echo "::error::No se encontró binario astcenc tras descomprimir."
+            exit 1
+          fi
+          chmod +x "$ASTC_BIN"
+          sudo ln -sf "$ASTC_BIN" /usr/local/bin/astcenc
+          python3 tools/compress_textures.py --format astc --quality medium
+          ls -lh assets/textures_gpu | head -n 20
+
       - name: Instalar dependencias de sistema para audio Linux (alsa-sys)
         if: steps.check_tag.outputs.valid == 'true'
         run: |
@@ -167,6 +183,12 @@ jobs:
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$OUT_APK"
           if unzip -l "$OUT_APK" | grep -E 'assets/(textures/|models/.*\.(obj|mtl)$)'; then
             echo "::error::El APK aún incluye archivos excluidos (textures/ o .obj/.mtl)."
+            exit 1
+          fi
+          KTX_COUNT=$(unzip -l "$OUT_APK" | grep -c 'assets/textures_gpu/.*\.ktx$' || true)
+          echo "Texturas GPU comprimidas incluidas en APK: $KTX_COUNT"
+          if [ "$KTX_COUNT" -eq 0 ]; then
+            echo "::error::El APK release no contiene texturas comprimidas ASTC en assets/textures_gpu/."
             exit 1
           fi
           ls -lh "$OUT_APK"

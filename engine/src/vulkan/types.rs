@@ -1,10 +1,16 @@
 //! Estructuras compartidas del renderizador Vulkan 1.1 (uniformes std140,
-//! push constants <= 128 B, recursos GPU y modelos de escena cargados).
+//! push constants <= 128 B, recursos GPU con sub-asignación y modelos de escena cargados).
 
+#[cfg(target_os = "android")]
+use super::gpu_alloc::GpuAllocation;
 #[cfg(target_os = "android")]
 use crate::assets::LoadedModel;
 #[cfg(target_os = "android")]
+use crate::game::physics::Aabb;
+#[cfg(target_os = "android")]
 use ash::vk;
+#[cfg(target_os = "android")]
+use std::collections::HashMap;
 
 #[cfg(target_os = "android")]
 pub(crate) const FRAMES_IN_FLIGHT: usize = 2;
@@ -44,7 +50,7 @@ pub(crate) struct ObjectPush {
     pub(crate) pbr_flags: [f32; 4],
 }
 
-/// Push constants de bloom gaussiano separable en 1/4 res (32 bytes <= 128 B).
+/// Push constants de bloom gaussiano separable HDR en 1/4 res (32 bytes <= 128 B).
 #[cfg(target_os = "android")]
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -53,7 +59,7 @@ pub(crate) struct BloomPush {
     pub(crate) dir_and_mode: [f32; 4],
 }
 
-/// Push constants de post-procesado (48 bytes <= 128 B garantizados por Vulkan 1.1).
+/// Push constants de post-procesado + pre-rotación nativa (64 bytes <= 128 B garantizados por Vulkan 1.1).
 #[cfg(target_os = "android")]
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -61,15 +67,17 @@ pub(crate) struct PostPush {
     pub(crate) params0: [f32; 4],
     pub(crate) flags: [f32; 4],
     pub(crate) screen_size: [f32; 4],
+    pub(crate) pre_rot: [f32; 4],
 }
 
-/// Push constants 2D de interfaz (32 bytes <= 128 B garantizados por Vulkan 1.1).
+/// Push constants 2D de interfaz + pre-rotación nativa (48 bytes <= 128 B garantizados por Vulkan 1.1).
 #[cfg(target_os = "android")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct UiPush {
     pub(crate) rect: [f32; 4],
     pub(crate) tint: [f32; 4],
+    pub(crate) pre_rot: [f32; 4],
 }
 
 #[cfg(target_os = "android")]
@@ -83,7 +91,7 @@ pub(crate) struct UiVertex {
 #[cfg(target_os = "android")]
 pub(crate) struct GpuTexture {
     pub(crate) image: vk::Image,
-    pub(crate) memory: vk::DeviceMemory,
+    pub(crate) alloc: GpuAllocation,
     pub(crate) view: vk::ImageView,
     pub(crate) desc_set: vk::DescriptorSet,
     pub(crate) width: u32,
@@ -93,9 +101,9 @@ pub(crate) struct GpuTexture {
 #[cfg(target_os = "android")]
 pub(crate) struct GpuPrimitive {
     pub(crate) vertex_buffer: vk::Buffer,
-    pub(crate) vertex_memory: vk::DeviceMemory,
+    pub(crate) vertex_alloc: GpuAllocation,
     pub(crate) index_buffer: vk::Buffer,
-    pub(crate) index_memory: vk::DeviceMemory,
+    pub(crate) index_alloc: GpuAllocation,
     pub(crate) index_count: u32,
     /// Descriptor set PBR (set=1: binding 0=albedo, 1=normal, 2=metallic-roughness).
     pub(crate) material_set: vk::DescriptorSet,
@@ -105,6 +113,7 @@ pub(crate) struct GpuPrimitive {
     pub(crate) metallic: f32,
     pub(crate) roughness: f32,
     pub(crate) emissive_strength: f32,
+    pub(crate) bounds: Aabb,
 }
 
 #[cfg(target_os = "android")]
@@ -159,5 +168,6 @@ pub struct SceneModels {
     pub phone: Option<LoadedModel>,
     pub job_app: Option<LoadedModel>,
     pub city: Option<LoadedModel>,
+    /// Texturas GPU comprimidas (KTX1 ASTC/ETC2) indexadas por nombre base (ej. `asphalt_road`).
+    pub compressed_ktx: HashMap<String, Vec<u8>>,
 }
-

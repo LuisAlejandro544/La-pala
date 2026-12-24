@@ -6,8 +6,8 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 .
 ├── .github/
 │   └── workflows/
-│       ├── android-build.yml          # CI Debug en push/manual: firma compartida con Release cuando hay secrets
-│       └── android-release.yml        # CI Release (tags >= v1.0): APK firmado + notas de CHANGELOG.md adjuntado al Release
+│       ├── android-build.yml          # CI Debug en push/manual: ASTC KTX1 + Khronos Validation (arm64-v8a) + feature debug-validation + firma compartida
+│       └── android-release.yml        # CI Release (tags >= v1.0): ASTC KTX1, SIN capas/logs Debug, APK firmado + notas de CHANGELOG.md
 ├── android/
 │   ├── build.gradle.kts               # Plugin AGP 9.5.0 (Kotlin nativo integrado)
 │   ├── settings.gradle.kts            # Repositorios (google, mavenCentral, gradlePluginPortal) y módulo :app
@@ -15,12 +15,24 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   ├── gradle/wrapper/
 │   │   └── gradle-wrapper.properties  # Pin de Gradle 9.9.4
 │   └── app/
-│       ├── build.gradle.kts           # arm64-v8a, minSdk 29, excluye textures/.obj/.mtl, firma compartida debug/release
-│       └── src/main/
-│           ├── AndroidManifest.xml    # Exige Android 10+ (minSdk 29), Vulkan 1.1, sensorLandscape, ícono WebP y NativeActivity
-│           ├── res/                   # Adaptive Icon + mipmaps WebP sin pérdida (ic_launcher*.webp)
-│           └── java/com/golpedelapala/game/
-│               └── MainActivity.kt    # Host mínimo en Kotlin con corrutinas, fullscreen inmersivo y cutout shortEdges
+│       ├── build.gradle.kts           # arm64-v8a, minSdk 29, excluye textures/.obj/.mtl (conserva textures_gpu/), firma compartida debug/release
+│       └── src/
+│           ├── main/
+│           │   ├── AndroidManifest.xml # Exige Android 10+ (minSdk 29), Vulkan 1.1, sensorLandscape, ícono WebP y NativeActivity
+│           │   ├── res/               # Adaptive Icon, mipmaps WebP y file_paths.xml (solo updates/ en Release)
+│           │   └── java/com/golpedelapala/game/
+│           │       ├── MainActivity.kt # Host mínimo en Kotlin con corrutinas, barras inmersivas y hook DebugHooks
+│           │       └── AppUpdater.kt   # Comprobación y descarga de Releases desde GitHub (Apache-2.0 OkHttp)
+│           ├── debug/                  # Exclusivo APK Debug (no entra en Release)
+│           │   ├── AndroidManifest.xml # Registra DebugLogActivity
+│           │   ├── jniLibs/arm64-v8a/  # [Generado en CI] libVkLayer_khronos_validation.so (Apache-2.0)
+│           │   ├── res/xml/file_paths.xml # Habilita compartir debug_logs/ con FileProvider
+│           │   └── java/com/golpedelapala/game/
+│           │       ├── DebugHooks.kt   # Botón flotante "LOG" (PopupWindow) con contador E:/W: en Dispatchers.IO
+│           │       └── DebugLogActivity.kt # Pantalla de registros (filtros, interruptor Khronos, copiar, compartir .txt, limpiar)
+│           └── release/
+│               └── java/com/golpedelapala/game/
+│                   └── DebugHooks.kt   # Stub vacío (cero sobrecarga en Release)
 ├── assets/
 │   ├── scene_manifest.json            # [Generado por build_assets.py / limpiable con clean_assets.py] Coordenadas 3 niveles, interruptores, escaleras, city y AABBs
 │   ├── audio/                         # 32 WAV PCM reales (8 base + 24 pasos CC0 multi-superficie) + LICENSES.txt — NO se borra con clean_assets.py
@@ -57,6 +69,7 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   │   ├── asphalt_road.png / sidewalk_concrete.png / brick_wall.png
 │   │   ├── shop_shutter.png / shop_sign_open.png / shop_sign_closed.png / shelf_goods.png
 │   │   └── *_n.png / *_mr.png         # Mapas lineales de relieve y metallic-roughness glTF 2.0
+│   ├── textures_gpu/                  # [Generado en CI por compress_textures.py / limpiable] *.ktx (ASTC 6×6 SRGB / 4×4 UNORM) + manifest.json
 │   └── ui/
 │       ├── font_atlas.png / .txt      # Atlas tipográfico anti-aliased multi-peso (1024×512, 4 pesos, 468 glifos)
 │       ├── FONT_LICENSE.txt           # Licencia permisiva Bitstream Vera / DejaVu (DejaVu Sans Bold / Book)
@@ -81,17 +94,22 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │           ├── es_dialogues.txt
 │           └── es_controls.txt
 ├── engine/
-│   ├── Cargo.toml                     # Rust 1.100.1 (edición 2024), crates MIT/Apache-2.0 únicamente
+│   ├── Cargo.toml                     # Rust 1.100.1 (edición 2024), crates MIT/Apache-2.0, feature opcional debug-validation
 │   ├── build.rs                       # Compila GLSL 450 → SPIR-V Vulkan 1.1 con glslc
 │   ├── shaders/
 │   │   ├── shadow.vert                # Shadow Map solo-profundidad para la linterna (Vulkan 1.1)
-│   │   ├── mesh.vert / mesh.frag      # PBR Cook-Torrance GGX, normal mapping, MR, AO (COLOR_0), PCF 3×3 y ACES Filmic
-│   │   ├── bloom.frag                 # Blur gaussiano separable en 2 pasadas (1/4 resolución)
-│   │   ├── post.vert / post.frag      # Split-toning Terror 3:33, nitidez adaptativa, dithering anti-banding + extras
-│   │   └── ui.vert / ui.frag          # Pipeline 2D con alfa premultiplicado
+│   │   ├── mesh.vert / mesh.frag      # HDR lineal PBR Cook-Torrance GGX, Hardware PCF, 7 Specialization Constants
+│   │   ├── bloom.frag                 # Extracción HDR soft-knee + blur gaussiano separable en 2 pasadas (1/4 res)
+│   │   ├── post.vert                  # Fullscreen triangle para bloom (BloomPush 32 B)
+│   │   ├── post_swap.vert             # Fullscreen triangle con pre-rotación nativa hacia swapchain (PostPush 64 B)
+│   │   ├── post.frag                  # 4 Specialization Constants, ACES Filmic post-bloom, Terror 3:33 y dithering
+│   │   └── ui.vert / ui.frag          # Pipeline 2D con alfa premultiplicado y pre-rotación nativa (UiPush 48 B)
 │   └── src/
-│       ├── lib.rs                     # Entrada android_main, carga GLB/WAV, poll sin bloqueo y bucle Vulkan 1.1
-│       ├── assets/mod.rs              # Carga glTF 2.0 (.glb) y deserializa manifiesto extendido
+│       ├── lib.rs                     # Entrada android_main, debug_log::init, carga GLB/KTX1/WAV y bucle Vulkan 1.1
+│       ├── debug_log.rs               # Buffer circular + deduplicación + archivo debug_logs.txt (solo feature debug-validation)
+│       ├── assets/
+│       │   ├── mod.rs                 # Carga glTF 2.0 (.glb), nombres de imagen, AABB local y manifiesto extendido
+│       │   └── ktx.rs                 # Parser KTX1 sin dependencias (ASTC 4×4/6×6 y ETC2, UNORM/SRGB) + tests
 │       ├── game/
 │       │   ├── mod.rs                 # Orquestador GameState, linterna, volumen, colisiones mundo/ciudad y reset
 │       │   ├── state.rs               # Máquina de estados pura (incl. WindowTripCinematic, NightmareJumpscare, DreamCityRoam, AtticHatch, CityPoi) + tests
@@ -108,13 +126,15 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │       │   └── text_table.rs          # Parser clave=valor para archivos .txt
 │       └── vulkan/
 │           ├── mod.rs                 # Fachada VulkanEngine y re-exports
-│           ├── device.rs              # Instancia, swapchain (IDENTITY + FIFO preferente), profundidad y render pass
-│           ├── types.rs               # Uniformes std140, push constants <= 128 B, SceneModels y recursos GPU
-│           ├── gpu_resources.rs       # Creación/subida de buffers, texturas, offscreen/bloom targets y modelos GLB
-│           ├── pipelines.rs           # Layouts y pipelines Vulkan 1.1 (mesh CCW, bloom, post, UI)
-│           ├── scene_pass.rs          # Cámaras con roll 3D (correr, abrir ventana, caída y jumpscare) y luces
+│           ├── debug_validation.rs    # Khronos VK_LAYER_KHRONOS_validation + VK_EXT_debug_utils (solo debug-validation)
+│           ├── device.rs              # Instancia, HDR/PCF/aniso/ASTC, pre-rotación nativa (current_transform), FIFO y Drop ordenado
+│           ├── gpu_alloc.rs           # Sub-asignador GpuMemoryPool (slabs 16 MB + free-list + coalescencia)
+│           ├── types.rs               # Uniformes std140, push constants <= 128 B, SceneModels (+ compressed_ktx) y recursos GPU
+│           ├── gpu_resources.rs       # Buffers/texturas en pool, carga KTX1 con respaldo PNG, HDR/bloom/shadow targets
+│           ├── pipelines.rs           # 5 pipelines mesh/post especializados (Specialization Constants) + VkPipelineCache
+│           ├── scene_pass.rs          # Cámaras con roll 3D, luces y frustum culling AABB (is_aabb_visible)
 │           ├── ui_text.rs             # Jerarquía FontRole, estilos 9-slice de toggles y textos dinámicos
-│           ├── renderer.rs            # Grabación Shadow+PBR+Bloom2P+Post+UI (malla 9-slice 3×3 + sombras + anims), LRU texto
+│           ├── renderer.rs            # Grabación Shadow+HDR+Bloom2P+Post+UI, destrucción diferida y persistencia de pipeline cache
 │           └── font.rs                # Atlas tipográfico anti-aliased multi-peso (title/button/normal/small) + respaldo 5×7
 ├── tools/
 │   ├── mesh_lib.py                    # Geometría procedural + exportadores OBJ/MTL y glTF 2.0 (.glb con COLOR_0/normal/MR)
@@ -132,10 +152,11 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   ├── build_house.py                 # Casa de 3 niveles (incl. ático), escaleras, patio y manifiesto extendido
 │   ├── build_city.py                  # Ciudad extensa (calles, tiendas abiertas/cerradas, estantes, casas vecinas y parque)
 │   ├── build_assets.py                # Orquesta modelos (.glb/.obj/.mtl), mapas PBR, baking de AO y scene_manifest.json
-│   ├── clean_assets.py                # Elimina assets/models/, assets/textures/ y scene_manifest.json (preserva audio/ y ui/)
+│   ├── compress_textures.py           # Comprime texturas a KTX1 ASTC/ETC2 con mipmaps (envuelve astcenc / toktx)
+│   ├── clean_assets.py                # Elimina assets/models/, textures/, textures_gpu/ y scene_manifest.json (preserva audio/ y ui/)
 │   ├── rasterizer.c                   # Rasterizador C11 con Z-buffer para capturas locales
 │   ├── render_preview.py              # Genera láminas PNG de inspección en renders/ (incl. attic_city_sheet.png)
-│   └── test_assets.py                 # Suite unittest (7 pruebas: GLB+PBR+AO, city, ático, WAV, marcas, SVG 9-slice, Lua/anim, fuente multi-peso y Android)
+│   └── test_assets.py                 # Suite unittest (9 pruebas: GLB+PBR+AO, KTX1, shaders Vulkan 1.1, Debug Khronos, WAV, marcas, SVG, Lua, fuente)
 ├── renders/                           # Hojas visuales generadas por consola (spade_sheet, boxes_sheet, house_*, attic_city_sheet)
 ├── store_assets/                      # Ícono WebP sin pérdida actual y logo limpio 512/1024 px para tiendas (fuera del APK)
 ├── src/                               # Solo Hello World web para mantener activo el entorno de previsualización

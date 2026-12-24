@@ -2,13 +2,19 @@
 //! samplers, render passes offscreen/bloom, descriptores y liberación segura.
 
 #[cfg(target_os = "android")]
+use super::gpu_alloc::{GpuAllocation, GpuMemoryPool};
+#[cfg(target_os = "android")]
 use super::types::{BloomTarget, GpuModel, GpuPrimitive, GpuTexture, OffscreenTarget, ShadowTarget};
+#[cfg(target_os = "android")]
+use crate::assets::ktx::{KtxTexture, parse_ktx1};
 #[cfg(target_os = "android")]
 use crate::assets::{DecodedImage, LoadedModel};
 #[cfg(target_os = "android")]
 use crate::vulkan::device::VulkanContext;
 #[cfg(target_os = "android")]
 use ash::vk;
+#[cfg(target_os = "android")]
+use std::collections::HashMap;
 
 #[cfg(target_os = "android")]
 pub(crate) fn calc_offscreen_extent(swap_extent: vk::Extent2D, scale: f32) -> vk::Extent2D {
@@ -33,13 +39,14 @@ pub(crate) fn as_bytes<T>(slice: &[T]) -> &[u8] {
     unsafe { std::slice::from_raw_parts(slice.as_ptr() as *const u8, std::mem::size_of_val(slice)) }
 }
 
-#[cfg(target_os = "android")]
-
+/// Crea un sampler lineal con filtrado anisotrópico opcional (usar `0.0` para 2D/UI/post/bloom).
 #[cfg(target_os = "android")]
 pub(crate) fn create_sampler(
     dev: &ash::Device,
     address_mode: vk::SamplerAddressMode,
+    max_anisotropy: f32,
 ) -> Result<vk::Sampler, String> {
+    let enable_aniso = max_anisotropy >= 1.0;
     let info = vk::SamplerCreateInfo::default()
         .mag_filter(vk::Filter::LINEAR)
         .min_filter(vk::Filter::LINEAR)
@@ -47,23 +54,34 @@ pub(crate) fn create_sampler(
         .address_mode_u(address_mode)
         .address_mode_v(address_mode)
         .address_mode_w(address_mode)
+        .anisotropy_enable(enable_aniso)
+        .max_anisotropy(if enable_aniso { max_anisotropy } else { 1.0 })
         .min_lod(0.0)
         .max_lod(vk::LOD_CLAMP_NONE);
     unsafe { dev.create_sampler(&info, None) }
         .map_err(|e| format!("Error creando VkSampler: {e}"))
 }
 
-/// Sampler para el Shadow Map de la linterna (compatible 100% con Vulkan 1.1 sin compare hardware).
+/// Sampler Hardware PCF para `sampler2DShadow` (comparación `LESS_OR_EQUAL` y filtro bilineal si el driver lo soporta).
 #[cfg(target_os = "android")]
-pub(crate) fn create_shadow_sampler(dev: &ash::Device) -> Result<vk::Sampler, String> {
+pub(crate) fn create_shadow_sampler(
+    dev: &ash::Device,
+    linear_filter: bool,
+) -> Result<vk::Sampler, String> {
+    let filter = if linear_filter {
+        vk::Filter::LINEAR
+    } else {
+        vk::Filter::NEAREST
+    };
     let info = vk::SamplerCreateInfo::default()
-        .mag_filter(vk::Filter::NEAREST)
-        .min_filter(vk::Filter::NEAREST)
+        .mag_filter(filter)
+        .min_filter(filter)
         .mipmap_mode(vk::SamplerMipmapMode::NEAREST)
         .address_mode_u(vk::SamplerAddressMode::CLAMP_TO_EDGE)
         .address_mode_v(vk::SamplerAddressMode::CLAMP_TO_EDGE)
         .address_mode_w(vk::SamplerAddressMode::CLAMP_TO_EDGE)
-        .compare_enable(false)
+        .compare_enable(true)
+        .compare_op(vk::CompareOp::LESS_OR_EQUAL)
         .min_lod(0.0)
         .max_lod(0.0);
     unsafe { dev.create_sampler(&info, None) }
@@ -221,10 +239,11 @@ pub(crate) unsafe fn destroy_shadow_target(dev: &ash::Device, t: &ShadowTarget) 
 #[cfg(target_os = "android")]
 pub(crate) fn create_offscreen_render_pass(
     dev: &ash::Device,
+    color_format: vk::Format,
     depth_format: vk::Format,
 ) -> Result<vk::RenderPass, String> {
     let color_att = vk::AttachmentDescription::default()
-        .format(vk::Format::R8G8B8A8_UNORM)
+        .format(color_format)
         .samples(vk::SampleCountFlags::TYPE_1)
         .load_op(vk::AttachmentLoadOp::CLEAR)
         .store_op(vk::AttachmentStoreOp::STORE)
@@ -292,12 +311,13 @@ pub(crate) fn create_offscreen_render_pass(
 pub(crate) fn create_offscreen_target(
     ctx: &VulkanContext,
     render_pass: vk::RenderPass,
+    color_format: vk::Format,
     extent: vk::Extent2D,
 ) -> Result<OffscreenTarget, String> {
     let dev = &ctx.device;
     let color_info = vk::ImageCreateInfo::default()
         .image_type(vk::ImageType::TYPE_2D)
-        .format(vk::Format::R8G8B8A8_UNORM)
+        .format(color_format)
         .extent(vk::Extent3D {
             width: extent.width.max(1),
             height: extent.height.max(1),
@@ -327,7 +347,7 @@ pub(crate) fn create_offscreen_target(
         .map_err(|e| format!("Error enlazando offscreen color: {e}"))?;
     let color_view = ctx.create_image_view(
         color_image,
-        vk::Format::R8G8B8A8_UNORM,
+        color_format,
         vk::ImageAspectFlags::COLOR,
     )?;
 
@@ -394,9 +414,12 @@ pub(crate) unsafe fn destroy_offscreen_target(dev: &ash::Device, t: &OffscreenTa
 }
 
 #[cfg(target_os = "android")]
-pub(crate) fn create_bloom_render_pass(dev: &ash::Device) -> Result<vk::RenderPass, String> {
+pub(crate) fn create_bloom_render_pass(
+    dev: &ash::Device,
+    color_format: vk::Format,
+) -> Result<vk::RenderPass, String> {
     let color_att = vk::AttachmentDescription::default()
-        .format(vk::Format::R8G8B8A8_UNORM)
+        .format(color_format)
         .samples(vk::SampleCountFlags::TYPE_1)
         .load_op(vk::AttachmentLoadOp::DONT_CARE)
         .store_op(vk::AttachmentStoreOp::STORE)
@@ -439,12 +462,13 @@ pub(crate) fn create_bloom_render_pass(dev: &ash::Device) -> Result<vk::RenderPa
 pub(crate) fn create_bloom_target(
     ctx: &VulkanContext,
     render_pass: vk::RenderPass,
+    color_format: vk::Format,
     extent: vk::Extent2D,
 ) -> Result<BloomTarget, String> {
     let dev = &ctx.device;
     let color_info = vk::ImageCreateInfo::default()
         .image_type(vk::ImageType::TYPE_2D)
-        .format(vk::Format::R8G8B8A8_UNORM)
+        .format(color_format)
         .extent(vk::Extent3D {
             width: extent.width.max(1),
             height: extent.height.max(1),
@@ -474,7 +498,7 @@ pub(crate) fn create_bloom_target(
         .map_err(|e| format!("Error enlazando bloom color: {e}"))?;
     let color_view = ctx.create_image_view(
         color_image,
-        vk::Format::R8G8B8A8_UNORM,
+        color_format,
         vk::ImageAspectFlags::COLOR,
     )?;
     let fb_info = vk::FramebufferCreateInfo::default()
@@ -597,13 +621,18 @@ pub(crate) fn update_material_descriptor(
 }
 
 #[cfg(target_os = "android")]
+fn align_up_usize(value: usize, align: usize) -> usize {
+    let a = align.max(1);
+    ((value + a - 1) / a) * a
+}
 
 #[cfg(target_os = "android")]
 pub(crate) fn upload_buffer_data(
     ctx: &VulkanContext,
+    mem_pool: &mut GpuMemoryPool,
     data: &[u8],
     usage: vk::BufferUsageFlags,
-) -> Result<(vk::Buffer, vk::DeviceMemory), String> {
+) -> Result<(vk::Buffer, GpuAllocation), String> {
     let size = data.len().max(4) as vk::DeviceSize;
     let (staging, staging_mem) = ctx.create_buffer(
         size,
@@ -618,11 +647,18 @@ pub(crate) fn upload_buffer_data(
         std::ptr::copy_nonoverlapping(data.as_ptr(), ptr as *mut u8, data.len());
         ctx.device.unmap_memory(staging_mem);
     }
-    let (buffer, memory) = ctx.create_buffer(
-        size,
-        usage | vk::BufferUsageFlags::TRANSFER_DST,
-        vk::MemoryPropertyFlags::DEVICE_LOCAL,
-    )?;
+    let buf_info = vk::BufferCreateInfo::default()
+        .size(size)
+        .usage(usage | vk::BufferUsageFlags::TRANSFER_DST)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE);
+    let buffer = unsafe { ctx.device.create_buffer(&buf_info, None) }
+        .map_err(|e| format!("Error creando VkBuffer destino: {e}"))?;
+    let reqs = unsafe { ctx.device.get_buffer_memory_requirements(buffer) };
+    let mem_idx = ctx.find_memory_type(reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+    let alloc = mem_pool.allocate(&ctx.device, mem_idx, reqs)?;
+    unsafe { ctx.device.bind_buffer_memory(buffer, alloc.memory, alloc.offset) }
+        .map_err(|e| format!("Error enlazando memoria de buffer en pool: {e}"))?;
+
     let cb = ctx.begin_single_time_commands()?;
     let copy = vk::BufferCopy {
         src_offset: 0,
@@ -637,157 +673,32 @@ pub(crate) fn upload_buffer_data(
         ctx.device.destroy_buffer(staging, None);
         ctx.device.free_memory(staging_mem, None);
     }
-    Ok((buffer, memory))
+    Ok((buffer, alloc))
 }
 
 #[cfg(target_os = "android")]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn upload_texture_with_set(
     ctx: &VulkanContext,
+    mem_pool: &mut GpuMemoryPool,
     desc_set: vk::DescriptorSet,
     sampler: vk::Sampler,
     img: &DecodedImage,
     format: vk::Format,
     generate_mips: bool,
 ) -> Result<GpuTexture, String> {
-    let width = img.width.max(1);
-    let height = img.height.max(1);
-    let size = img.pixels.len().max(4) as vk::DeviceSize;
-    let can_mip = generate_mips && (width > 1 || height > 1) && ctx.supports_linear_blit(format);
-    let mip_levels = if can_mip {
-        (width.max(height) as f32).log2().floor() as u32 + 1
-    } else {
-        1
-    };
-
-    let (staging, staging_mem) = ctx.create_buffer(
-        size,
-        vk::BufferUsageFlags::TRANSFER_SRC,
-        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
-    )?;
-    unsafe {
-        let ptr = ctx
-            .device
-            .map_memory(staging_mem, 0, size, vk::MemoryMapFlags::empty())
-            .map_err(|e| format!("Error mapeando textura staging: {e}"))?;
-        std::ptr::copy_nonoverlapping(img.pixels.as_ptr(), ptr as *mut u8, img.pixels.len());
-        ctx.device.unmap_memory(staging_mem);
-    }
-
-    let mut usage = vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED;
-    if can_mip {
-        usage |= vk::ImageUsageFlags::TRANSFER_SRC;
-    }
-    let img_info = vk::ImageCreateInfo::default()
-        .image_type(vk::ImageType::TYPE_2D)
-        .extent(vk::Extent3D {
-            width,
-            height,
-            depth: 1,
-        })
-        .mip_levels(mip_levels)
-        .array_layers(1)
-        .format(format)
-        .tiling(vk::ImageTiling::OPTIMAL)
-        .initial_layout(vk::ImageLayout::UNDEFINED)
-        .usage(usage)
-        .sharing_mode(vk::SharingMode::EXCLUSIVE)
-        .samples(vk::SampleCountFlags::TYPE_1);
-    let image = unsafe { ctx.device.create_image(&img_info, None) }
-        .map_err(|e| format!("Error creando VkImage de textura: {e}"))?;
-    let reqs = unsafe { ctx.device.get_image_memory_requirements(image) };
-    let mem_idx = ctx.find_memory_type(reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
-    let alloc = vk::MemoryAllocateInfo::default()
-        .allocation_size(reqs.size)
-        .memory_type_index(mem_idx);
-    let memory = unsafe { ctx.device.allocate_memory(&alloc, None) }
-        .map_err(|e| format!("Error reservando memoria de textura: {e}"))?;
-    unsafe { ctx.device.bind_image_memory(image, memory, 0) }
-        .map_err(|e| format!("Error enlazando memoria de textura: {e}"))?;
-
-    let cb = ctx.begin_single_time_commands()?;
-    transition_image_layout_mips(
-        &ctx.device,
-        cb,
-        image,
-        vk::ImageLayout::UNDEFINED,
-        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-        0,
-        mip_levels,
-    );
-    let region = vk::BufferImageCopy {
-        buffer_offset: 0,
-        buffer_row_length: 0,
-        buffer_image_height: 0,
-        image_subresource: vk::ImageSubresourceLayers {
-            aspect_mask: vk::ImageAspectFlags::COLOR,
-            mip_level: 0,
-            base_array_layer: 0,
-            layer_count: 1,
-        },
-        image_offset: vk::Offset3D { x: 0, y: 0, z: 0 },
-        image_extent: vk::Extent3D {
-            width,
-            height,
-            depth: 1,
-        },
-    };
-    unsafe {
-        ctx.device.cmd_copy_buffer_to_image(
-            cb,
-            staging,
-            image,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            &[region],
-        );
-    }
-    if mip_levels > 1 {
-        generate_mipmaps(&ctx.device, cb, image, width as i32, height as i32, mip_levels);
-    } else {
-        transition_image_layout_mips(
-            &ctx.device,
-            cb,
-            image,
-            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-            vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
-            0,
-            1,
-        );
-    }
-    ctx.end_single_time_commands(cb)?;
-    unsafe {
-        ctx.device.destroy_buffer(staging, None);
-        ctx.device.free_memory(staging_mem, None);
-    }
-
-    let view_info = vk::ImageViewCreateInfo::default()
-        .image(image)
-        .view_type(vk::ImageViewType::TYPE_2D)
-        .format(format)
-        .subresource_range(vk::ImageSubresourceRange {
-            aspect_mask: vk::ImageAspectFlags::COLOR,
-            base_mip_level: 0,
-            level_count: mip_levels,
-            base_array_layer: 0,
-            layer_count: 1,
-        });
-    let view = unsafe { ctx.device.create_image_view(&view_info, None) }
-        .map_err(|e| format!("Error creando VkImageView de textura: {e}"))?;
-    update_texture_descriptor(&ctx.device, desc_set, sampler, view);
-
-    Ok(GpuTexture {
-        image,
-        memory,
-        view,
-        desc_set,
-        width,
-        height,
-    })
+    let mut tex = upload_texture_raw(ctx, mem_pool, img, format, generate_mips)?;
+    update_texture_descriptor(&ctx.device, desc_set, sampler, tex.view);
+    tex.desc_set = desc_set;
+    Ok(tex)
 }
 
 #[cfg(target_os = "android")]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn upload_texture(
     ctx: &VulkanContext,
-    pool: vk::DescriptorPool,
+    mem_pool: &mut GpuMemoryPool,
+    desc_pool: vk::DescriptorPool,
     layout: vk::DescriptorSetLayout,
     sampler: vk::Sampler,
     img: &DecodedImage,
@@ -797,18 +708,19 @@ pub(crate) fn upload_texture(
     let desc_set = unsafe {
         ctx.device.allocate_descriptor_sets(
             &vk::DescriptorSetAllocateInfo::default()
-                .descriptor_pool(pool)
+                .descriptor_pool(desc_pool)
                 .set_layouts(std::slice::from_ref(&layout)),
         )
     }
     .map_err(|e| format!("Error asignando descriptor de textura: {e}"))?[0];
-    upload_texture_with_set(ctx, desc_set, sampler, img, format, generate_mips)
+    upload_texture_with_set(ctx, mem_pool, desc_set, sampler, img, format, generate_mips)
 }
 
-/// Sube una textura GPU sin asignar descriptor set individual (ideal para atlas PBR compartidos).
+/// Sube una textura RGBA8 sin asignar descriptor set individual (sub-asignada desde `GpuMemoryPool`).
 #[cfg(target_os = "android")]
 pub(crate) fn upload_texture_raw(
     ctx: &VulkanContext,
+    mem_pool: &mut GpuMemoryPool,
     img: &DecodedImage,
     format: vk::Format,
     generate_mips: bool,
@@ -860,12 +772,8 @@ pub(crate) fn upload_texture_raw(
         .map_err(|e| format!("Error creando VkImage de textura: {e}"))?;
     let reqs = unsafe { ctx.device.get_image_memory_requirements(image) };
     let mem_idx = ctx.find_memory_type(reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
-    let alloc = vk::MemoryAllocateInfo::default()
-        .allocation_size(reqs.size)
-        .memory_type_index(mem_idx);
-    let memory = unsafe { ctx.device.allocate_memory(&alloc, None) }
-        .map_err(|e| format!("Error reservando memoria de textura: {e}"))?;
-    unsafe { ctx.device.bind_image_memory(image, memory, 0) }
+    let alloc = mem_pool.allocate(&ctx.device, mem_idx, reqs)?;
+    unsafe { ctx.device.bind_image_memory(image, alloc.memory, alloc.offset) }
         .map_err(|e| format!("Error enlazando memoria de textura: {e}"))?;
 
     let cb = ctx.begin_single_time_commands()?;
@@ -939,7 +847,7 @@ pub(crate) fn upload_texture_raw(
 
     Ok(GpuTexture {
         image,
-        memory,
+        alloc,
         view,
         desc_set: vk::DescriptorSet::null(),
         width,
@@ -947,47 +855,236 @@ pub(crate) fn upload_texture_raw(
     })
 }
 
+/// Sube una textura comprimida GPU (KTX1 ASTC/ETC2) con todos sus mipmaps pre-horneados
+/// en un único buffer de staging sin pasar por `vkCmdBlitImage`.
+#[cfg(target_os = "android")]
+pub(crate) fn upload_compressed_ktx_raw(
+    ctx: &VulkanContext,
+    mem_pool: &mut GpuMemoryPool,
+    ktx: &KtxTexture,
+) -> Result<GpuTexture, String> {
+    if ktx.mips.is_empty() {
+        return Err("Textura KTX1 sin niveles mip".to_string());
+    }
+    let mip_levels = ktx.mips.len() as u32;
+    let mut regions = Vec::with_capacity(ktx.mips.len());
+    let mut total_size = 0usize;
+    for (level, mip) in ktx.mips.iter().enumerate() {
+        // Vulkan 1.1 exige bufferOffset alineado al tamaño de bloque comprimido (16 B para ASTC/ETC2 RGBA8).
+        total_size = align_up_usize(total_size, 16);
+        regions.push(vk::BufferImageCopy {
+            buffer_offset: total_size as vk::DeviceSize,
+            buffer_row_length: 0,
+            buffer_image_height: 0,
+            image_subresource: vk::ImageSubresourceLayers {
+                aspect_mask: vk::ImageAspectFlags::COLOR,
+                mip_level: level as u32,
+                base_array_layer: 0,
+                layer_count: 1,
+            },
+            image_offset: vk::Offset3D { x: 0, y: 0, z: 0 },
+            image_extent: vk::Extent3D {
+                width: mip.width.max(1),
+                height: mip.height.max(1),
+                depth: 1,
+            },
+        });
+        total_size += mip.data.len();
+    }
+
+    let staging_size = total_size.max(16) as vk::DeviceSize;
+    let (staging, staging_mem) = ctx.create_buffer(
+        staging_size,
+        vk::BufferUsageFlags::TRANSFER_SRC,
+        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT,
+    )?;
+    unsafe {
+        let ptr = ctx
+            .device
+            .map_memory(staging_mem, 0, staging_size, vk::MemoryMapFlags::empty())
+            .map_err(|e| format!("Error mapeando staging KTX1: {e}"))? as *mut u8;
+        for (mip, reg) in ktx.mips.iter().zip(regions.iter()) {
+            std::ptr::copy_nonoverlapping(
+                mip.data.as_ptr(),
+                ptr.add(reg.buffer_offset as usize),
+                mip.data.len(),
+            );
+        }
+        ctx.device.unmap_memory(staging_mem);
+    }
+
+    let img_info = vk::ImageCreateInfo::default()
+        .image_type(vk::ImageType::TYPE_2D)
+        .extent(vk::Extent3D {
+            width: ktx.width.max(1),
+            height: ktx.height.max(1),
+            depth: 1,
+        })
+        .mip_levels(mip_levels)
+        .array_layers(1)
+        .format(ktx.vk_format)
+        .tiling(vk::ImageTiling::OPTIMAL)
+        .initial_layout(vk::ImageLayout::UNDEFINED)
+        .usage(vk::ImageUsageFlags::TRANSFER_DST | vk::ImageUsageFlags::SAMPLED)
+        .sharing_mode(vk::SharingMode::EXCLUSIVE)
+        .samples(vk::SampleCountFlags::TYPE_1);
+    let image = unsafe { ctx.device.create_image(&img_info, None) }
+        .map_err(|e| format!("Error creando VkImage comprimida ({:?}): {e}", ktx.vk_format))?;
+    let reqs = unsafe { ctx.device.get_image_memory_requirements(image) };
+    let mem_idx = ctx.find_memory_type(reqs.memory_type_bits, vk::MemoryPropertyFlags::DEVICE_LOCAL)?;
+    let alloc = mem_pool.allocate(&ctx.device, mem_idx, reqs)?;
+    unsafe { ctx.device.bind_image_memory(image, alloc.memory, alloc.offset) }
+        .map_err(|e| format!("Error enlazando memoria KTX1: {e}"))?;
+
+    let cb = ctx.begin_single_time_commands()?;
+    transition_image_layout_mips(
+        &ctx.device,
+        cb,
+        image,
+        vk::ImageLayout::UNDEFINED,
+        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+        0,
+        mip_levels,
+    );
+    unsafe {
+        ctx.device.cmd_copy_buffer_to_image(
+            cb,
+            staging,
+            image,
+            vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+            &regions,
+        );
+    }
+    transition_image_layout_mips(
+        &ctx.device,
+        cb,
+        image,
+        vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+        vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL,
+        0,
+        mip_levels,
+    );
+    ctx.end_single_time_commands(cb)?;
+    unsafe {
+        ctx.device.destroy_buffer(staging, None);
+        ctx.device.free_memory(staging_mem, None);
+    }
+
+    let view_info = vk::ImageViewCreateInfo::default()
+        .image(image)
+        .view_type(vk::ImageViewType::TYPE_2D)
+        .format(ktx.vk_format)
+        .subresource_range(vk::ImageSubresourceRange {
+            aspect_mask: vk::ImageAspectFlags::COLOR,
+            base_mip_level: 0,
+            level_count: mip_levels,
+            base_array_layer: 0,
+            layer_count: 1,
+        });
+    let view = unsafe { ctx.device.create_image_view(&view_info, None) }
+        .map_err(|e| format!("Error creando VkImageView KTX1: {e}"))?;
+
+    Ok(GpuTexture {
+        image,
+        alloc,
+        view,
+        desc_set: vk::DescriptorSet::null(),
+        width: ktx.width,
+        height: ktx.height,
+    })
+}
+
+#[cfg(target_os = "android")]
+fn try_upload_compressed(
+    ctx: &VulkanContext,
+    mem_pool: &mut GpuMemoryPool,
+    stem: &str,
+    compressed_ktx: &HashMap<String, Vec<u8>>,
+) -> Option<GpuTexture> {
+    if stem.is_empty() {
+        return None;
+    }
+    let bytes = compressed_ktx.get(stem)?;
+    let ktx = match parse_ktx1(bytes) {
+        Ok(k) => k,
+        Err(e) => {
+            log::warn!("KTX1 inválido para '{stem}', usando PNG embebido: {e}");
+            return None;
+        }
+    };
+    let supported = (ktx.is_astc && ctx.supports_astc) || (ktx.is_etc2 && ctx.supports_etc2);
+    if !supported {
+        return None;
+    }
+    let props = unsafe {
+        ctx.instance
+            .get_physical_device_format_properties(ctx.physical_device, ktx.vk_format)
+    };
+    if !props
+        .optimal_tiling_features
+        .contains(vk::FormatFeatureFlags::SAMPLED_IMAGE)
+    {
+        return None;
+    }
+    match upload_compressed_ktx_raw(ctx, mem_pool, &ktx) {
+        Ok(tex) => Some(tex),
+        Err(e) => {
+            log::warn!("Fallo subiendo KTX1 '{stem}', usando PNG embebido: {e}");
+            None
+        }
+    }
+}
+
 #[cfg(target_os = "android")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn upload_model(
     ctx: &VulkanContext,
-    pool: vk::DescriptorPool,
+    mem_pool: &mut GpuMemoryPool,
+    desc_pool: vk::DescriptorPool,
     material_layout: vk::DescriptorSetLayout,
     sampler: vk::Sampler,
     white_view: vk::ImageView,
     flat_normal_view: vk::ImageView,
     model: &LoadedModel,
+    compressed_ktx: &HashMap<String, Vec<u8>>,
 ) -> Result<GpuModel, String> {
     let mut textures = Vec::with_capacity(model.images.len());
     for (idx, img) in model.images.iter().enumerate() {
-        // Albedo en SRGB hardware; normal y metallic-roughness estrictamente en UNORM lineal.
+        let stem = model.image_names.get(idx).map(|s| s.as_str()).unwrap_or("");
+        if let Some(ktx_tex) = try_upload_compressed(ctx, mem_pool, stem, compressed_ktx) {
+            textures.push(ktx_tex);
+            continue;
+        }
+        // Respaldo transparente a PNG embebido: albedo SRGB; normal y MR estrictamente UNORM lineal.
         let is_linear = model.is_linear_image.get(idx).copied().unwrap_or(false);
         let fmt = if is_linear {
             vk::Format::R8G8B8A8_UNORM
         } else {
             vk::Format::R8G8B8A8_SRGB
         };
-        textures.push(upload_texture_raw(ctx, img, fmt, true)?);
+        textures.push(upload_texture_raw(ctx, mem_pool, img, fmt, true)?);
     }
     let mut primitives = Vec::with_capacity(model.primitives.len());
     for p in &model.primitives {
         if p.vertices.is_empty() || p.indices.is_empty() {
             continue;
         }
-        let (vb, vbm) = upload_buffer_data(
+        let (vb, vba) = upload_buffer_data(
             ctx,
+            mem_pool,
             as_bytes(&p.vertices),
             vk::BufferUsageFlags::VERTEX_BUFFER,
         )?;
-        let (ib, ibm) = upload_buffer_data(
+        let (ib, iba) = upload_buffer_data(
             ctx,
+            mem_pool,
             as_bytes(&p.indices),
             vk::BufferUsageFlags::INDEX_BUFFER,
         )?;
         let material_set = unsafe {
             ctx.device.allocate_descriptor_sets(
                 &vk::DescriptorSetAllocateInfo::default()
-                    .descriptor_pool(pool)
+                    .descriptor_pool(desc_pool)
                     .set_layouts(std::slice::from_ref(&material_layout)),
             )
         }
@@ -1020,9 +1117,9 @@ pub(crate) fn upload_model(
 
         primitives.push(GpuPrimitive {
             vertex_buffer: vb,
-            vertex_memory: vbm,
+            vertex_alloc: vba,
             index_buffer: ib,
-            index_memory: ibm,
+            index_alloc: iba,
             index_count: p.indices.len() as u32,
             material_set,
             has_normal: p.normal_image.and_then(|i| textures.get(i)).is_some(),
@@ -1031,6 +1128,7 @@ pub(crate) fn upload_model(
             metallic: p.metallic,
             roughness: p.roughness,
             emissive_strength: p.emissive_strength,
+            bounds: p.bounds,
         });
     }
     Ok(GpuModel {
@@ -1215,10 +1313,14 @@ pub(crate) fn generate_mipmaps(
 }
 
 #[cfg(target_os = "android")]
-pub(crate) unsafe fn destroy_texture(dev: &ash::Device, tex: &GpuTexture) {
+pub(crate) unsafe fn destroy_texture(
+    dev: &ash::Device,
+    mem_pool: &mut GpuMemoryPool,
+    tex: &GpuTexture,
+) {
     unsafe {
         dev.destroy_image_view(tex.view, None);
         dev.destroy_image(tex.image, None);
-        dev.free_memory(tex.memory, None);
+        mem_pool.free(dev, tex.alloc);
     }
 }

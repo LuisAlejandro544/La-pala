@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 class MainActivity : NativeActivity() {
     private val uiScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private lateinit var updater: AppUpdater
+    private lateinit var debugHooks: DebugHooks
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,6 +26,8 @@ class MainActivity : NativeActivity() {
         // de volumen de Android y subir o bajar el sonido del juego directamente.
         volumeControlStream = AudioManager.STREAM_MUSIC
         hideSystemBarsAsync()
+        debugHooks = DebugHooks(this, uiScope)
+        debugHooks.attach()
         updater = AppUpdater(
             activity = this,
             scope = uiScope,
@@ -35,7 +38,15 @@ class MainActivity : NativeActivity() {
 
     override fun onResume() {
         super.onResume()
+        debugHooks.onResume()
         updater.onResume()
+    }
+
+    override fun onPause() {
+        if (::debugHooks.isInitialized) {
+            debugHooks.onPause()
+        }
+        super.onPause()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -66,6 +77,9 @@ class MainActivity : NativeActivity() {
     }
 
     override fun onDestroy() {
+        if (::debugHooks.isInitialized) {
+            debugHooks.dispose()
+        }
         if (::updater.isInitialized) {
             updater.dispose()
         }

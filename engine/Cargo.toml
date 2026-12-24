@@ -15,6 +15,11 @@ description = "Motor propio 3D en Rust con Vulkan 1.1, Lua 5.5.1 y SVG 2."
 name = "el_golpe_de_la_pala"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+default = []
+# Habilita Khronos Vulkan Validation Layers + registro en archivo solo en el APK Debug.
+debug-validation = []
+
 [dependencies]
 # Bindings Vulkan de bajo nivel (MIT OR Apache-2.0)
 ash = "0.38.0"

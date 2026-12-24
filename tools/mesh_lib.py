@@ -612,7 +612,8 @@ class SceneModel:
                     png_bytes = tf.read()
                 bv_idx = push_bytes(png_bytes)
                 img_idx = len(images)
-                images.append({"bufferView": bv_idx, "mimeType": "image/png"})
+                stem = os.path.splitext(os.path.basename(path))[0]
+                images.append({"name": stem, "bufferView": bv_idx, "mimeType": "image/png"})
                 tex_idx = len(textures)
                 textures.append({"sampler": 0, "source": img_idx})
                 tex_cache[path] = tex_idx

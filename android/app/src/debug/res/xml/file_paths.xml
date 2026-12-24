@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- En Debug permite compartir también el archivo exportado de registros desde cacheDir/debug_logs/ -->
+<paths>
+    <cache-path
+        name="updates"
+        path="updates/" />
+    <cache-path
+        name="debug_logs"
+        path="debug_logs/" />
+</paths>

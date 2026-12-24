@@ -17,6 +17,72 @@ pub(crate) fn in_front_or_close(eye: Vec3, forward: Vec3, pos: Vec3, radius: f32
     to_obj.dot(forward) > -radius
 }
 
+/// Evalúa con exactitud en clip-space homogéneo Vulkan (`z in [0..1]`) si una AABB local
+/// transformada por `model` interseca el frustum `view_proj`. Inmune a inversión Y o cruce near.
+pub fn is_aabb_visible(
+    view_proj: glam::Mat4,
+    bounds: &crate::game::physics::Aabb,
+    model: glam::Mat4,
+    pad: f32,
+) -> bool {
+    let mvp = view_proj * model;
+    let bmin = glam::Vec3::new(bounds.min[0] - pad, bounds.min[1] - pad, bounds.min[2] - pad);
+    let bmax = glam::Vec3::new(bounds.max[0] + pad, bounds.max[1] + pad, bounds.max[2] + pad);
+
+    let mut out_left = true;
+    let mut out_right = true;
+    let mut out_bottom = true;
+    let mut out_top = true;
+    let mut out_near = true;
+    let mut out_far = true;
+
+    for i in 0..8 {
+        let x = if (i & 1) == 0 { bmin.x } else { bmax.x };
+        let y = if (i & 2) == 0 { bmin.y } else { bmax.y };
+        let z = if (i & 4) == 0 { bmin.z } else { bmax.z };
+        let c = mvp * glam::Vec4::new(x, y, z, 1.0);
+        if c.x >= -c.w { out_left = false; }
+        if c.x <=  c.w { out_right = false; }
+        if c.y >= -c.w { out_bottom = false; }
+        if c.y <=  c.w { out_top = false; }
+        if c.z >=  0.0 { out_near = false; }
+        if c.z <=  c.w { out_far = false; }
+    }
+
+    !(out_left || out_right || out_bottom || out_top || out_near || out_far)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::physics::Aabb;
+    use glam::{Mat4, Vec4};
+
+    fn test_persp_vk(fov_y_rad: f32, aspect: f32, z_near: f32, z_far: f32) -> Mat4 {
+        let f = 1.0 / (fov_y_rad * 0.5).tan();
+        let nf = 1.0 / (z_near - z_far);
+        Mat4::from_cols(
+            Vec4::new(f / aspect, 0.0, 0.0, 0.0),
+            Vec4::new(0.0, -f, 0.0, 0.0),
+            Vec4::new(0.0, 0.0, z_far * nf, -1.0),
+            Vec4::new(0.0, 0.0, (z_near * z_far) * nf, 0.0),
+        )
+    }
+
+    #[test]
+    fn frustum_culling_vulkan_clip_space() {
+        let vp = test_persp_vk(60.0_f32.to_radians(), 16.0 / 9.0, 0.15, 20.0);
+        let front = Aabb { min: [-1.0, -1.0, -6.0], max: [1.0, 1.0, -4.0] };
+        let behind = Aabb { min: [-1.0, -1.0, 4.0], max: [1.0, 1.0, 6.0] };
+        let far_out = Aabb { min: [-1.0, -1.0, -30.0], max: [1.0, 1.0, -25.0] };
+        let side_out = Aabb { min: [25.0, -1.0, -5.0], max: [27.0, 1.0, -3.0] };
+        assert!(is_aabb_visible(vp, &front, Mat4::IDENTITY, 0.0));
+        assert!(!is_aabb_visible(vp, &behind, Mat4::IDENTITY, 0.0));
+        assert!(!is_aabb_visible(vp, &far_out, Mat4::IDENTITY, 0.0));
+        assert!(!is_aabb_visible(vp, &side_out, Mat4::IDENTITY, 0.0));
+    }
+}
+
 /// Prioriza hasta 12 luces dinámicas y devuelve el conteo exacto de luces activas
 /// para que `mesh.frag` no pierda ciclos recorriendo slots vacíos.
 #[cfg(target_os = "android")]

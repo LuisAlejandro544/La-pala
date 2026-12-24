@@ -7,6 +7,8 @@
 //! - `ui_text`: resolución de textos, prompts y slider de volumen/sensibilidad.
 
 #[cfg(target_os = "android")]
+use super::gpu_alloc::{GpuAllocation, GpuMemoryPool};
+#[cfg(target_os = "android")]
 use super::gpu_resources::*;
 #[cfg(target_os = "android")]
 use super::pipelines::*;
@@ -47,9 +49,19 @@ const MAX_TEXT_CACHE_ENTRIES: usize = 160;
 const SHADOW_MAP_SIZE: u32 = 1024;
 
 #[cfg(target_os = "android")]
+fn pre_rot_from_deg(deg: f32) -> [f32; 4] {
+    let rad = deg.to_radians();
+    [rad.cos(), rad.sin(), 0.0, 0.0]
+}
+
+#[cfg(target_os = "android")]
 pub struct VulkanRenderer {
     pub ctx: VulkanContext,
+    mem_pool: GpuMemoryPool,
     pipeline_cache: vk::PipelineCache,
+    pipeline_cache_path: Option<std::path::PathBuf>,
+    hdr_format: vk::Format,
+    pre_rot_vec: [f32; 4],
     descriptor_pool: vk::DescriptorPool,
     scene_set_layout: vk::DescriptorSetLayout,
     material_set_layout: vk::DescriptorSetLayout,
@@ -69,23 +81,24 @@ pub struct VulkanRenderer {
     bloom_color_set: vk::DescriptorSet,
     last_render_scale: f32,
     mesh_pipeline_layout: vk::PipelineLayout,
-    mesh_pipeline: vk::Pipeline,
+    mesh_pipelines: [vk::Pipeline; 5],
     bloom_pipeline_layout: vk::PipelineLayout,
     bloom_pipeline: vk::Pipeline,
     post_pipeline_layout: vk::PipelineLayout,
-    post_pipeline: vk::Pipeline,
+    post_pipelines: [vk::Pipeline; 5],
     ui_pipeline_layout: vk::PipelineLayout,
     ui_pipeline: vk::Pipeline,
     sampler_repeat: vk::Sampler,
+    sampler_clamp_3d: vk::Sampler,
     sampler_clamp: vk::Sampler,
     scene_buffers: [vk::Buffer; FRAMES_IN_FLIGHT],
     scene_memories: [vk::DeviceMemory; FRAMES_IN_FLIGHT],
     scene_ptrs: [*mut std::ffi::c_void; FRAMES_IN_FLIGHT],
     scene_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
     ui_vb: vk::Buffer,
-    ui_vb_mem: vk::DeviceMemory,
+    ui_vb_alloc: GpuAllocation,
     ui_ib: vk::Buffer,
-    ui_ib_mem: vk::DeviceMemory,
+    ui_ib_alloc: GpuAllocation,
     white_tex: GpuTexture,
     flat_normal_tex: GpuTexture,
     house: Option<GpuModel>,
@@ -105,6 +118,7 @@ pub struct VulkanRenderer {
     text_cache: HashMap<String, (GpuTexture, usize, u64)>,
     text_frame_counter: u64,
     free_text_desc_sets: Vec<vk::DescriptorSet>,
+    deferred_destroy_textures: [Vec<(GpuTexture, bool)>; FRAMES_IN_FLIGHT],
     dialogue_desc_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
     dialogue_tex: [Option<(String, GpuTexture, usize)>; FRAMES_IN_FLIGHT],
     command_buffers: [vk::CommandBuffer; FRAMES_IN_FLIGHT],
@@ -122,12 +136,14 @@ impl VulkanRenderer {
         ctx: VulkanContext,
         models: &SceneModels,
         ui: &LuaUiRuntime,
+        cache_dir: Option<&std::path::Path>,
     ) -> Result<Self, String> {
         if SHADOW_VERT_SPV.is_empty()
             || MESH_VERT_SPV.is_empty()
             || MESH_FRAG_SPV.is_empty()
             || BLOOM_FRAG_SPV.is_empty()
             || POST_VERT_SPV.is_empty()
+            || POST_SWAP_VERT_SPV.is_empty()
             || POST_FRAG_SPV.is_empty()
             || UI_VERT_SPV.is_empty()
             || UI_FRAG_SPV.is_empty()
@@ -136,6 +152,8 @@ impl VulkanRenderer {
         }
 
         let dev = &ctx.device;
+        let mut mem_pool = GpuMemoryPool::new();
+        let pre_rot_vec = pre_rot_from_deg(ctx.swapchain.pre_rotate_z_deg);
 
         // Descriptor layouts:
         // set = 0 (escena): binding 0 = SceneUniform UBO, binding 1 = Shadow Map linterna
@@ -220,32 +238,53 @@ impl VulkanRenderer {
         }
         .map_err(|e| format!("Error creando descriptor pool: {e}"))?;
 
-        let pipeline_cache = unsafe {
-            dev.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None)
-        }
-        .unwrap_or(vk::PipelineCache::null());
+        // Persistencia en disco de VkPipelineCache para acelerar arranques posteriores.
+        let pipeline_cache_path = cache_dir.map(|d| d.join("vk_pipeline_cache.bin"));
+        let initial_cache_bytes = pipeline_cache_path
+            .as_ref()
+            .and_then(|p| std::fs::read(p).ok())
+            .filter(|b| b.len() >= 16);
+        let cache_info = match initial_cache_bytes.as_deref() {
+            Some(bytes) => vk::PipelineCacheCreateInfo::default().initial_data(bytes),
+            None => vk::PipelineCacheCreateInfo::default(),
+        };
+        let pipeline_cache = unsafe { dev.create_pipeline_cache(&cache_info, None) }
+            .or_else(|_| unsafe {
+                dev.create_pipeline_cache(&vk::PipelineCacheCreateInfo::default(), None)
+            })
+            .unwrap_or(vk::PipelineCache::null());
+        drop(initial_cache_bytes);
 
-        let sampler_repeat = create_sampler(dev, vk::SamplerAddressMode::REPEAT)?;
-        let sampler_clamp = create_sampler(dev, vk::SamplerAddressMode::CLAMP_TO_EDGE)?;
-        let shadow_sampler = create_shadow_sampler(dev)?;
+        let sampler_repeat = create_sampler(dev, vk::SamplerAddressMode::REPEAT, ctx.max_anisotropy)?;
+        let sampler_clamp_3d =
+            create_sampler(dev, vk::SamplerAddressMode::CLAMP_TO_EDGE, ctx.max_anisotropy)?;
+        let sampler_clamp = create_sampler(dev, vk::SamplerAddressMode::CLAMP_TO_EDGE, 0.0)?;
 
-        // Pase de sombras de la linterna (1024x1024, D32_SFLOAT o D16_UNORM garantizado por Vulkan 1.1)
-        let shadow_depth_fmt = ctx.find_shadow_depth_format();
+        // Pase de sombras de la linterna (1024x1024, Hardware PCF sampler2DShadow)
+        let (shadow_depth_fmt, shadow_linear) = ctx.find_shadow_depth_format();
+        let shadow_sampler = create_shadow_sampler(dev, shadow_linear)?;
         let shadow_render_pass = create_shadow_render_pass(dev, shadow_depth_fmt)?;
         let shadow_target =
             create_shadow_target(&ctx, shadow_render_pass, shadow_depth_fmt, SHADOW_MAP_SIZE)?;
 
-        // Render pass y target offscreen para el pase 3D con resolución escalable
-        let offscreen_render_pass = create_offscreen_render_pass(dev, ctx.swapchain.depth_format)?;
+        // Render pass y target offscreen HDR lineal real (B10G11R11 -> RGBA16F -> RGBA8)
+        let hdr_format = ctx.find_hdr_color_format();
+        log::info!(
+            "Pipeline HDR activo: formato={hdr_format:?}, shadow_fmt={shadow_depth_fmt:?}, pcf_lineal={shadow_linear}"
+        );
+        let offscreen_render_pass =
+            create_offscreen_render_pass(dev, hdr_format, ctx.swapchain.depth_format)?;
         let initial_scale = 0.72_f32; // Preset MEDIO optimizado por defecto
-        let off_extent = calc_offscreen_extent(ctx.swapchain.extent, initial_scale);
-        let offscreen = create_offscreen_target(&ctx, offscreen_render_pass, off_extent)?;
+        let logical_ext = ctx.logical_extent();
+        let off_extent = calc_offscreen_extent(logical_ext, initial_scale);
+        let offscreen =
+            create_offscreen_target(&ctx, offscreen_render_pass, hdr_format, off_extent)?;
 
-        // Render pass y par de targets ping-pong para bloom gaussiano separable en 1/4 res
-        let bloom_render_pass = create_bloom_render_pass(dev)?;
+        // Render pass y par de targets ping-pong HDR para bloom gaussiano separable en 1/4 res
+        let bloom_render_pass = create_bloom_render_pass(dev, hdr_format)?;
         let bloom_extent = calc_bloom_extent(off_extent);
-        let bloom_tmp = create_bloom_target(&ctx, bloom_render_pass, bloom_extent)?;
-        let bloom_target = create_bloom_target(&ctx, bloom_render_pass, bloom_extent)?;
+        let bloom_tmp = create_bloom_target(&ctx, bloom_render_pass, hdr_format, bloom_extent)?;
+        let bloom_target = create_bloom_target(&ctx, bloom_render_pass, hdr_format, bloom_extent)?;
 
         let tex_triple_layouts = [tex_set_layout, tex_set_layout, tex_set_layout];
         let off_sets = unsafe {
@@ -311,7 +350,7 @@ impl VulkanRenderer {
         .map_err(|e| format!("Error creando bloom_pipeline_layout: {e}"))?;
 
         let post_push_range = vk::PushConstantRange {
-            stage_flags: vk::ShaderStageFlags::FRAGMENT,
+            stage_flags: vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
             offset: 0,
             size: std::mem::size_of::<PostPush>() as u32,
         };
@@ -341,15 +380,15 @@ impl VulkanRenderer {
         }
         .map_err(|e| format!("Error creando ui_pipeline_layout: {e}"))?;
 
-        // Pipelines con PipelineCache compartido (Shadow -> depth, 3D PBR -> offscreen, Bloom -> 1/4 res, Post+UI -> swapchain)
+        // Pipelines con PipelineCache persistente y Specialization Constants (5 presets: Patata..Max)
         let shadow_pipeline =
             create_shadow_pipeline(dev, shadow_render_pass, shadow_pipeline_layout, pipeline_cache)?;
-        let mesh_pipeline =
-            create_mesh_pipeline(dev, offscreen_render_pass, mesh_pipeline_layout, pipeline_cache)?;
+        let mesh_pipelines =
+            create_mesh_pipelines(dev, offscreen_render_pass, mesh_pipeline_layout, pipeline_cache)?;
         let bloom_pipeline =
             create_bloom_pipeline(dev, bloom_render_pass, bloom_pipeline_layout, pipeline_cache)?;
-        let post_pipeline =
-            create_post_pipeline(dev, ctx.render_pass, post_pipeline_layout, pipeline_cache)?;
+        let post_pipelines =
+            create_post_pipelines(dev, ctx.render_pass, post_pipeline_layout, pipeline_cache)?;
         let ui_pipeline =
             create_ui_pipeline(dev, ctx.render_pass, ui_pipeline_layout, pipeline_cache)?;
 
@@ -438,13 +477,15 @@ impl VulkanRenderer {
                 );
             }
         }
-        let (ui_vb, ui_vb_mem) = upload_buffer_data(
+        let (ui_vb, ui_vb_alloc) = upload_buffer_data(
             &ctx,
+            &mut mem_pool,
             as_bytes(&quad_verts),
             vk::BufferUsageFlags::VERTEX_BUFFER,
         )?;
-        let (ui_ib, ui_ib_mem) = upload_buffer_data(
+        let (ui_ib, ui_ib_alloc) = upload_buffer_data(
             &ctx,
+            &mut mem_pool,
             as_bytes(&quad_idx),
             vk::BufferUsageFlags::INDEX_BUFFER,
         )?;
@@ -456,6 +497,7 @@ impl VulkanRenderer {
         };
         let white_tex = upload_texture(
             &ctx,
+            &mut mem_pool,
             descriptor_pool,
             tex_set_layout,
             sampler_clamp,
@@ -471,6 +513,7 @@ impl VulkanRenderer {
         };
         let flat_normal_tex = upload_texture_raw(
             &ctx,
+            &mut mem_pool,
             &flat_normal_img,
             vk::Format::R8G8B8A8_UNORM,
             false,
@@ -490,163 +533,37 @@ impl VulkanRenderer {
         update_texture_descriptor(dev, dialogue_desc_sets[0], sampler_clamp, white_tex.view);
         update_texture_descriptor(dev, dialogue_desc_sets[1], sampler_clamp, white_tex.view);
 
-        // Sube los 13 modelos .glb con texturas PBR (albedo SRGB, normal y MR UNORM lineal) + mipmaps GPU
-        let house = models.house.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_repeat,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
-        let door_bedroom = models.door_bedroom.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_repeat,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
-        let door_front = models.door_front.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_repeat,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
-        let door_patio = models.door_patio.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_repeat,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
-        let door_wardrobe = models.door_wardrobe.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_repeat,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
-        let window_sash = models.window_sash.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_repeat,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
-        let attic_ladder = models.attic_ladder.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_repeat,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
-        let box_closed = models.box_closed.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_repeat,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
-        let box_open = models.box_open.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_repeat,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
-        let spade = models.spade.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_repeat,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
-        let phone = models.phone.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_clamp,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
-        let job_app = models.job_app.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_clamp,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
-        let city = models.city.as_ref().and_then(|m| {
-            upload_model(
-                &ctx,
-                descriptor_pool,
-                material_set_layout,
-                sampler_repeat,
-                white_tex.view,
-                flat_normal_tex.view,
-                m,
-            )
-            .ok()
-        });
+        // Sube los 13 modelos .glb prefiriendo texturas KTX1 comprimidas (ASTC/ETC2) con respaldo PNG
+        let ktx_map = &models.compressed_ktx;
+        let mut load_gpu_model = |opt: &Option<crate::assets::LoadedModel>, samp: vk::Sampler| {
+            opt.as_ref().and_then(|m| {
+                upload_model(
+                    &ctx,
+                    &mut mem_pool,
+                    descriptor_pool,
+                    material_set_layout,
+                    samp,
+                    white_tex.view,
+                    flat_normal_tex.view,
+                    m,
+                    ktx_map,
+                )
+                .ok()
+            })
+        };
+        let house = load_gpu_model(&models.house, sampler_repeat);
+        let door_bedroom = load_gpu_model(&models.door_bedroom, sampler_repeat);
+        let door_front = load_gpu_model(&models.door_front, sampler_repeat);
+        let door_patio = load_gpu_model(&models.door_patio, sampler_repeat);
+        let door_wardrobe = load_gpu_model(&models.door_wardrobe, sampler_repeat);
+        let window_sash = load_gpu_model(&models.window_sash, sampler_repeat);
+        let attic_ladder = load_gpu_model(&models.attic_ladder, sampler_repeat);
+        let box_closed = load_gpu_model(&models.box_closed, sampler_repeat);
+        let box_open = load_gpu_model(&models.box_open, sampler_repeat);
+        let spade = load_gpu_model(&models.spade, sampler_repeat);
+        let phone = load_gpu_model(&models.phone, sampler_clamp_3d);
+        let job_app = load_gpu_model(&models.job_app, sampler_clamp_3d);
+        let city = load_gpu_model(&models.city, sampler_repeat);
 
         // Sube texturas SVG 2 rasterizadas por resvg (UNORM sin mipmaps para máxima nitidez 2D)
         let mut svg_textures = HashMap::new();
@@ -658,6 +575,7 @@ impl VulkanRenderer {
             };
             match upload_texture(
                 &ctx,
+                &mut mem_pool,
                 descriptor_pool,
                 tex_set_layout,
                 sampler_clamp,
@@ -711,7 +629,11 @@ impl VulkanRenderer {
 
         Ok(Self {
             ctx,
+            mem_pool,
             pipeline_cache,
+            pipeline_cache_path,
+            hdr_format,
+            pre_rot_vec,
             descriptor_pool,
             scene_set_layout,
             material_set_layout,
@@ -731,23 +653,24 @@ impl VulkanRenderer {
             bloom_color_set,
             last_render_scale: initial_scale,
             mesh_pipeline_layout,
-            mesh_pipeline,
+            mesh_pipelines,
             bloom_pipeline_layout,
             bloom_pipeline,
             post_pipeline_layout,
-            post_pipeline,
+            post_pipelines,
             ui_pipeline_layout,
             ui_pipeline,
             sampler_repeat,
+            sampler_clamp_3d,
             sampler_clamp,
             scene_buffers,
             scene_memories,
             scene_ptrs,
             scene_sets,
             ui_vb,
-            ui_vb_mem,
+            ui_vb_alloc,
             ui_ib,
-            ui_ib_mem,
+            ui_ib_alloc,
             white_tex,
             flat_normal_tex,
             house,
@@ -767,6 +690,7 @@ impl VulkanRenderer {
             text_cache: HashMap::new(),
             text_frame_counter: 0,
             free_text_desc_sets: Vec::new(),
+            deferred_destroy_textures: [Vec::new(), Vec::new()],
             dialogue_desc_sets,
             dialogue_tex: [None, None],
             command_buffers,
@@ -785,18 +709,34 @@ impl VulkanRenderer {
     }
 
     pub fn viewport_size(&self) -> (f32, f32) {
-        (
-            self.ctx.swapchain.extent.width.max(1) as f32,
-            self.ctx.swapchain.extent.height.max(1) as f32,
-        )
+        let e = self.ctx.logical_extent();
+        (e.width.max(1) as f32, e.height.max(1) as f32)
+    }
+
+    fn flush_deferred_textures(&mut self, frame: usize) {
+        let dev = &self.ctx.device;
+        let pending = std::mem::take(&mut self.deferred_destroy_textures[frame]);
+        for (tex, reuse_desc) in pending {
+            unsafe {
+                destroy_texture(dev, &mut self.mem_pool, &tex);
+            }
+            if reuse_desc && tex.desc_set != vk::DescriptorSet::null() {
+                self.free_text_desc_sets.push(tex.desc_set);
+            }
+        }
     }
 
     fn recreate_offscreen(&mut self, scale: f32) -> Result<(), String> {
         unsafe {
             let _ = self.ctx.device.device_wait_idle();
         }
-        let next_extent = calc_offscreen_extent(self.ctx.swapchain.extent, scale);
-        let new_target = create_offscreen_target(&self.ctx, self.offscreen_render_pass, next_extent)?;
+        let next_extent = calc_offscreen_extent(self.ctx.logical_extent(), scale);
+        let new_target = create_offscreen_target(
+            &self.ctx,
+            self.offscreen_render_pass,
+            self.hdr_format,
+            next_extent,
+        )?;
         let old = std::mem::replace(&mut self.offscreen, new_target);
         unsafe {
             destroy_offscreen_target(&self.ctx.device, &old);
@@ -809,7 +749,12 @@ impl VulkanRenderer {
         );
 
         let next_bloom_ext = calc_bloom_extent(next_extent);
-        let new_bloom_tmp = create_bloom_target(&self.ctx, self.bloom_render_pass, next_bloom_ext)?;
+        let new_bloom_tmp = create_bloom_target(
+            &self.ctx,
+            self.bloom_render_pass,
+            self.hdr_format,
+            next_bloom_ext,
+        )?;
         let old_bloom_tmp = std::mem::replace(&mut self.bloom_tmp, new_bloom_tmp);
         unsafe {
             destroy_bloom_target(&self.ctx.device, &old_bloom_tmp);
@@ -821,7 +766,12 @@ impl VulkanRenderer {
             self.bloom_tmp.color_view,
         );
 
-        let new_bloom = create_bloom_target(&self.ctx, self.bloom_render_pass, next_bloom_ext)?;
+        let new_bloom = create_bloom_target(
+            &self.ctx,
+            self.bloom_render_pass,
+            self.hdr_format,
+            next_bloom_ext,
+        )?;
         let old_bloom = std::mem::replace(&mut self.bloom_target, new_bloom);
         unsafe {
             destroy_bloom_target(&self.ctx.device, &old_bloom);
@@ -840,6 +790,7 @@ impl VulkanRenderer {
     fn recreate_swapchain_and_sync(&mut self, scale: f32) -> Result<(), String> {
         let (w, h) = self.pending_extent;
         self.ctx.recreate_swapchain(w, h)?;
+        self.pre_rot_vec = pre_rot_from_deg(self.ctx.swapchain.pre_rotate_z_deg);
         unsafe {
             for sem in self.render_finished.drain(..) {
                 self.ctx.device.destroy_semaphore(sem, None);
@@ -866,9 +817,9 @@ impl VulkanRenderer {
             return;
         }
 
-        // Reutiliza primero un descriptor libre; si el caché llegó al tope, expulsa el texto
-        // menos recientemente usado de un frame anterior (sin filtrar descriptores Vulkan).
-        let mut reused_set = self.free_text_desc_sets.pop();
+        // Reutiliza primero un descriptor libre; si el caché llegó al tope, difiere la destrucción
+        // del menos usado hasta que el fence de este slot termine (cero stalls por device_wait_idle).
+        let reused_set = self.free_text_desc_sets.pop();
         if reused_set.is_none() && self.text_cache.len() >= MAX_TEXT_CACHE_ENTRIES {
             let evict_key = self
                 .text_cache
@@ -878,12 +829,7 @@ impl VulkanRenderer {
                 .map(|(k, _)| k.clone());
             if let Some(old_key) = evict_key {
                 if let Some((old_tex, _, _)) = self.text_cache.remove(&old_key) {
-                    unsafe {
-                        // Garantiza que ningún frame en vuelo siga muestreando esta textura.
-                        let _ = self.ctx.device.device_wait_idle();
-                        destroy_texture(&self.ctx.device, &old_tex);
-                    }
-                    reused_set = Some(old_tex.desc_set);
+                    self.deferred_destroy_textures[self.current_frame].push((old_tex, true));
                 }
             } else {
                 return;
@@ -900,6 +846,7 @@ impl VulkanRenderer {
         let upload_res = if let Some(desc_set) = reused_set {
             upload_texture_with_set(
                 &self.ctx,
+                &mut self.mem_pool,
                 desc_set,
                 self.sampler_clamp,
                 &decoded,
@@ -910,6 +857,7 @@ impl VulkanRenderer {
         } else {
             upload_texture(
                 &self.ctx,
+                &mut self.mem_pool,
                 self.descriptor_pool,
                 self.tex_set_layout,
                 self.sampler_clamp,
@@ -948,8 +896,9 @@ impl VulkanRenderer {
             return;
         }
         if let Some((_, old_tex, _)) = self.dialogue_tex[frame].take() {
+            // Este método solo se llama tras wait_for_fences sobre el mismo slot `frame`.
             unsafe {
-                destroy_texture(&self.ctx.device, &old_tex);
+                destroy_texture(&self.ctx.device, &mut self.mem_pool, &old_tex);
             }
         }
         if let Some(text) = want {
@@ -967,6 +916,7 @@ impl VulkanRenderer {
             };
             if let Ok(tex) = upload_texture_with_set(
                 &self.ctx,
+                &mut self.mem_pool,
                 self.dialogue_desc_sets[frame],
                 self.sampler_clamp,
                 &decoded,
@@ -988,8 +938,8 @@ impl VulkanRenderer {
         }
 
         // Pre-genera texturas de texto estáticas recorriendo el árbol responsivo (Flexbox + anclajes)
-        let aspect_pre = (self.ctx.swapchain.extent.width.max(1) as f32)
-            / (self.ctx.swapchain.extent.height.max(1) as f32);
+        let logical_pre = self.ctx.logical_extent();
+        let aspect_pre = (logical_pre.width.max(1) as f32) / (logical_pre.height.max(1) as f32);
         let scr_name = screen_lua_name(sim.screen);
         let mut needed_texts: Vec<(String, FontRole, usize, String)> = Vec::new();
         if let Some(scr) = ui.screens.get(scr_name) {
@@ -1036,7 +986,8 @@ impl VulkanRenderer {
                 .map_err(|e| format!("Error esperando fence: {e}"))?;
         }
 
-        // Actualiza el prefijo visible del diálogo solo cuando la GPU terminó con este slot
+        // Libera texturas diferidas y actualiza diálogo solo cuando la GPU terminó con este slot
+        self.flush_deferred_textures(frame);
         self.sync_dialogue_texture(frame, sim, ui);
 
         let acquire = unsafe {
@@ -1069,8 +1020,9 @@ impl VulkanRenderer {
         }
 
         let extent = self.ctx.swapchain.extent;
+        let logical_extent = self.ctx.logical_extent();
         let off_extent = self.offscreen.extent;
-        let aspect = (extent.width.max(1) as f32) / (extent.height.max(1) as f32);
+        let aspect = (logical_extent.width.max(1) as f32) / (logical_extent.height.max(1) as f32);
         let (eye, target, cam_yaw_rad, cam_pitch_rad, cam_roll_rad) = compute_camera(sim);
         let cam_forward = (target - eye).normalize_or_zero();
         let zoom_in = if sim.story.stage == StoryStage::SpadeShock && sim.spade_zoom_timer > 0.0 {
@@ -1111,6 +1063,7 @@ impl VulkanRenderer {
         let (light_pos, light_col, active_lights) = pack_scene_lights(sim, eye);
         let effective_lights = active_lights.min(sim.quality.max_lights() as usize);
         let q_level = sim.quality.shader_level();
+        let q_idx = (q_level.round() as usize).min(4);
         let shadow_enabled = sim.flashlight_on && sim.flashlight_available && q_level >= 2.0;
         let shadow_pos = eye + cam_forward * 0.05 - Vec3::Y * 0.06;
         let light_view = look_at_rh_roll(shadow_pos, shadow_pos + cam_forward, 0.0);
@@ -1232,27 +1185,27 @@ impl VulkanRenderer {
                 );
 
                 if let Some(house) = &self.house {
-                    self.draw_model_shadow(cb, house, Mat4::IDENTITY);
+                    self.draw_model_shadow(cb, house, Mat4::IDENTITY, light_view_proj);
                 }
                 if in_city_view || sim.story.stage == StoryStage::EscapeWindow {
                     if let Some(city) = &self.city {
-                        self.draw_model_shadow(cb, city, Mat4::IDENTITY);
+                        self.draw_model_shadow(cb, city, Mat4::IDENTITY, light_view_proj);
                     }
                 }
                 if let Some(d_bed) = &self.door_bedroom {
                     let m = Mat4::from_translation(bed_hinge)
                         * Mat4::from_rotation_y(sim.bedroom_door_yaw_deg.to_radians());
-                    self.draw_model_shadow(cb, d_bed, m);
+                    self.draw_model_shadow(cb, d_bed, m, light_view_proj);
                 }
                 if let Some(d_front) = &self.door_front {
                     let m = Mat4::from_translation(front_hinge)
                         * Mat4::from_rotation_y(sim.front_door_yaw_deg.to_radians());
-                    self.draw_model_shadow(cb, d_front, m);
+                    self.draw_model_shadow(cb, d_front, m, light_view_proj);
                 }
                 if let Some(d_patio) = &self.door_patio {
                     let m = Mat4::from_translation(patio_hinge)
                         * Mat4::from_rotation_y(sim.patio_door_yaw_deg.to_radians());
-                    self.draw_model_shadow(cb, d_patio, m);
+                    self.draw_model_shadow(cb, d_patio, m, light_view_proj);
                 }
                 if let Some(d_attic) = &self.door_bedroom {
                     let attic_hinge = sim
@@ -1264,11 +1217,11 @@ impl VulkanRenderer {
                     let m = Mat4::from_translation(attic_hinge)
                         * Mat4::from_rotation_x(sim.attic_door_yaw_deg.to_radians())
                         * Mat4::from_scale(Vec3::new(1.0, 1.40 / 2.12, 1.0));
-                    self.draw_model_shadow(cb, d_attic, m);
+                    self.draw_model_shadow(cb, d_attic, m, light_view_proj);
                 }
                 if sim.attic_hatch_open {
                     if let Some(ladder) = &self.attic_ladder {
-                        self.draw_model_shadow(cb, ladder, Mat4::IDENTITY);
+                        self.draw_model_shadow(cb, ladder, Mat4::IDENTITY, light_view_proj);
                     }
                 }
                 if let (Some(d_ward), Some(man)) = (&self.door_wardrobe, &sim.manifest) {
@@ -1280,8 +1233,8 @@ impl VulkanRenderer {
                             * Mat4::from_rotation_y(l_yaw.to_radians());
                         let rm = Mat4::from_translation(Vec3::from_array(w.right_hinge))
                             * Mat4::from_rotation_y(r_yaw.to_radians());
-                        self.draw_model_shadow(cb, d_ward, lm);
-                        self.draw_model_shadow(cb, d_ward, rm);
+                        self.draw_model_shadow(cb, d_ward, lm, light_view_proj);
+                        self.draw_model_shadow(cb, d_ward, rm, light_view_proj);
                     }
                 }
                 if let Some(sash) = &self.window_sash {
@@ -1301,8 +1254,8 @@ impl VulkanRenderer {
                             * Mat4::from_rotation_y(yaw_n);
                         let ms = Mat4::from_translation(Vec3::new(hx, by, z_max))
                             * Mat4::from_rotation_y(yaw_s);
-                        self.draw_model_shadow(cb, sash, mn);
-                        self.draw_model_shadow(cb, sash, ms);
+                        self.draw_model_shadow(cb, sash, mn, light_view_proj);
+                        self.draw_model_shadow(cb, sash, ms, light_view_proj);
                     }
                 }
                 // Excluye la caja sostenida en mano (GoToKitchen) para que no bloquee el haz de la linterna
@@ -1311,7 +1264,7 @@ impl VulkanRenderer {
                         if let Some(bc) = &self.box_closed {
                             let m = Mat4::from_translation(porch_pos)
                                 * Mat4::from_rotation_y(porch_yaw.to_radians());
-                            self.draw_model_shadow(cb, bc, m);
+                            self.draw_model_shadow(cb, bc, m, light_view_proj);
                         }
                     }
                     StoryStage::GoToKitchen => {}
@@ -1319,14 +1272,14 @@ impl VulkanRenderer {
                         if let Some(bc) = &self.box_closed {
                             let m = Mat4::from_translation(drop_pos)
                                 * Mat4::from_rotation_y(-18.0_f32.to_radians());
-                            self.draw_model_shadow(cb, bc, m);
+                            self.draw_model_shadow(cb, bc, m, light_view_proj);
                         }
                     }
                     _ => {
                         if let Some(bo) = &self.box_open {
                             let m = Mat4::from_translation(drop_pos)
                                 * Mat4::from_rotation_y(-18.0_f32.to_radians());
-                            self.draw_model_shadow(cb, bo, m);
+                            self.draw_model_shadow(cb, bo, m, light_view_proj);
                         }
                         if let Some(sp) = &self.spade {
                             let ease = 1.0 - (1.0 - sim.spade_reveal_progress).powi(3);
@@ -1335,7 +1288,7 @@ impl VulkanRenderer {
                                 * Mat4::from_rotation_y(spade_spec.2.to_radians())
                                 * Mat4::from_rotation_x(spade_spec.1.to_radians())
                                 * Mat4::from_rotation_z(spade_spec.3.to_radians());
-                            self.draw_model_shadow(cb, sp, m);
+                            self.draw_model_shadow(cb, sp, m, light_view_proj);
                         }
                     }
                 }
@@ -1351,7 +1304,7 @@ impl VulkanRenderer {
                             * Mat4::from_rotation_y(90.0_f32.to_radians())
                             * Mat4::from_rotation_x(-84.0_f32.to_radians())
                             * Mat4::from_scale(Vec3::splat(1.25));
-                        self.draw_model_shadow(cb, phone_model, m);
+                        self.draw_model_shadow(cb, phone_model, m, light_view_proj);
                     }
                 }
                 if matches!(
@@ -1380,7 +1333,7 @@ impl VulkanRenderer {
                                     * Mat4::from_rotation_y(entry.yaw_deg.to_radians())
                                     * Mat4::from_rotation_z(sway)
                                     * Mat4::from_scale(Vec3::splat(1.15));
-                                self.draw_model_shadow(cb, sp, mat);
+                                self.draw_model_shadow(cb, sp, mat, light_view_proj);
                             }
                         }
                     }
@@ -1396,7 +1349,7 @@ impl VulkanRenderer {
                             * Mat4::from_rotation_y(face_yaw)
                             * Mat4::from_rotation_z(tilt)
                             * Mat4::from_scale(Vec3::splat(1.12));
-                        self.draw_model_shadow(cb, job_model, m);
+                        self.draw_model_shadow(cb, job_model, m, light_view_proj);
                     }
                 }
                 dev.cmd_end_render_pass(cb);
@@ -1442,7 +1395,7 @@ impl VulkanRenderer {
             dev.cmd_set_viewport(cb, 0, &[vp_off]);
             dev.cmd_set_scissor(cb, 0, &[sc_off]);
 
-            dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.mesh_pipeline);
+            dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.mesh_pipelines[q_idx]);
             dev.cmd_bind_descriptor_sets(
                 cb,
                 vk::PipelineBindPoint::GRAPHICS,
@@ -1453,11 +1406,11 @@ impl VulkanRenderer {
             );
 
             if let Some(house) = &self.house {
-                self.draw_model(cb, house, Mat4::IDENTITY);
+                self.draw_model(cb, house, Mat4::IDENTITY, view_proj);
             }
             if in_city_view || sim.story.stage == StoryStage::EscapeWindow {
                 if let Some(city) = &self.city {
-                    self.draw_model(cb, city, Mat4::IDENTITY);
+                    self.draw_model(cb, city, Mat4::IDENTITY, view_proj);
                 }
             }
 
@@ -1465,21 +1418,21 @@ impl VulkanRenderer {
                 if in_front_or_close(eye, cam_forward, bed_hinge + Vec3::new(0.0, 1.0, 0.45), 2.5) {
                     let m = Mat4::from_translation(bed_hinge)
                         * Mat4::from_rotation_y(sim.bedroom_door_yaw_deg.to_radians());
-                    self.draw_model(cb, d_bed, m);
+                    self.draw_model(cb, d_bed, m, view_proj);
                 }
             }
             if let Some(d_front) = &self.door_front {
                 if in_front_or_close(eye, cam_forward, front_hinge + Vec3::new(0.45, 1.0, 0.0), 2.5) {
                     let m = Mat4::from_translation(front_hinge)
                         * Mat4::from_rotation_y(sim.front_door_yaw_deg.to_radians());
-                    self.draw_model(cb, d_front, m);
+                    self.draw_model(cb, d_front, m, view_proj);
                 }
             }
             if let Some(d_patio) = &self.door_patio {
                 if in_front_or_close(eye, cam_forward, patio_hinge + Vec3::new(0.45, 1.0, 0.0), 2.5) {
                     let m = Mat4::from_translation(patio_hinge)
                         * Mat4::from_rotation_y(sim.patio_door_yaw_deg.to_radians());
-                    self.draw_model(cb, d_patio, m);
+                    self.draw_model(cb, d_patio, m, view_proj);
                 }
             }
             // Trampilla de techo del ático (reutiliza door_bedroom escalada en el nicho sur X:2.04..2.96, Z:2.60..4.00)
@@ -1494,14 +1447,14 @@ impl VulkanRenderer {
                     let m = Mat4::from_translation(attic_hinge)
                         * Mat4::from_rotation_x(sim.attic_door_yaw_deg.to_radians())
                         * Mat4::from_scale(Vec3::new(1.0, 1.40 / 2.12, 1.0));
-                    self.draw_model(cb, d_attic, m);
+                    self.draw_model(cb, d_attic, m, view_proj);
                 }
             }
             // Escalera retráctil de madera (solo visible cuando la trampilla está abierta)
             if sim.attic_hatch_open {
                 if let Some(ladder) = &self.attic_ladder {
                     if in_front_or_close(eye, cam_forward, Vec3::new(2.50, 4.50, 3.30), 3.6) {
-                        self.draw_model(cb, ladder, Mat4::IDENTITY);
+                        self.draw_model(cb, ladder, Mat4::IDENTITY, view_proj);
                     }
                 }
             }
@@ -1518,8 +1471,8 @@ impl VulkanRenderer {
                         * Mat4::from_rotation_y(l_yaw.to_radians());
                     let rm = Mat4::from_translation(Vec3::from_array(w.right_hinge))
                         * Mat4::from_rotation_y(r_yaw.to_radians());
-                    self.draw_model(cb, d_ward, lm);
-                    self.draw_model(cb, d_ward, rm);
+                    self.draw_model(cb, d_ward, lm, view_proj);
+                    self.draw_model(cb, d_ward, rm, view_proj);
                 }
             }
             // Ventanas oeste de escape con doble hoja animada hacia afuera (-X)
@@ -1545,8 +1498,8 @@ impl VulkanRenderer {
                         * Mat4::from_rotation_y(yaw_n);
                     let ms = Mat4::from_translation(Vec3::new(hx, by, z_max))
                         * Mat4::from_rotation_y(yaw_s);
-                    self.draw_model(cb, sash, mn);
-                    self.draw_model(cb, sash, ms);
+                    self.draw_model(cb, sash, mn, view_proj);
+                    self.draw_model(cb, sash, ms, view_proj);
                 }
             }
 
@@ -1557,7 +1510,7 @@ impl VulkanRenderer {
                         if in_front_or_close(eye, cam_forward, porch_pos, 2.0) {
                             let m = Mat4::from_translation(porch_pos)
                                 * Mat4::from_rotation_y(porch_yaw.to_radians());
-                            self.draw_model(cb, bc, m);
+                            self.draw_model(cb, bc, m, view_proj);
                         }
                     }
                 }
@@ -1573,14 +1526,14 @@ impl VulkanRenderer {
                         let m = Mat4::from_translation(held_pos)
                             * Mat4::from_rotation_y(cam_yaw_rad + std::f32::consts::PI)
                             * Mat4::from_scale(Vec3::splat(0.72));
-                        self.draw_model(cb, bc, m);
+                        self.draw_model(cb, bc, m, view_proj);
                     }
                 }
                 StoryStage::OpenBoxReveal => {
                     if let Some(bc) = &self.box_closed {
                         let m = Mat4::from_translation(drop_pos)
                             * Mat4::from_rotation_y(-18.0_f32.to_radians());
-                        self.draw_model(cb, bc, m);
+                        self.draw_model(cb, bc, m, view_proj);
                     }
                 }
                 StoryStage::SpadeShock
@@ -1599,7 +1552,7 @@ impl VulkanRenderer {
                     if let Some(bo) = &self.box_open {
                         let m = Mat4::from_translation(drop_pos)
                             * Mat4::from_rotation_y(-18.0_f32.to_radians());
-                        self.draw_model(cb, bo, m);
+                        self.draw_model(cb, bo, m, view_proj);
                     }
                     if let Some(sp) = &self.spade {
                         let ease = 1.0 - (1.0 - sim.spade_reveal_progress).powi(3);
@@ -1608,7 +1561,7 @@ impl VulkanRenderer {
                             * Mat4::from_rotation_y(spade_spec.2.to_radians())
                             * Mat4::from_rotation_x(spade_spec.1.to_radians())
                             * Mat4::from_rotation_z(spade_spec.3.to_radians());
-                        self.draw_model(cb, sp, m);
+                        self.draw_model(cb, sp, m, view_proj);
                     }
                 }
             }
@@ -1628,7 +1581,7 @@ impl VulkanRenderer {
                         * Mat4::from_rotation_y(90.0_f32.to_radians())
                         * Mat4::from_rotation_x(-84.0_f32.to_radians())
                         * Mat4::from_scale(Vec3::splat(1.25));
-                    self.draw_model(cb, phone_model, m);
+                    self.draw_model(cb, phone_model, m, view_proj);
                 } else if sim.story.stage == StoryStage::HangUpCall {
                     let forward = Vec3::new(
                         cam_yaw_rad.sin() * cam_pitch_rad.cos(),
@@ -1641,7 +1594,7 @@ impl VulkanRenderer {
                         * Mat4::from_rotation_y(cam_yaw_rad + std::f32::consts::PI)
                         * Mat4::from_rotation_x(-cam_pitch_rad * 0.85)
                         * Mat4::from_scale(Vec3::splat(1.45));
-                    self.draw_model(cb, phone_model, m);
+                    self.draw_model(cb, phone_model, m, view_proj);
                 }
             }
 
@@ -1679,7 +1632,7 @@ impl VulkanRenderer {
                                     * Mat4::from_rotation_y(entry.yaw_deg.to_radians())
                                     * Mat4::from_rotation_z(sway)
                                     * Mat4::from_scale(Vec3::splat(1.15));
-                                self.draw_model(cb, sp, mat);
+                                self.draw_model(cb, sp, mat, view_proj);
                             }
                         } else {
                             for (i, (s, e, yaw)) in default_horde.iter().enumerate() {
@@ -1690,7 +1643,7 @@ impl VulkanRenderer {
                                 let mat = Mat4::from_translation(pos)
                                     * Mat4::from_rotation_y(yaw.to_radians())
                                     * Mat4::from_scale(Vec3::splat(1.15));
-                                self.draw_model(cb, sp, mat);
+                                self.draw_model(cb, sp, mat, view_proj);
                             }
                         }
                     } else {
@@ -1702,7 +1655,7 @@ impl VulkanRenderer {
                             let mat = Mat4::from_translation(pos)
                                 * Mat4::from_rotation_y(yaw.to_radians())
                                 * Mat4::from_scale(Vec3::splat(1.15));
-                            self.draw_model(cb, sp, mat);
+                            self.draw_model(cb, sp, mat, view_proj);
                         }
                     }
                 }
@@ -1721,7 +1674,7 @@ impl VulkanRenderer {
                             * Mat4::from_rotation_y(dx.atan2(dz))
                             * Mat4::from_rotation_z((sim.time_sec * 50.0).sin() * 0.14)
                             * Mat4::from_scale(Vec3::splat(1.38));
-                        self.draw_model(cb, job_model, m);
+                        self.draw_model(cb, job_model, m, view_proj);
                     } else {
                         let dx = eye.x - sim.job_pos.x;
                         let dz = eye.z - sim.job_pos.z;
@@ -1732,7 +1685,7 @@ impl VulkanRenderer {
                             * Mat4::from_rotation_y(face_yaw)
                             * Mat4::from_rotation_z(tilt)
                             * Mat4::from_scale(Vec3::splat(1.12));
-                        self.draw_model(cb, job_model, m);
+                        self.draw_model(cb, job_model, m, view_proj);
                     }
                 }
             }
@@ -1777,8 +1730,8 @@ impl VulkanRenderer {
                     texel_and_thresh: [
                         1.0 / (off_extent.width.max(1) as f32),
                         1.0 / (off_extent.height.max(1) as f32),
-                        0.62,
-                        0.36,
+                        1.0,
+                        0.5,
                     ],
                     dir_and_mode: [1.0, 0.0, 0.0, 0.0],
                 };
@@ -1868,8 +1821,8 @@ impl VulkanRenderer {
             dev.cmd_set_viewport(cb, 0, &[vp_swap]);
             dev.cmd_set_scissor(cb, 0, &[sc_swap]);
 
-            // Post-procesado (Terror 3:33 fijo + bloom 1/4 res + extras opcionales)
-            dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.post_pipeline);
+            // Post-procesado HDR -> ACES Filmic (Terror 3:33 fijo + bloom 1/4 res + pre-rotación)
+            dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.post_pipelines[q_idx]);
             let bloom_desc = if use_bloom {
                 self.bloom_color_set
             } else {
@@ -1884,7 +1837,7 @@ impl VulkanRenderer {
                 &[],
             );
             let post_push = PostPush {
-                params0: [sim.time_sec, sim.scare_flash, sim.quality.shader_level(), aspect],
+                params0: [sim.time_sec, sim.scare_flash, q_level, aspect],
                 flags: [
                     if sim.filters.vhs { 1.0 } else { 0.0 },
                     if sim.filters.bloom { 1.0 } else { 0.0 },
@@ -1897,11 +1850,12 @@ impl VulkanRenderer {
                     off_extent.width.max(1) as f32,
                     off_extent.height.max(1) as f32,
                 ],
+                pre_rot: self.pre_rot_vec,
             };
             dev.cmd_push_constants(
                 cb,
                 self.post_pipeline_layout,
-                vk::ShaderStageFlags::FRAGMENT,
+                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
                 0,
                 as_bytes(&[post_push]),
             );
@@ -1968,20 +1922,33 @@ impl VulkanRenderer {
         Ok(())
     }
 
-    unsafe fn draw_model_shadow(&self, cb: vk::CommandBuffer, model: &GpuModel, transform: Mat4) {
+    unsafe fn draw_model_shadow(
+        &self,
+        cb: vk::CommandBuffer,
+        model: &GpuModel,
+        transform: Mat4,
+        light_view_proj: Mat4,
+    ) {
         let dev = &self.ctx.device;
         let push = ShadowPush {
             model: transform.to_cols_array_2d(),
         };
+        let mut pushed = false;
         unsafe {
-            dev.cmd_push_constants(
-                cb,
-                self.shadow_pipeline_layout,
-                vk::ShaderStageFlags::VERTEX,
-                0,
-                as_bytes(&[push]),
-            );
             for prim in &model.primitives {
+                if !is_aabb_visible(light_view_proj, &prim.bounds, transform, 0.25) {
+                    continue;
+                }
+                if !pushed {
+                    dev.cmd_push_constants(
+                        cb,
+                        self.shadow_pipeline_layout,
+                        vk::ShaderStageFlags::VERTEX,
+                        0,
+                        as_bytes(&[push]),
+                    );
+                    pushed = true;
+                }
                 dev.cmd_bind_vertex_buffers(cb, 0, &[prim.vertex_buffer], &[0]);
                 dev.cmd_bind_index_buffer(cb, prim.index_buffer, 0, vk::IndexType::UINT32);
                 dev.cmd_draw_indexed(cb, prim.index_count, 1, 0, 0, 0);
@@ -1989,11 +1956,20 @@ impl VulkanRenderer {
         }
     }
 
-    unsafe fn draw_model(&self, cb: vk::CommandBuffer, model: &GpuModel, transform: Mat4) {
+    unsafe fn draw_model(
+        &self,
+        cb: vk::CommandBuffer,
+        model: &GpuModel,
+        transform: Mat4,
+        view_proj: Mat4,
+    ) {
         let dev = &self.ctx.device;
         let model_arr = transform.to_cols_array_2d();
         let mut last_mat_set = vk::DescriptorSet::null();
         for prim in &model.primitives {
+            if !is_aabb_visible(view_proj, &prim.bounds, transform, 0.35) {
+                continue;
+            }
             let mat_set = prim.material_set;
             unsafe {
                 if mat_set != last_mat_set {
@@ -2061,6 +2037,7 @@ impl VulkanRenderer {
         let push = UiPush {
             rect: [cx, cy, w, h],
             tint: pm_tint,
+            pre_rot: self.pre_rot_vec,
         };
         unsafe {
             dev.cmd_bind_descriptor_sets(
@@ -2929,19 +2906,24 @@ impl Drop for VulkanRenderer {
         let dev = &self.ctx.device;
         unsafe {
             let _ = dev.device_wait_idle();
+            for slot in &mut self.deferred_destroy_textures {
+                for (tex, _) in slot.drain(..) {
+                    destroy_texture(dev, &mut self.mem_pool, &tex);
+                }
+            }
             for slot in &mut self.dialogue_tex {
                 if let Some((_, tex, _)) = slot.take() {
-                    destroy_texture(dev, &tex);
+                    destroy_texture(dev, &mut self.mem_pool, &tex);
                 }
             }
             for (tex, _, _) in self.text_cache.values() {
-                destroy_texture(dev, tex);
+                destroy_texture(dev, &mut self.mem_pool, tex);
             }
             for tex in self.svg_textures.values() {
-                destroy_texture(dev, tex);
+                destroy_texture(dev, &mut self.mem_pool, tex);
             }
-            destroy_texture(dev, &self.white_tex);
-            destroy_texture(dev, &self.flat_normal_tex);
+            destroy_texture(dev, &mut self.mem_pool, &self.white_tex);
+            destroy_texture(dev, &mut self.mem_pool, &self.flat_normal_tex);
 
             for model in [
                 self.house.take(),
@@ -2963,12 +2945,12 @@ impl Drop for VulkanRenderer {
             {
                 for prim in model.primitives {
                     dev.destroy_buffer(prim.vertex_buffer, None);
-                    dev.free_memory(prim.vertex_memory, None);
+                    self.mem_pool.free(dev, prim.vertex_alloc);
                     dev.destroy_buffer(prim.index_buffer, None);
-                    dev.free_memory(prim.index_memory, None);
+                    self.mem_pool.free(dev, prim.index_alloc);
                 }
                 for tex in model.textures {
-                    destroy_texture(dev, &tex);
+                    destroy_texture(dev, &mut self.mem_pool, &tex);
                 }
             }
 
@@ -2981,9 +2963,12 @@ impl Drop for VulkanRenderer {
             dev.destroy_render_pass(self.shadow_render_pass, None);
 
             dev.destroy_buffer(self.ui_vb, None);
-            dev.free_memory(self.ui_vb_mem, None);
+            self.mem_pool.free(dev, self.ui_vb_alloc);
             dev.destroy_buffer(self.ui_ib, None);
-            dev.free_memory(self.ui_ib_mem, None);
+            self.mem_pool.free(dev, self.ui_ib_alloc);
+
+            // Libera los slabs de memoria GPU solo después de destruir todos los buffers/imágenes.
+            self.mem_pool.destroy_all(dev);
 
             for i in 0..FRAMES_IN_FLIGHT {
                 dev.unmap_memory(self.scene_memories[i]);
@@ -2997,18 +2982,33 @@ impl Drop for VulkanRenderer {
             }
             dev.destroy_sampler(self.shadow_sampler, None);
             dev.destroy_sampler(self.sampler_repeat, None);
+            dev.destroy_sampler(self.sampler_clamp_3d, None);
             dev.destroy_sampler(self.sampler_clamp, None);
             dev.destroy_pipeline(self.shadow_pipeline, None);
             dev.destroy_pipeline_layout(self.shadow_pipeline_layout, None);
-            dev.destroy_pipeline(self.mesh_pipeline, None);
+            for p in self.mesh_pipelines {
+                dev.destroy_pipeline(p, None);
+            }
             dev.destroy_pipeline_layout(self.mesh_pipeline_layout, None);
             dev.destroy_pipeline(self.bloom_pipeline, None);
             dev.destroy_pipeline_layout(self.bloom_pipeline_layout, None);
-            dev.destroy_pipeline(self.post_pipeline, None);
+            for p in self.post_pipelines {
+                dev.destroy_pipeline(p, None);
+            }
             dev.destroy_pipeline_layout(self.post_pipeline_layout, None);
             dev.destroy_pipeline(self.ui_pipeline, None);
             dev.destroy_pipeline_layout(self.ui_pipeline_layout, None);
             if self.pipeline_cache != vk::PipelineCache::null() {
+                if let Some(ref path) = self.pipeline_cache_path {
+                    if let Ok(data) = dev.get_pipeline_cache_data(self.pipeline_cache) {
+                        if !data.is_empty() {
+                            if let Some(parent) = path.parent() {
+                                let _ = std::fs::create_dir_all(parent);
+                            }
+                            let _ = std::fs::write(path, &data);
+                        }
+                    }
+                }
                 dev.destroy_pipeline_cache(self.pipeline_cache, None);
             }
             dev.destroy_descriptor_pool(self.descriptor_pool, None);

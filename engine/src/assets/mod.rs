@@ -1,6 +1,8 @@
 //! Cargador de modelos 3D glTF 2.0 binarios (`.glb`), texturas PNG embebidas
 //! y manifiesto `scene_manifest.json` generados por `tools/build_assets.py`.
 
+pub mod ktx;
+
 use crate::game::physics::Aabb;
 use glam::{Vec2, Vec3};
 use serde::Deserialize;
@@ -32,12 +34,16 @@ pub struct LoadedPrimitive {
     pub metallic: f32,
     pub roughness: f32,
     pub emissive_strength: f32,
+    /// Caja envolvente local para frustum culling y culling del pase de sombras.
+    pub bounds: Aabb,
 }
 
 #[derive(Debug, Clone)]
 pub struct LoadedModel {
     pub primitives: Vec<LoadedPrimitive>,
     pub images: Vec<DecodedImage>,
+    /// Nombre base de cada imagen (para emparejar con `assets/textures_gpu/<stem>.ktx`).
+    pub image_names: Vec<String>,
     /// `true` para mapas lineales (normal / metallic-roughness) que deben subirse como UNORM.
     pub is_linear_image: Vec<bool>,
 }
@@ -357,6 +363,10 @@ pub fn load_glb_model(glb_bytes: &[u8]) -> Result<LoadedModel, String> {
     let (doc, buffers, raw_images) =
         gltf::import_slice(glb_bytes).map_err(|e| format!("Error leyendo GLB: {e}"))?;
     let images: Vec<DecodedImage> = raw_images.iter().map(to_rgba8).collect();
+    let image_names: Vec<String> = doc
+        .images()
+        .map(|im| im.name().unwrap_or("").to_string())
+        .collect();
     let mut is_linear_image = vec![false; images.len()];
     let mut primitives = Vec::new();
 
@@ -384,6 +394,26 @@ pub fn load_glb_model(glb_bytes: &[u8]) -> Result<LoadedModel, String> {
                 .ok_or_else(|| "Primitiva sin índices".to_string())?
                 .into_u32()
                 .collect();
+
+            let mut bmin = [f32::INFINITY; 3];
+            let mut bmax = [f32::NEG_INFINITY; 3];
+            for p in &positions {
+                for c in 0..3 {
+                    bmin[c] = bmin[c].min(p[c]);
+                    bmax[c] = bmax[c].max(p[c]);
+                }
+            }
+            let bounds = if bmin[0].is_finite() {
+                Aabb {
+                    min: bmin,
+                    max: bmax,
+                }
+            } else {
+                Aabb {
+                    min: [0.0; 3],
+                    max: [0.0; 3],
+                }
+            };
 
             let vertices = positions
                 .into_iter()
@@ -433,6 +463,7 @@ pub fn load_glb_model(glb_bytes: &[u8]) -> Result<LoadedModel, String> {
                 metallic: pbr.metallic_factor(),
                 roughness: pbr.roughness_factor(),
                 emissive_strength,
+                bounds,
             });
         }
     }
@@ -440,6 +471,7 @@ pub fn load_glb_model(glb_bytes: &[u8]) -> Result<LoadedModel, String> {
     Ok(LoadedModel {
         primitives,
         images,
+        image_names,
         is_linear_image,
     })
 }

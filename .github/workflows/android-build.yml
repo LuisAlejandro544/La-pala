@@ -28,6 +28,21 @@ jobs:
           python3 tools/build_assets.py
           python3 -m unittest tools/test_assets.py
 
+      - name: Instalar astcenc y comprimir texturas a ASTC KTX1 (GPU móvil)
+        run: |
+          mkdir -p "$RUNNER_TEMP/astcenc"
+          curl -fsSL "https://github.com/ARM-software/astc-encoder/releases/download/5.2.0/astcenc-5.2.0-linux-x64.zip" -o "$RUNNER_TEMP/astcenc.zip"
+          unzip -q "$RUNNER_TEMP/astcenc.zip" -d "$RUNNER_TEMP/astcenc"
+          ASTC_BIN=$(find "$RUNNER_TEMP/astcenc" -type f \( -name "astcenc-sse4.1" -o -name "astcenc-avx2" -o -name "astcenc" \) | head -n 1)
+          if [ -z "$ASTC_BIN" ]; then
+            echo "::error::No se encontró binario astcenc tras descomprimir."
+            exit 1
+          fi
+          chmod +x "$ASTC_BIN"
+          sudo ln -sf "$ASTC_BIN" /usr/local/bin/astcenc
+          python3 tools/compress_textures.py --format astc --quality medium
+          ls -lh assets/textures_gpu | head -n 20
+
       - name: Instalar dependencias de sistema para audio Linux (alsa-sys)
         run: |
           sudo apt-get update
@@ -57,17 +72,52 @@ jobs:
       - name: Instalar cargo-ndk
         run: cargo install cargo-ndk --locked
 
+      - name: Descargar Khronos Vulkan Validation Layers (solo arm64-v8a, Apache-2.0, solo Debug)
+        run: |
+          mkdir -p "$RUNNER_TEMP/vvl" android/app/src/debug/jniLibs/arm64-v8a
+          VVL_URL=$(python3 - <<'PY'
+          import json, re, urllib.request
+          req = urllib.request.Request(
+              "https://api.github.com/repos/KhronosGroup/Vulkan-ValidationLayers/releases/latest",
+              headers={"User-Agent": "la-pala-ci"},
+          )
+          with urllib.request.urlopen(req, timeout=30) as resp:
+              data = json.load(resp)
+          for asset in data.get("assets", []):
+              name = asset.get("name", "")
+              if re.fullmatch(r"android-binaries-.*\.zip", name):
+                  print(asset["browser_download_url"])
+                  break
+          PY
+          )
+          if [ -z "$VVL_URL" ]; then
+            echo "::error::No se encontró asset android-binaries-*.zip en KhronosGroup/Vulkan-ValidationLayers."
+            exit 1
+          fi
+          echo "Descargando: $VVL_URL"
+          curl -fsSL "$VVL_URL" -o "$RUNNER_TEMP/vvl.zip"
+          unzip -q "$RUNNER_TEMP/vvl.zip" -d "$RUNNER_TEMP/vvl"
+          VVL_SO=$(find "$RUNNER_TEMP/vvl" -type f -path '*/arm64-v8a/libVkLayer_khronos_validation.so' | head -n 1)
+          if [ -z "$VVL_SO" ]; then
+            echo "::error::No se encontró arm64-v8a/libVkLayer_khronos_validation.so tras descomprimir."
+            exit 1
+          fi
+          cp "$VVL_SO" android/app/src/debug/jniLibs/arm64-v8a/libVkLayer_khronos_validation.so
+          ls -lh android/app/src/debug/jniLibs/arm64-v8a/libVkLayer_khronos_validation.so
+
       - name: Comprobar compilación y tests unitarios en Rust (cargo check / test / clean)
         working-directory: engine
         run: |
           cargo check --all-targets
+          cargo check --all-targets --features debug-validation
           cargo test --lib
+          cargo test --lib --features debug-validation
           cargo clean
 
-      - name: Compilar librería nativa Rust 64 bits (Vulkan 1.1 + Lua 5.5.1 + SVG 2)
+      - name: Compilar librería nativa Rust 64 bits (Vulkan 1.1 + Lua 5.5.1 + SVG 2 + Debug Validation)
         working-directory: engine
         run: |
-          cargo ndk -t arm64-v8a --platform 29 -o ../android/app/src/main/jniLibs build --release
+          cargo ndk -t arm64-v8a --platform 29 -o ../android/app/src/main/jniLibs build --release --features debug-validation
 
       - name: Configurar Gradle 9.9.4 (compatible con AGP 9.5.0)
         uses: gradle/actions/setup-gradle@v6
@@ -100,9 +150,22 @@ jobs:
           chmod +x ./gradlew
           ./gradlew assembleDebug
 
+      - name: Verificar capa Khronos y arquitectura exclusiva 64 bits en APK Debug
+        run: |
+          DBG_APK=$(ls android/app/build/outputs/apk/debug/*.apk | head -n 1)
+          if ! unzip -l "$DBG_APK" | grep -q 'lib/arm64-v8a/libVkLayer_khronos_validation.so'; then
+            echo "::error::El APK Debug no contiene lib/arm64-v8a/libVkLayer_khronos_validation.so."
+            exit 1
+          fi
+          if unzip -l "$DBG_APK" | grep -E 'lib/(armeabi-v7a|x86|x86_64)/'; then
+            echo "::error::El APK Debug contiene librerías de arquitectura no permitida."
+            exit 1
+          fi
+          ls -lh "$DBG_APK"
+
       - name: Limpiar keystore temporal
         if: always()
-        run: rm -f "$RUNNER_TEMP/la-pala-shared.jks"
+        run: rm -f "$RUNNER_TEMP/la-pala-shared.jks" "$RUNNER_TEMP/vvl.zip"
 
       - name: Subir APK descargable
         uses: actions/upload-artifact@v4

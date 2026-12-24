@@ -36,11 +36,12 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 | `cpal` + `hound` | `0.18.2` + `3.5` | Audio multicapa WAV PCM (`door_knock`, `scream`, `door_creak`, `light_switch`, `footstep`, `ambient_horror`, `phone_ring`, `power_out`) |
 | `gltf` + `image` | `1.4` + `0.25` | Modelos 3D `.glb` (AO en `COLOR_0`, normal y MR), texturas PNG y atlas tipográfico anti-aliased multi-peso |
 | Tipografía | DejaVu Sans Bold / Book | Atlas anti-aliased **`1024×512`** con **4 pesos** (`title`, `button`, `normal`, `small`, 468 glifos; licencia permisiva Bitstream Vera / DejaVu, respaldo `5×7`) |
-| Gráficos 3D | Vulkan 1.1 estricto | **PBR real (Cook-Torrance GGX)**, **sombras reales en linterna (Shadow Map `1024²` + PCF 3×3)**, **AO horneado**, bloom gaussiano separable, **ACES Filmic** + dithering anti-banding y **UI 9-slice con `UiPush` de 32 B** |
+| Gráficos 3D | Vulkan 1.1 estricto | **HDR lineal real** (`B10G11R11`/`RGBA16F`) antes del bloom, **PBR Cook-Torrance GGX**, **Hardware PCF** (`sampler2DShadow`), **anisotropía ≤ 8×** (solo 3D), **Specialization Constants** (`PATATA`..`MAX`), **frustum culling** en ambos pases, **pre-rotación nativa**, **`VkPipelineCache` en disco**, **`GpuMemoryPool` (slabs 16 MB)**, **ACES Filmic** post-bloom y **ASTC KTX1** con respaldo PNG |
+| Depuración (solo Debug) | Khronos Validation | `VK_LAYER_KHRONOS_validation` (`arm64-v8a`, Apache-2.0) + `VK_EXT_debug_utils` + botón flotante `LOG` y pantalla `DebugLogActivity` (filtros, copia, compartir `.txt`, interruptor `Khronos`) |
 | Gradle / `gradlew` | `9.9.4` | Empaquetado Android |
 | Android Gradle Plugin | `9.5.0` | Kotlin integrado nativamente (`jvmToolchain(17)`) |
 | Android NDK | `28.0.13004108` | Compilación `aarch64-linux-android` y `glslc --target-env=vulkan1.1` |
-| Python | `3.11+` (stdlib) | Generación procedural 3D (casa de 3 niveles + ciudad), 45 albedos + 29 mapas normales + 29 mapas MR + AO horneado + atlas de fuente + previews y tests |
+| Python | `3.11+` (stdlib) | Generación procedural 3D (casa de 3 niveles + ciudad), 45 albedos + 29 mapas normales + 29 mapas MR + AO horneado + atlas de fuente + compresión KTX1 (`compress_textures.py`) + previews y tests |
 
 ## Instalación y pruebas rápidas (modelos y assets)
 ```bash
@@ -50,9 +51,9 @@ python3 -m unittest tools/test_assets.py -v
 ```
 
 ## Compilar el APK desde el teléfono (GitHub Actions)
-- **APK Debug (en cada `push` a `main` o ejecución manual):** workflow **Compilar APK Android 64 bits (Vulkan 1.1)** (`android-build.yml`). Usa la misma firma del *Release* si están configurados los secrets en GitHub.
-- **APK Release firmado (solo al publicar un GitHub Release con etiqueta `>= v1.0`, ej. `v1.0`, `v1.1`, `v2.0` o `release-v1.0`):** workflow **Publicar APK Release Android 64 bits (Vulkan 1.1)** (`android-release.yml`). Toma las notas desde [`CHANGELOG.md`](CHANGELOG.md), verifica la firma con `apksigner` y adjunta el APK al Release.
-- **APK más ligero:** tanto en `debug` como en `release`, Gradle excluye `assets/textures/` y `assets/models/*.obj`/`.mtl` porque las texturas ya van incrustadas en los `.glb` (siguen en el repo para `tools/`).
+- **APK Debug (en cada `push` a `main` o ejecución manual):** workflow **Compilar APK Android 64 bits (Vulkan 1.1)** (`android-build.yml`). Incluye compresión de texturas **ASTC KTX1** (`astcenc 5.2.0`), la capa **Khronos Vulkan Validation Layers** (`arm64-v8a`, feature `debug-validation`), la pantalla de registros **`DebugLogActivity`** (botón flotante `LOG`) y la misma firma del *Release* si están configurados los secrets en GitHub.
+- **APK Release firmado (solo al publicar un GitHub Release con etiqueta `>= v1.0`, ej. `v1.0`, `v1.1`, `v2.0` o `release-v1.0`):** workflow **Publicar APK Release Android 64 bits (Vulkan 1.1)** (`android-release.yml`). Incluye **ASTC KTX1**, **excluye por completo** las capas de validación y la pantalla de logs Debug, toma las notas desde [`CHANGELOG.md`](CHANGELOG.md), verifica la firma con `apksigner` y adjunta el APK al Release.
+- **APK más ligero:** tanto en `debug` como en `release`, Gradle excluye `assets/textures/` y `assets/models/*.obj`/`.mtl` porque las texturas ya van comprimidas en `assets/textures_gpu/*.ktx` (y con respaldo PNG incrustado en los `.glb`).
 
 ### Secrets de GitHub para firmar el APK (`Settings → Secrets and variables → Actions`)
 - `ANDROID_KEYSTORE_BASE64` — archivo `.jks`/`.keystore` convertido a Base64 en una sola línea.

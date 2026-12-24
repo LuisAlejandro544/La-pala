@@ -45,7 +45,8 @@ android {
     }
 
     // Excluye activos que solo usan las herramientas de desarrollo en `tools/`
-    // (carpeta `textures/`, ya embebida en los `.glb`, y modelos de inspección `.obj`/`.mtl`).
+    // (carpeta `textures/` PNG sin comprimir y modelos de inspección `.obj`/`.mtl`).
+    // La carpeta `textures_gpu/` (ASTC/ETC2 KTX1 generada en CI) SÍ se incluye en el APK.
     // Aplica por igual a APKs debug y release sin borrar archivos del repositorio.
     androidResources {
         ignoreAssetsPattern =
