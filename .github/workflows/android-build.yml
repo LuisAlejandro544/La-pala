@@ -73,21 +73,68 @@ jobs:
         run: cargo install cargo-ndk --locked
 
       - name: Descargar Khronos Vulkan Validation Layers (solo arm64-v8a, Apache-2.0, solo Debug)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p "$RUNNER_TEMP/vvl" android/app/src/debug/jniLibs/arm64-v8a
           VVL_URL=$(python3 - <<'PY'
-          import json, re, urllib.request
-          req = urllib.request.Request(
-              "https://api.github.com/repos/KhronosGroup/Vulkan-ValidationLayers/releases/latest",
-              headers={"User-Agent": "la-pala-ci"},
-          )
-          with urllib.request.urlopen(req, timeout=30) as resp:
-              data = json.load(resp)
-          for asset in data.get("assets", []):
-              name = asset.get("name", "")
-              if re.fullmatch(r"android-binaries-.*\.zip", name):
-                  print(asset["browser_download_url"])
-                  break
+          import json, os, re, sys, urllib.request
+
+          repo = "KhronosGroup/Vulkan-ValidationLayers"
+          token = os.environ.get("GH_TOKEN", "").strip()
+
+          def find_via_api():
+              headers = {
+                  "User-Agent": "la-pala-ci",
+                  "Accept": "application/vnd.github+json",
+              }
+              if token:
+                  headers["Authorization"] = f"Bearer {token}"
+              req = urllib.request.Request(
+                  f"https://api.github.com/repos/{repo}/releases/latest",
+                  headers=headers,
+              )
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  data = json.load(resp)
+              for asset in data.get("assets", []):
+                  name = asset.get("name", "")
+                  if re.fullmatch(r"android-binaries-.*\.zip", name):
+                      return asset["browser_download_url"]
+              return ""
+
+          def find_via_web():
+              req = urllib.request.Request(
+                  f"https://github.com/{repo}/releases/latest",
+                  headers={"User-Agent": "la-pala-ci"},
+              )
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  final_url = resp.geturl()
+              tag = final_url.rstrip("/").split("/")[-1]
+              if not tag or tag == "latest":
+                  return ""
+              assets_req = urllib.request.Request(
+                  f"https://github.com/{repo}/releases/expanded_assets/{tag}",
+                  headers={"User-Agent": "la-pala-ci"},
+              )
+              with urllib.request.urlopen(assets_req, timeout=30) as resp:
+                  html = resp.read().decode("utf-8", errors="ignore")
+              match = re.search(
+                  rf"/{re.escape(repo)}/releases/download/[^\"'<>]+/android-binaries-[^\"'<>]+\.zip",
+                  html,
+              )
+              if match:
+                  return f"https://github.com{match.group(0)}"
+              return ""
+
+          url = ""
+          try:
+              url = find_via_api()
+          except Exception as exc:
+              print(f"API GitHub falló ({exc}); usando respaldo web sin límite de API.", file=sys.stderr)
+          if not url:
+              url = find_via_web()
+          if url:
+              print(url)
           PY
           )
           if [ -z "$VVL_URL" ]; then
@@ -95,7 +142,7 @@ jobs:
             exit 1
           fi
           echo "Descargando: $VVL_URL"
-          curl -fsSL "$VVL_URL" -o "$RUNNER_TEMP/vvl.zip"
+          curl -fsSL --retry 3 --retry-delay 3 --retry-connrefused "$VVL_URL" -o "$RUNNER_TEMP/vvl.zip"
           unzip -q "$RUNNER_TEMP/vvl.zip" -d "$RUNNER_TEMP/vvl"
           VVL_SO=$(find "$RUNNER_TEMP/vvl" -type f -path '*/arm64-v8a/libVkLayer_khronos_validation.so' | head -n 1)
           if [ -z "$VVL_SO" ]; then
