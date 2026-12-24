@@ -102,7 +102,7 @@ float computeFlashlightShadow(vec4 lightClip, float ndl, float invRes, float bia
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || proj.z <= 0.0 || proj.z >= 1.0) {
         return 1.0;
     }
-    float bias = max(0.0028 * (1.0 - ndl), 0.00055) * biasScale;
+    float bias = max(0.0018 * (1.0 - ndl), 0.00035) * biasScale;
     float refDepth = clamp(proj.z - bias, 0.0, 1.0);
     float r = invRes * 1.15;
     float lit = 0.0;
@@ -169,10 +169,11 @@ void main() {
         if (i >= activeLights) {
             break;
         }
+        bool isFlashlight = uScene.lightPos[i].w > 1.5;
         float intensity = uScene.lightCol[i].a;
         vec3 Lvec = uScene.lightPos[i].xyz - inWorldPos;
         float d2 = max(dot(Lvec, Lvec), 0.01);
-        float range2 = intensity * 16.0 + 11.0;
+        float range2 = isFlashlight ? (intensity * 100.0 + 180.0) : (intensity * 16.0 + 11.0);
         if (d2 >= range2) {
             continue;
         }
@@ -186,13 +187,16 @@ void main() {
         float dist = d2 * invDist;
         float win = 1.0 - d2 / range2;
         win *= win;
-        float atten = intensity * win / (1.0 + 0.15 * dist + 0.082 * d2);
+        float atten = isFlashlight
+            ? (intensity * win / (1.0 + 0.09 * dist + 0.018 * d2))
+            : (intensity * win / (1.0 + 0.15 * dist + 0.082 * d2));
 
-        // Cono focal de la linterna + sombra proyectada real Hardware PCF
-        if (uScene.lightPos[i].w > 1.5) {
+        // Cono focal de la linterna (centro intenso + halo suave) y sombra Hardware PCF
+        if (isFlashlight) {
             float cosAng = dot(-L, camForward);
-            float cone = smoothstep(0.70, 0.94, cosAng);
-            float nearFill = smoothstep(1.25, 0.12, dist) * 0.28;
+            float cone = smoothstep(0.66, 0.91, cosAng);
+            float hotspot = smoothstep(0.90, 0.985, cosAng) * 0.45;
+            float nearFill = (1.0 - smoothstep(0.15, 1.60, dist)) * 0.28;
             float shadow = 1.0;
             if (doShadow && i == 0) {
                 float gndl = max(dot(geomN, L), 0.0);
@@ -203,7 +207,7 @@ void main() {
                     uScene.shadowParams.z
                 );
             }
-            atten *= (cone + nearFill) * shadow;
+            atten *= (cone + hotspot + nearFill) * shadow;
             if (atten <= 0.0005) {
                 continue;
             }

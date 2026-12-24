@@ -95,7 +95,7 @@ pub(crate) fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 
     // 1. Linterna del jugador en primer lugar (solo si está disponible y encendida)
     if sim.flashlight_on && sim.flashlight_available {
         out_pos[0] = [eye.x, eye.y - 0.08, eye.z, 2.0];
-        out_col[0] = [0.98, 0.94, 0.86, 2.85];
+        out_col[0] = [0.98, 0.94, 0.84, 3.80];
         slot = 1;
     }
 

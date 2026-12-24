@@ -55,27 +55,40 @@ mod impl_debug {
             })
             .unwrap_or(false);
 
-        let has_ext = unsafe { entry.enumerate_instance_extension_properties(None) }
-            .map(|exts| {
-                exts.iter().any(|e| {
-                    let name = unsafe { CStr::from_ptr(e.extension_name.as_ptr()) };
-                    name == debug_utils::NAME
+        let layer_name_c = CString::new(VALIDATION_LAYER_NAME).unwrap();
+        let has_layer_ext = |layer: Option<&CStr>| {
+            unsafe { entry.enumerate_instance_extension_properties(layer) }
+                .map(|exts| {
+                    exts.iter().any(|e| {
+                        let name = unsafe { CStr::from_ptr(e.extension_name.as_ptr()) };
+                        name == debug_utils::NAME
+                    })
                 })
-            })
-            .unwrap_or(false);
+                .unwrap_or(false)
+        };
+        let has_ext_global = has_layer_ext(None);
+        // En muchos móviles Android el driver no expone VK_EXT_debug_utils globalmente:
+        // la extensión la aporta directamente VK_LAYER_KHRONOS_validation.
+        let has_ext_from_layer = if has_layer && !has_ext_global {
+            has_layer_ext(Some(layer_name_c.as_c_str()))
+        } else {
+            false
+        };
+        let has_ext = has_ext_global || has_ext_from_layer;
 
         if has_layer && has_ext {
+            let source = if has_ext_global { "loader" } else { "capa Khronos" };
             log::info!(
-                "Activando {VALIDATION_LAYER_NAME} + VK_EXT_debug_utils (solo build Debug)."
+                "Activando {VALIDATION_LAYER_NAME} + VK_EXT_debug_utils vía {source} (solo build Debug)."
             );
             ValidationSetup {
-                layer_name_c: Some(CString::new(VALIDATION_LAYER_NAME).unwrap()),
+                layer_name_c: Some(layer_name_c),
                 enable_debug_utils: true,
                 messenger_info,
             }
         } else {
             log::warn!(
-                "Validación Vulkan no disponible en este dispositivo (capa={has_layer}, VK_EXT_debug_utils={has_ext})."
+                "Validación Vulkan no disponible en este dispositivo (capa={has_layer}, ext_global={has_ext_global}, ext_capa={has_ext_from_layer})."
             );
             ValidationSetup {
                 layer_name_c: None,

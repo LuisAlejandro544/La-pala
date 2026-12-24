@@ -1067,7 +1067,7 @@ impl VulkanRenderer {
         let shadow_enabled = sim.flashlight_on && sim.flashlight_available && q_level >= 2.0;
         let shadow_pos = eye + cam_forward * 0.05 - Vec3::Y * 0.06;
         let light_view = look_at_rh_roll(shadow_pos, shadow_pos + cam_forward, 0.0);
-        let light_proj = perspective_vk(92.0_f32.to_radians(), 1.0, 0.16, 16.0);
+        let light_proj = perspective_vk(92.0_f32.to_radians(), 1.0, 0.30, 26.0);
         let light_view_proj = light_proj * light_view;
         let inv_shadow_res = 1.0 / (self.shadow_target.extent.width.max(1) as f32);
 
