@@ -13,6 +13,7 @@ pub struct SwapchainBundle {
     pub handle: vk::SwapchainKHR,
     pub format: vk::Format,
     pub extent: vk::Extent2D,
+    pub logical_extent: vk::Extent2D,
     pub images: Vec<vk::Image>,
     pub image_views: Vec<vk::ImageView>,
     pub depth_image: vk::Image,
@@ -239,9 +240,22 @@ impl VulkanContext {
         )?;
 
         log::info!(
-            "Capacidades Vulkan 1.1: anisotropia={max_anisotropy:.1}x, ASTC={supports_astc}, ETC2={supports_etc2}, pre_transform={:?} ({:.0}°)",
+            "Capacidades Vulkan 1.1: anisotropia={max_anisotropy:.1}x, ASTC={supports_astc}, ETC2={supports_etc2}, caps_cur={}x{}, min={}x{}, max={}x{}, win={}x{}, cur_tf={:?}, pre_tf={:?} ({:.0}°), sc={}x{}, logical={}x{}",
+            caps.current_extent.width,
+            caps.current_extent.height,
+            caps.min_image_extent.width,
+            caps.min_image_extent.height,
+            caps.max_image_extent.width,
+            caps.max_image_extent.height,
+            win_w,
+            win_h,
+            caps.current_transform,
             swapchain_bundle.pre_transform,
-            swapchain_bundle.pre_rotate_z_deg
+            swapchain_bundle.pre_rotate_z_deg,
+            swapchain_bundle.extent.width,
+            swapchain_bundle.extent.height,
+            swapchain_bundle.logical_extent.width,
+            swapchain_bundle.logical_extent.height,
         );
 
         Ok(Self {
@@ -285,8 +299,8 @@ impl VulkanContext {
         .map_err(|e| format!("Error leyendo formatos al recrear swapchain: {e}"))?;
         let surface_format = pick_surface_format(&formats);
 
-        let w = if width > 0 { width } else { self.swapchain.extent.width.max(1) };
-        let h = if height > 0 { height } else { self.swapchain.extent.height.max(1) };
+        let w = if width > 0 { width } else { self.swapchain.logical_extent.width.max(1) };
+        let h = if height > 0 { height } else { self.swapchain.logical_extent.height.max(1) };
         let old_handle = self.swapchain.handle;
 
         let new_bundle = create_swapchain_bundle(
@@ -405,20 +419,7 @@ impl VulkanContext {
 
     /// Devuelve el tamaño lógico horizontal del viewport tras aplicar pre-rotación nativa.
     pub fn logical_extent(&self) -> vk::Extent2D {
-        let e = self.swapchain.extent;
-        if self.swapchain.pre_transform.intersects(
-            vk::SurfaceTransformFlagsKHR::ROTATE_90 | vk::SurfaceTransformFlagsKHR::ROTATE_270,
-        ) {
-            vk::Extent2D {
-                width: e.height.max(1),
-                height: e.width.max(1),
-            }
-        } else {
-            vk::Extent2D {
-                width: e.width.max(1),
-                height: e.height.max(1),
-            }
-        }
+        self.swapchain.logical_extent
     }
 
     /// Reserva memoria GPU priorizando `LAZILY_ALLOCATED` (TBDR SRAM) con respaldo `DEVICE_LOCAL`.
@@ -770,7 +771,7 @@ fn create_swapchain_bundle(
         vk::SurfaceTransformFlagsKHR::ROTATE_180,
         vk::SurfaceTransformFlagsKHR::ROTATE_270,
     ];
-    let pre_transform = if supported_pre.contains(&caps.current_transform)
+    let requested_pre = if supported_pre.contains(&caps.current_transform)
         && caps.supported_transforms.contains(caps.current_transform)
     {
         caps.current_transform
@@ -783,20 +784,60 @@ fn create_swapchain_bundle(
         caps.current_transform
     };
 
-    let pre_rotate_z_deg = match pre_transform {
-        vk::SurfaceTransformFlagsKHR::ROTATE_90 => 90.0,
-        vk::SurfaceTransformFlagsKHR::ROTATE_180 => 180.0,
-        vk::SurfaceTransformFlagsKHR::ROTATE_270 => 270.0,
-        _ => 0.0,
-    };
-
-    let extent = if caps.current_extent.width != u32::MAX {
+    let raw_extent = if caps.current_extent.width != u32::MAX {
         caps.current_extent
     } else {
         vk::Extent2D {
             width: win_w.clamp(caps.min_image_extent.width, caps.max_image_extent.width),
             height: win_h.clamp(caps.min_image_extent.height, caps.max_image_extent.height),
         }
+    };
+
+    // MainActivity está bloqueada en horizontal (sensorLandscape): el viewport lógico SIEMPRE es W >= H.
+    // Algunos drivers Android reportan currentExtent ya en horizontal (W x H) junto con ROTATE_90/270;
+    // antes logical_extent() lo invertía a (H x W) y aplastaba/estiraba toda la UI y el 3D (~4x).
+    let (logical_extent, extent, pre_transform, pre_rotate_z_deg) = if matches!(
+        requested_pre,
+        vk::SurfaceTransformFlagsKHR::ROTATE_90 | vk::SurfaceTransformFlagsKHR::ROTATE_270
+    ) {
+        let logical = vk::Extent2D {
+            width: raw_extent.width.max(raw_extent.height).max(1),
+            height: raw_extent.width.min(raw_extent.height).max(1),
+        };
+        let rotated = vk::Extent2D {
+            width: logical.height,
+            height: logical.width,
+        };
+        let rotated_ok = rotated.width >= caps.min_image_extent.width
+            && rotated.width <= caps.max_image_extent.width
+            && rotated.height >= caps.min_image_extent.height
+            && rotated.height <= caps.max_image_extent.height;
+        let deg = if requested_pre == vk::SurfaceTransformFlagsKHR::ROTATE_90 {
+            90.0
+        } else {
+            270.0
+        };
+        if rotated_ok {
+            (logical, rotated, requested_pre, deg)
+        } else if caps
+            .supported_transforms
+            .contains(vk::SurfaceTransformFlagsKHR::IDENTITY)
+        {
+            (logical, raw_extent, vk::SurfaceTransformFlagsKHR::IDENTITY, 0.0)
+        } else {
+            (logical, raw_extent, requested_pre, deg)
+        }
+    } else {
+        let deg = if requested_pre == vk::SurfaceTransformFlagsKHR::ROTATE_180 {
+            180.0
+        } else {
+            0.0
+        };
+        let logical = vk::Extent2D {
+            width: raw_extent.width.max(1),
+            height: raw_extent.height.max(1),
+        };
+        (logical, raw_extent, requested_pre, deg)
     };
 
     let mut image_count = caps.min_image_count.saturating_add(1);
@@ -924,6 +965,7 @@ fn create_swapchain_bundle(
         handle,
         format: surface_format.format,
         extent,
+        logical_extent,
         images,
         image_views,
         depth_image,

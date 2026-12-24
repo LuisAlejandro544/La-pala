@@ -625,7 +625,7 @@ impl VulkanRenderer {
             );
         }
 
-        let pending_extent = (ctx.swapchain.extent.width, ctx.swapchain.extent.height);
+        let pending_extent = (ctx.logical_extent().width, ctx.logical_extent().height);
 
         Ok(Self {
             ctx,
@@ -2158,7 +2158,7 @@ impl VulkanRenderer {
     ) -> f32 {
         if keep_aspect {
             let tex_aspect = (tex.width.max(1) as f32) / (tex.height.max(1) as f32);
-            (el_h * tex_aspect / aspect.max(0.5)).min(el_w.max(0.05) * 1.4)
+            (el_h * tex_aspect / aspect.max(0.5)).min(el_w.max(0.01))
         } else {
             el_w
         }

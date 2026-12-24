@@ -190,7 +190,7 @@ fn layout_node<'a>(
         let ch = child.h.max(0.01);
         if child.keep_aspect {
             if let Some(tex_ar) = svg_aspect(child) {
-                cw = (ch * tex_ar / aspect.max(0.5)).min(child.w.max(0.05) * 1.4);
+                cw = (ch * tex_ar / aspect.max(0.5)).min(child.w.max(0.01));
             }
         }
         total_grow += child.flex_grow.max(0.0);
