@@ -32,3 +32,7 @@ licencia CC0 (sin obligación de abrir el código del proyecto):
   22050 Hz mono 16 bits con ffmpeg.)
 - ambient_horror.wav: Bucle de atmósfera nocturna grave (zumbido y ruido rosa
   filtrado) generado localmente para el juego.
+- chapala_radio.wav: Audio proporcionado por el usuario
+  (`carniceria-chapala-avi.mp3`), convertido a WAV PCM 22050 Hz mono 16 bits con
+  filtro suave de radio AM, compresión, normalización y fundidos de entrada/salida
+  para bucle limpio dentro de la radio de la carnicería.

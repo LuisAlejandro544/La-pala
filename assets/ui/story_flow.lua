@@ -142,6 +142,42 @@ global Story = {
             objective_icon = "svg/icon_window.svg",
             on_enter = "unlock_dream_city",
         },
+        CHAPALA_ENTER_CUTSCENE = {
+            objective_key = "obj_chapala_cutscene",
+            dialogue_key  = "dlg_chapala_spot",
+            spade_visible = true,
+            power_out = true,
+            city_unlocked = true,
+            objective_icon = "svg/icon_spade_alert.svg",
+            on_enter = "play_chapala_cutscene",
+        },
+        CHAPALA_ESCAPE = {
+            objective_key = "obj_chapala_escape",
+            dialogue_key  = "dlg_chapala_run",
+            spade_visible = true,
+            power_out = true,
+            city_unlocked = true,
+            job_chase = true,
+            objective_icon = "svg/icon_spade_alert.svg",
+            on_enter = "start_chapala_chase",
+        },
+        CHAPALA_SCREAMER = {
+            objective_key = "obj_chapala_screamer",
+            dialogue_key  = "dlg_jumpscare",
+            spade_visible = true,
+            power_out = true,
+            city_unlocked = true,
+            objective_icon = "svg/icon_spade_alert.svg",
+            on_enter = "trigger_chapala_screamer",
+        },
+        WORK_METER_FULL = {
+            objective_key = "obj_work_full",
+            dialogue_key  = "dlg_work_full",
+            power_out = true,
+            city_unlocked = true,
+            objective_icon = "svg/icon_spade_alert.svg",
+            on_enter = "trigger_work_gameover",
+        },
         ESCAPED = {
             objective_key = "obj_escaped",
             dialogue_key  = "dlg_escaped_window",
@@ -192,6 +228,18 @@ function Story.next_stage(current, event)
         return "NIGHTMARE_JUMPSCARE"
     elseif current == "NIGHTMARE_JUMPSCARE" and event == "jumpscare_recovered" then
         return "DREAM_CITY_ROAM"
+    elseif current == "DREAM_CITY_ROAM" and event == "entered_chapala" then
+        return "CHAPALA_ENTER_CUTSCENE"
+    elseif current == "CHAPALA_ENTER_CUTSCENE" and event == "chapala_cutscene_finished" then
+        return "CHAPALA_ESCAPE"
+    elseif current == "CHAPALA_ESCAPE" and event == "chapala_caught_screamer" then
+        return "CHAPALA_SCREAMER"
+    elseif current == "CHAPALA_ESCAPE" and event == "work_meter_depleted" then
+        return "WORK_METER_FULL"
+    elseif current == "CHAPALA_SCREAMER" and event == "chapala_screamer_ended" then
+        return "CHAPALA_ESCAPE"
+    elseif current == "CHAPALA_SCREAMER" and event == "work_meter_depleted" then
+        return "WORK_METER_FULL"
     end
     return current
 end

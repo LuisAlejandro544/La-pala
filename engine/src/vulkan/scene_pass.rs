@@ -117,11 +117,30 @@ pub(crate) fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 
         slot += 1;
     }
 
-    // 3. Aura espeluznante alrededor del PNG de la solicitud de empleo durante el apagón
+    // 3. Aura espeluznante alrededor del PNG de la solicitud de empleo durante el apagón o Chapala
     if sim.job_active && slot < 12 {
         out_pos[slot] = [sim.job_pos.x, sim.job_pos.y + 1.18, sim.job_pos.z, 1.0];
         out_col[slot] = [1.0, 0.24, 0.20, 3.2];
         slot += 1;
+    } else if sim.city_unlocked && slot < 12 {
+        // Resalta sutilmente la solicitud más cercana que patrulla la calle o la del estante
+        let nearest = sim
+            .roaming_jobs
+            .iter()
+            .map(|r| (r.pos.distance_squared(eye), r.pos))
+            .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        if let Some((d2, pos)) = nearest {
+            if d2 < 24.0 * 24.0 {
+                out_pos[slot] = [pos.x, pos.y + 1.08, pos.z, 1.0];
+                out_col[slot] = [1.0, 0.26, 0.18, 2.1];
+                slot += 1;
+            }
+        } else if sim.chapala_shelf_pos().distance_squared(eye) < 14.0 * 14.0 {
+            let sp = sim.chapala_shelf_pos();
+            out_pos[slot] = [sp.x, sp.y + 0.18, sp.z - 0.35, 1.0];
+            out_col[slot] = [1.0, 0.56, 0.24, 1.4];
+            slot += 1;
+        }
     }
 
     if let Some(m) = &sim.manifest {
@@ -418,6 +437,35 @@ pub(crate) fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32, f32
         let forward_js = Vec3::new(0.0, 0.12, -1.0).normalize();
         let roll = (sim.time_sec * 44.0).sin() * 0.095;
         return (eye, eye + forward_js, forward_js.x.atan2(forward_js.z), forward_js.y.asin(), roll);
+    }
+
+    if sim.story.stage == StoryStage::ChapalaEnterCutscene {
+        // Cinemática de entrada: camina hacia el estante mirando la solicitud de Carnicería Chapala
+        let t = sim.chapala_cutscene_timer;
+        let walk_bob = if t < 2.2 {
+            (sim.run_bob_phase * 2.0).sin() * 0.026
+        } else {
+            0.0
+        };
+        let shake = if t >= crate::game::chapala::CHAPALA_INSULT_AT_SECS {
+            ((t - crate::game::chapala::CHAPALA_INSULT_AT_SECS) / 2.2).clamp(0.0, 1.0) * 0.028
+        } else {
+            0.0
+        };
+        eye.y = sim.player_pos.y + sim.eye_height + walk_bob + (sim.time_sec * 36.0).sin() * shake * 0.5;
+        eye.x += (sim.time_sec * 46.0).cos() * shake;
+        let shelf = sim.chapala_shelf_pos() + Vec3::new(0.0, 0.06, -0.10);
+        let aim = (shelf - eye).normalize_or_zero();
+        let roll = (sim.time_sec * 22.0).sin() * shake * 1.1;
+        return (eye, eye + aim, aim.x.atan2(aim.z), aim.y.clamp(-0.95, 0.95).asin(), roll);
+    }
+
+    if sim.story.stage == StoryStage::ChapalaScreamer {
+        // Screamer de pie: NO tira al piso, mantiene la altura de ojos con sacudida intensa
+        eye.y = sim.player_pos.y + sim.eye_height + (sim.time_sec * 64.0).sin() * 0.065;
+        eye.x += (sim.time_sec * 82.0).cos() * 0.075;
+        let roll = (sim.time_sec * 46.0).sin() * 0.085;
+        return (eye, eye + forward, yaw, pitch, roll);
     }
 
     // Balanceo biomecánico en primera persona: caminar suave, correr con figura-8 y roll real

@@ -61,3 +61,68 @@ def build_job_app(tex: Dict[str, str]) -> SceneModel:
     # Hoja doble cara vertical (0.86m x 1.16m) centrada en el origen
     model.add_box("job_app_mat", (0.0, 0.0, 0.0), (0.86, 1.16, 0.012), uv_per_face=True)
     return model
+
+
+def build_job_app_chapala(tex: Dict[str, str]) -> SceneModel:
+    """Construye `job_app_chapala.glb`: versión Carnicería Chapala apoyada sobre el estante."""
+    model = SceneModel("solicitud_empleo_chapala")
+    model.ensure_material(Material(
+        "job_app_chapala_mat",
+        texture_path=tex["job_app_chapala"],
+        roughness=0.50,
+        double_sided=True,
+        emissive=(0.62, 0.44, 0.38),
+    ))
+    # Tamaño de hoja visible sobre el estante (0.64m x 0.84m)
+    model.add_box("job_app_chapala_mat", (0.0, 0.0, 0.0), (0.64, 0.84, 0.012), uv_per_face=True)
+    return model
+
+
+def build_vintage_radio(tex: Dict[str, str]) -> SceneModel:
+    """
+    Construye `vintage_radio.glb`: radio clásica de sobremesa AM/FM con gabinete
+    de madera nogal, rejilla de tela, dial ámbar iluminado, dos perillas giratorias,
+    patas pequeñas, asa superior y antena telescópica inclinada.
+    Mira hacia +Z en su espacio local.
+    """
+    model = SceneModel("radio_vintage_amfm")
+    model.ensure_material(Material("radio_wood_mat", texture_path=tex["radio_wood"], roughness=0.52))
+    model.ensure_material(Material(
+        "radio_front_mat",
+        texture_path=tex["radio_front"],
+        roughness=0.38,
+        emissive=(0.48, 0.32, 0.12),
+    ))
+    model.ensure_material(Material("radio_brass_mat", base_color=(0.82, 0.66, 0.30, 1.0), metallic=0.86, roughness=0.28))
+    model.ensure_material(Material("radio_bakelite_mat", base_color=(0.14, 0.10, 0.08, 1.0), metallic=0.10, roughness=0.30))
+    model.ensure_material(Material("radio_chrome_mat", base_color=(0.76, 0.78, 0.82, 1.0), metallic=0.92, roughness=0.20))
+
+    # 4 patitas de goma/latón (base Y = 0)
+    for fx in (-0.17, 0.17):
+        for fz in (-0.075, 0.075):
+            model.add_cylinder("radio_bakelite_mat", (fx, 0.0, fz), (fx, 0.022, fz), 0.018, 0.015, segments=8)
+
+    # Gabinete principal de madera nogal (0.44m ancho x 0.24m alto x 0.20m fondo)
+    model.add_box("radio_wood_mat", (0.0, 0.142, 0.0), (0.44, 0.24, 0.20), uv_per_face=True)
+
+    # Panel frontal con rejilla acústica y dial analógico ámbar (+Z)
+    model.add_box("radio_front_mat", (0.0, 0.142, 0.102), (0.41, 0.21, 0.008), uv_per_face=True)
+
+    # Moldura superior fina de latón
+    model.add_box("radio_brass_mat", (0.0, 0.264, 0.0), (0.446, 0.008, 0.206))
+
+    # Dos perillas giratorias inferiores (VOL y TUN) en frente derecha
+    for kx in (0.082, 0.148):
+        model.add_cylinder("radio_bakelite_mat", (kx, 0.088, 0.105), (kx, 0.088, 0.128), 0.020, 0.018, segments=12)
+        model.add_cylinder("radio_brass_mat", (kx, 0.088, 0.128), (kx, 0.088, 0.132), 0.014, 0.014, segments=12)
+
+    # Asa superior cromada de transporte
+    model.add_box("radio_chrome_mat", (-0.095, 0.278, 0.0), (0.014, 0.028, 0.020))
+    model.add_box("radio_chrome_mat", (0.095, 0.278, 0.0), (0.014, 0.028, 0.020))
+    model.add_box("radio_bakelite_mat", (0.0, 0.292, 0.0), (0.204, 0.016, 0.022))
+
+    # Antena telescópica cromada inclinada hacia atrás y arriba
+    model.add_cylinder("radio_chrome_mat", (0.165, 0.262, -0.068), (0.265, 0.54, -0.14), 0.006, 0.003, segments=8)
+    model.add_sphere("radio_chrome_mat", (0.265, 0.54, -0.14), (0.010, 0.010, 0.010), rings=6, segments=8)
+
+    return model

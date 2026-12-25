@@ -14,9 +14,21 @@ Todo lo implementado hasta el lanzamiento inicial jugable en Android (`arm64-v8a
 
 ---
 
-## v1.1 — Pulido táctil, optimización extra y preparación para tiendas de terceros (Próximo)
+## v1.1 — Carnicería Chapala, mecánica de chamba y pulido (En desarrollo)
+
+### Implementado en esta versión
+- **Nuevo edificio transitable — Carnicería Chapala:** fachada/zócalo rojo, toldo rojiblanco con faldón frontal, letrero luminoso, interior en azulejo cerámico, vitrina refrigerada, mesa lateral y estante trasero con **`job_app_chapala.glb`**.
+- **Radio vintage AM/FM (`vintage_radio.glb`):** modelo 3D detallado sobre la mesa oeste reproduciendo `assets/audio/chapala_radio.wav` (convertido desde el audio aportado por el usuario con filtro AM, compresión y fundidos de bucle) con atenuación espacial real (`VoiceTag::Radio`).
+- **Misión, cinemática e insulto:** `ChapalaEnterCutscene` camina hacia el estante del fondo, el protagonista insulta la solicitud y reaparece la solicitud original iniciando `ChapalaEscape`.
+- **Solicitudes patrullando la ciudad y screamer de pie:** **5 solicitudes** patrullan las avenidas y persiguen al jugador (`14.5 m`). Al atraparte lanzan `ChapalaScreamer` (sin tirarte al piso, **+5%**, cooldown `2.6 s`).
+- **Barra de «Ganas de chambear» (`0% → 100%`):** se activa solo al entrar a Carnicería Chapala, sube **+1% cada 3 s** mirando solicitudes con línea de visión despejada y termina la partida al llegar al **100%** (`WorkMeterFull` / `¡100% CHAMBEADOR!`, sin animación de muerte aún).
+- **Lámina de preview y pruebas:** `renders/chapala_sheet.png` en `render_preview.py` y nuevas validaciones en `tools/test_assets.py`.
+
+### Pendiente dentro de v1.1
+- **Actualizar el texto visible de «Más del juego»** (`more_version`) a `v1.1` cuando se publique el lanzamiento.
+- **Animación de derrota al 100% de ganas de chambear** (pendiente para después del primer release v1.1).
 - **Icono oficial del APK y splash:** agregar `mipmap-*` y `ic_launcher` sin marcas registradas.
-- **Feedback táctil y vibración:** pulso háptico opcional al tocar la puerta, abrir la caja, vibración real cuando suena el celular y en el susto final.
+- **Feedback táctil y vibración:** pulso háptico opcional al tocar la puerta, abrir la caja, vibración real cuando suena el celular y en los screamers.
 - **Animación de solapas de caja:** transición suave de solapas en `box_closed` → `box_open`.
 - **Localización extra:** variantes regionales de `.txt` (rioplatense, neutro, etc.).
 - **Completar `assets/audio/LICENSES.txt`** documentando `phone_ring.wav` y `power_out.wav`.

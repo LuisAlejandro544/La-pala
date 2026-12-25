@@ -2,7 +2,7 @@
 
 Contexto técnico consolidado del proyecto **La pala** para que cualquier asistente de IA pueda continuar el desarrollo con precisión sin reintroducir errores previos.
 
-> **Nota clave:** el juego se distribuye bajo derechos reservados ([`LICENSE`](LICENSE)) y se presenta actualmente como **v1.0** en la pantalla **«Más del juego»**. Funciona en Android real (horizontal, 3D Vulkan 1.1, UI Lua/SVG y texto en español) y **se seguirá mejorando continuamente** (`ROADMAP.md`).
+> **Nota clave:** el juego se distribuye bajo derechos reservados ([`LICENSE`](LICENSE)) y, sobre la base **v1.0** jugable en Android real (horizontal, 3D Vulkan 1.1, UI Lua/SVG y texto en español), actualmente trabajamos en la **v1.1 (Carnicería Chapala y barra de «Ganas de chambear»)** según [`CHANGELOG.md`](CHANGELOG.md) y [`ROADMAP.md`](ROADMAP.md).
 
 ---
 
@@ -101,13 +101,19 @@ Contexto técnico consolidado del proyecto **La pala** para que cualquier asiste
     - **Validación Vulkan (`engine/src/vulkan/debug_validation.rs`):** habilita `VK_LAYER_KHRONOS_validation` y `VK_EXT_debug_utils` (`ash::ext::debug_utils`) solo si ambos están disponibles y la preferencia está activa; encadena `DebugUtilsMessengerCreateInfoEXT` vía `push_next` y destruye el messenger antes de `destroy_instance`.
     - **UI separada solo en Debug (`android/app/src/debug/`):** `DebugHooks.kt` usa un `PopupWindow` no-focalizable sobre `NativeActivity` con botón flotante `LOG` y contador `E:`/`W:` actualizado en `Dispatchers.IO`; `DebugLogActivity.kt` es una pantalla independiente con filtros (`TODO`/`ERROR`/`WARN`/`INFO`/`VULKAN`), interruptor `Khronos`, copiar, compartir `.txt` (vía `FileProvider` exclusivo de `src/debug/res/xml/file_paths.xml`) y limpiar. `src/release/java/.../DebugHooks.kt` es un stub vacío.
     - **CI Debug (`android-build.yml`):** descarga `android-binaries-*.zip` de `KhronosGroup/Vulkan-ValidationLayers` (Apache-2.0), copia únicamente `arm64-v8a/libVkLayer_khronos_validation.so` a `android/app/src/debug/jniLibs/arm64-v8a/` y verifica que el APK Debug la incluya sin ninguna ABI de 32 bits.
+42. **Capítulo v1.1 — Carnicería Chapala, radio vintage, patrullas y «Ganas de chambear»:**
+    - **Escenario y modelos (`tools/`):** `build_city.py` añade **Carnicería Chapala** (`X: -6.0..8.5, Z: 24.5..38.5, H: 4.3`, orientada al norte frente a Tu casa) con toldo rojiblanco y faldón frontal, letrero luminoso, azulejo interior, vitrina refrigerada, mesa oeste y estante sur. `build_phone.py` genera `job_app_chapala.glb` (`0.64×0.84 m`) y `vintage_radio.glb` (nogal, dial ámbar, perillas, asa y antena). `textures.py` suma 6 texturas (**51 albedos, 32 normal y 32 MR**). `render_preview.py` añade `renders/chapala_sheet.png`.
+    - **Audio de radio real (`assets/audio/chapala_radio.wav`):** convertido con `ffmpeg` desde el archivo aportado por el usuario (`carniceria-chapala-avi.mp3`) a **WAV PCM 22050 Hz mono 16 bits** (`7.03 s`, filtro suave AM `220..3800 Hz`, compresión y fundidos de bucle). `engine/src/game/audio.rs` añade `VoiceTag::{OneShot, Ambient, Radio}`, `set_radio_gain(f32)` y sube el tope de voces a `14` (evicción solo de `OneShot`).
+    - **Simulación modular (`engine/src/game/chapala.rs`):** constantes y lógica pura con 5 tests unitarios. `StoryStage` incorpora `ChapalaEnterCutscene`, `ChapalaEscape`, `ChapalaScreamer` y `WorkMeterFull`; `StoryEvent` añade `EnteredChapala`, `ChapalaCutsceneFinished`, `ChapalaCaughtScreamer`, `ChapalaScreamerEnded` y `WorkMeterDepleted`.
+    - **Reglas exactas de juego:** la barra **«Ganas de chambear» (`0% → 100%`)** se activa **solo** tras terminar `ChapalaEnterCutscene`. Mirar cualquier solicitud visible (`is_looking_at_job`) suma **+1% cada 3 s** (`1.0/3.0` por s); que te atrape la solicitud principal o cualquiera de las **5 patrullas** (`patrol_spawns`, detección `14.5 m`) lanza un **screamer de pie** (sin caer al suelo en `scene_pass.rs`), suma **+5%** y aplica cooldown de `2.6 s` + empuje (`push_away_after_screamer`). Al llegar a `100.0`, transiciona a `WorkMeterFull` (derrota `¡100% CHAMBEADOR!`).
+    - **Render, UI y pruebas:** `renderer.rs` carga/libera `job_app_chapala` y `vintage_radio`, dibuja patrullas con billboard, gestiona el strobe y primer plano de `ChapalaScreamer` (incluso si `job_active == false`) y renderiza `work_bg`/`work_fill`. `ui_text.rs` enlaza `work_label` y `WorkMeterFull`; `layout.lua`, `story_flow.lua`, `es_objectives.txt`, `es_dialogues.txt` y `es_ui.txt` reflejan la misión y diálogos (sin spoilers). `tools/test_assets.py` valida modelos, `chapala_radio.wav`, `city.chapala`, `patrol_spawns` y claves Lua/UI.
 
 ---
 
 ## 4. Limitaciones actuales conocidas (oportunidades de mejora)
 - El entorno contenedor local **no** tiene `rustc`, `cargo`, `glslc`, `astcenc` ni Android NDK; la compilación Rust/SPIR-V/KTX1/APK se verifica en GitHub Actions.
 - El contenedor local sí tiene `python3` (stdlib), `gcc`, `ImageMagick`, `node`, `npm` y `playwright-cli`.
-- La versión actual del juego es **`v1.0`** en toda la documentación (`CHANGELOG.md`, `README.md`, `ROADMAP.md`, `STRUCTURE.md`, `README_AI.md`, `AI_CONTEXT.md`).
+- La versión en desarrollo es **`v1.1`** (sobre la base **`v1.0`**) en `CHANGELOG.md`, `README.md`, `ROADMAP.md`, `STRUCTURE.md`, `README_AI.md` y `AI_CONTEXT.md` (la pantalla `more_version` del juego sigue mostrando `v1.0` hasta el lanzamiento de `v1.1`).
 - Los artefactos 3D regenerables (`assets/models/` con `.glb`/`.obj`/`.mtl`, `assets/textures/`, `assets/textures_gpu/` y `assets/scene_manifest.json`) se eliminan tras validar con `python3 tools/clean_assets.py` para mantener liviano el repo/explorador (sin `.gitignore`); `assets/audio/` y `assets/ui/` nunca se borran y CI (`android-build.yml` / `android-release.yml`) vuelve a ejecutar `python3 tools/build_assets.py` y `python3 tools/compress_textures.py` antes de `gradlew`.
 
 ---
@@ -128,7 +134,8 @@ Contexto técnico consolidado del proyecto **La pala** para que cualquier asiste
 - Silla gamer (`gaming_chair`): asiento `[-2.16, 3.55, 0.64]`, altura de ojos sentada `[-2.16, 4.14, 0.64]`, `yaw_deg: 172.0`.
 - Armarios (`wardrobes`): `bedroom_wardrobe` (arriba, `X: -4.71..-4.07, Z: -0.57..0.81`) y `hall_wardrobe` (abajo, `X: 2.07..3.43, Z: 3.92..4.51`), ambos con `door_wardrobe.glb`.
 - Ático (`attic_hatch`): bisagra `[2.78, 3.0, 1.40]`, `closed: 0°`, `open: 98°`, bloqueador `[2.52, 3.0, 1.28]..[3.95, 5.2, 1.50]`, escalera `attic_stairs` (`X: 2.55..3.92, Z: -2.20..1.40`).
-- Ciudad de pesadilla (`city`): `wake_up_pos: [-8.2, 0.0, 2.2]`, `16` luces (`city.lights`), `65` colisionadores (`city.colliders`), `11` POIs (`3` `shelf` en tiendas abiertas, `7` `closed_shop` con persianas, `1` `home` en Tu casa) y 3 casas vecinas huecas accesibles.
-- Velocidades: caminar `2.55 m/s`, correr `4.46 m/s` (`btn_run` + energía), persecución solicitud de empleo `2.65 m/s`.
+- Ciudad de pesadilla (`city`): `wake_up_pos: [-8.2, 0.0, 2.2]`, `18` luces (`city.lights`, incl. 2 de Chapala), POIs (`3` `shelf` en tiendas abiertas, `1` `chapala`, `7` `closed_shop`, `1` `home` en Tu casa) y 3 casas vecinas huecas accesibles.
+- Carnicería Chapala (`city.chapala`): edificio `X: -6.0..8.5, Z: 24.5..38.5, H: 4.3`, trigger `[-0.3..2.8, Z: 24.8..29.0]`, `shelf_job_pos: [1.25, 1.50, 35.58]`, `radio_pos: [-2.55, 0.90, 29.0]`, `chaser_spawn: [1.25, 1.38, 34.4]`, más `patrol_spawns` (**5 rutas** por avenidas).
+- Velocidades: caminar `2.55 m/s`, correr `4.46 m/s` (`btn_run` + energía), persecución solicitud principal `2.65 m/s`, patrullas Chapala (`1.85 m/s` patrulla / `2.72 m/s` persecución al acercarse `< 14.5 m`).
 - Regla de cámara/movimiento: `forward = (sin(yaw), 0, cos(yaw))`, `right = (-cos(yaw), 0, sin(yaw))`.
 - Nota sobre verificación local: en este contenedor se validan `python3 tools/build_assets.py`, `python3 -m unittest tools/test_assets.py -v` (9/9 OK), `python3 tools/compress_textures.py --format astc --optional` y al final `python3 tools/clean_assets.py` (nunca antes de `test_assets.py`); la compilación Rust/Vulkan/APK se verifica en GitHub Actions (`cargo check --all-targets`, `cargo test --lib`, con y sin `--features debug-validation`, y `cargo ndk`).

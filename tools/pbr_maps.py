@@ -177,6 +177,9 @@ MATERIAL_PROFILES: Dict[str, Tuple[float, float, float, float, bool]] = {
     "pc_mobo": (2.8, 0.26, 0.64, 0.35, False),
     "pc_keyboard": (3.0, 0.30, 0.62, 0.12, False),
     "phone_back": (1.4, 0.12, 0.28, 0.30, False),
+    "butcher_tile": (2.8, 0.18, 0.56, 0.0, False),
+    "butcher_counter": (2.0, 0.12, 0.42, 0.45, False),
+    "radio_wood": (2.8, 0.26, 0.58, 0.0, False),
 }
 
 

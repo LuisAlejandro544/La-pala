@@ -109,6 +109,8 @@ fn load_scene_models(app: &AndroidApp) -> vulkan::renderer::SceneModels {
         spade: load("models/spade.glb"),
         phone: load("models/phone.glb"),
         job_app: load("models/job_app.glb"),
+        job_app_chapala: load("models/job_app_chapala.glb"),
+        vintage_radio: load("models/vintage_radio.glb"),
         city: load("models/city.glb"),
         compressed_ktx: load_compressed_textures(app),
     }
@@ -149,6 +151,7 @@ fn load_audio_bank(app: &AndroidApp) -> game::audio::AudioBank {
         light_switch: load_clip("audio/light_switch.wav"),
         footstep: load_clip("audio/footstep.wav"),
         ambient_horror: load_clip("audio/ambient_horror.wav"),
+        chapala_radio: load_clip("audio/chapala_radio.wav"),
         phone_ring: load_clip("audio/phone_ring.wav"),
         power_out: load_clip("audio/power_out.wav"),
         steps_wood: load_surface_steps("wood"),

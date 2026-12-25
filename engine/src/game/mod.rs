@@ -8,6 +8,7 @@
 //! - `input`: controles táctiles Android, joystick y sliders de volumen/sensibilidad.
 
 pub mod audio;
+pub mod chapala;
 pub mod input;
 pub mod interact;
 pub mod physics;
@@ -80,6 +81,15 @@ pub struct GameSimulation {
     pub shovel_approach_progress: f32,
     pub job_pos: Vec3,
     pub job_active: bool,
+    pub chapala_active: bool,
+    pub work_meter: f32,
+    pub chapala_cutscene_timer: f32,
+    pub chapala_screamer_timer: f32,
+    pub chapala_screamer_cooldown: f32,
+    pub chapala_insult_shown: bool,
+    pub chapala_walk_start_pos: Vec3,
+    pub chapala_screamer_idx: Option<usize>,
+    pub roaming_jobs: Vec<chapala::RoamingJob>,
     pub stamina: f32,
     pub running: bool,
     pub sprint_blend: f32,
@@ -181,6 +191,15 @@ impl GameSimulation {
             shovel_approach_progress: 0.0,
             job_pos: state::JOB_APP_SPAWN_POS,
             job_active: false,
+            chapala_active: false,
+            work_meter: 0.0,
+            chapala_cutscene_timer: 0.0,
+            chapala_screamer_timer: 0.0,
+            chapala_screamer_cooldown: 0.0,
+            chapala_insult_shown: false,
+            chapala_walk_start_pos: state::CHAPALA_WALK_START,
+            chapala_screamer_idx: None,
+            roaming_jobs: Vec::new(),
             stamina: 1.0,
             running: false,
             sprint_blend: 0.0,
@@ -388,6 +407,18 @@ impl GameSimulation {
             .map(|j| Vec3::from_array(j.position))
             .unwrap_or(state::JOB_APP_SPAWN_POS);
         self.job_active = false;
+        self.chapala_active = false;
+        self.work_meter = 0.0;
+        self.chapala_cutscene_timer = 0.0;
+        self.chapala_screamer_timer = 0.0;
+        self.chapala_screamer_cooldown = 0.0;
+        self.chapala_insult_shown = false;
+        self.chapala_walk_start_pos = state::CHAPALA_WALK_START;
+        self.chapala_screamer_idx = None;
+        self.roaming_jobs.clear();
+        if let Some(a) = &self.audio {
+            a.set_radio_gain(0.0);
+        }
         self.stamina = 1.0;
         self.running = false;
         self.sprint_blend = 0.0;
@@ -441,16 +472,64 @@ impl GameSimulation {
             .unwrap_or(false)
     }
 
+    pub fn chapala_shelf_pos(&self) -> Vec3 {
+        self.manifest
+            .as_ref()
+            .and_then(|m| m.city.as_ref())
+            .and_then(|c| c.chapala.as_ref())
+            .map(|ch| Vec3::from_array(ch.shelf_job_pos))
+            .unwrap_or(state::CHAPALA_SHELF_JOB_POS)
+    }
+
+    pub fn chapala_radio_pos(&self) -> Vec3 {
+        self.manifest
+            .as_ref()
+            .and_then(|m| m.city.as_ref())
+            .and_then(|c| c.chapala.as_ref())
+            .map(|ch| Vec3::from_array(ch.radio_pos))
+            .unwrap_or(state::CHAPALA_RADIO_POS)
+    }
+
+    pub fn start_chapala_cutscene(&mut self) -> Option<StoryEvent> {
+        if self.story.stage != StoryStage::DreamCityRoam {
+            return None;
+        }
+        self.sitting_on_chair = false;
+        self.move_input = Vec2::ZERO;
+        self.joystick_offset = Vec2::ZERO;
+        self.joy_pointer = None;
+        self.look_pointer = None;
+        self.run_pointer = None;
+        self.run_held = false;
+        self.running = false;
+        self.chapala_walk_start_pos = self.player_pos;
+        self.chapala_cutscene_timer = 0.0;
+        self.chapala_insult_shown = false;
+        self.job_active = false;
+        self.active_prompt = None;
+        let ev = StoryEvent::EnteredChapala;
+        if self.story.apply_event(ev) {
+            self.set_dialogue(Some("dlg_chapala_spot"), 2.8);
+            return Some(ev);
+        }
+        None
+    }
+
     pub fn is_visible(&self, cond: Option<&str>) -> bool {
         let is_ending = matches!(
             self.story.stage,
-            StoryStage::CaughtByJob | StoryStage::CaughtByShovels | StoryStage::Escaped
+            StoryStage::CaughtByJob
+                | StoryStage::CaughtByShovels
+                | StoryStage::WorkMeterFull
+                | StoryStage::Escaped
         );
         let is_cutscene = matches!(
             self.story.stage,
             StoryStage::DoorCloseCutscene
                 | StoryStage::WindowTripCinematic
                 | StoryStage::NightmareJumpscare
+                | StoryStage::ChapalaEnterCutscene
+                | StoryStage::ChapalaScreamer
         );
         match cond {
             None => true,
@@ -473,8 +552,12 @@ impl GameSimulation {
                     && !is_cutscene
                     && (self.stamina < 0.99
                         || self.running
-                        || self.story.stage == StoryStage::EscapeWindow)
+                        || matches!(
+                            self.story.stage,
+                            StoryStage::EscapeWindow | StoryStage::ChapalaEscape
+                        ))
             }
+            Some("show_work_meter") => self.chapala_active && !is_ending && !is_cutscene,
             Some("is_ending") => is_ending,
             Some("not_ending") => !is_ending,
             _ => true,

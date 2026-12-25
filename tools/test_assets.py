@@ -36,6 +36,8 @@ class TestGeneratedAssets(unittest.TestCase):
             "box_open.glb",
             "phone.glb",
             "job_app.glb",
+            "job_app_chapala.glb",
+            "vintage_radio.glb",
             "door_bedroom.glb",
             "door_front.glb",
             "door_patio.glb",
@@ -89,6 +91,12 @@ class TestGeneratedAssets(unittest.TestCase):
         self.assertIn("shelf", poi_kinds)
         self.assertIn("closed_shop", poi_kinds)
         self.assertIn("home", poi_kinds)
+        self.assertIn("chapala", m["city"])
+        self.assertIn("shelf_job_pos", m["city"]["chapala"])
+        self.assertIn("radio_pos", m["city"]["chapala"])
+        self.assertIn("entry_trigger_min", m["city"]["chapala"])
+        self.assertIn("patrol_spawns", m["city"])
+        self.assertGreaterEqual(len(m["city"]["patrol_spawns"]), 5)
 
     def test_audios_reales_wav_validos(self):
         audio_dir = os.path.join(ROOT, "assets", "audio")
@@ -101,6 +109,7 @@ class TestGeneratedAssets(unittest.TestCase):
             "ambient_horror.wav",
             "phone_ring.wav",
             "power_out.wav",
+            "chapala_radio.wav",
         ]
         for surface in ("wood", "tile", "rug", "stairs", "concrete", "grass"):
             for mode in ("walk", "run"):
@@ -196,14 +205,32 @@ class TestGeneratedAssets(unittest.TestCase):
             "nine_slice",
             "font_weight",
             "anim",
+            "work_bg",
+            "work_fill",
+            "work_label",
+            "show_work_meter",
         ):
             self.assertIn(key, layout, f"Falta clave '{key}' en layout.lua")
+
+        with open(os.path.join(ui_dir, "story_flow.lua"), "r", encoding="utf-8") as f:
+            story = f.read()
+        for st in (
+            "CHAPALA_ENTER_CUTSCENE",
+            "CHAPALA_ESCAPE",
+            "CHAPALA_SCREAMER",
+            "WORK_METER_FULL",
+            "entered_chapala",
+            "work_meter_depleted",
+        ):
+            self.assertIn(st, story, f"Falta transición/etapa '{st}' en story_flow.lua")
 
         with open(os.path.join(ui_dir, "texts", "es_ui.txt"), "r", encoding="utf-8") as f:
             es_ui = f.read()
         self.assertIn("title_name=La pala", es_ui)
         self.assertIn("more_title=MÁS DEL JUEGO", es_ui)
         self.assertIn("v1.0", es_ui)
+        self.assertIn("work_meter_label=GANAS DE CHAMBEAR", es_ui)
+        self.assertIn("ending_work_title=", es_ui)
 
         # Verifica que los diálogos visibles no revelen que es un sueño
         with open(os.path.join(ui_dir, "texts", "es_dialogues.txt"), "r", encoding="utf-8") as f:

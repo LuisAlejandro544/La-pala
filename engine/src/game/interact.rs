@@ -12,7 +12,10 @@ impl GameSimulation {
         }
         if matches!(
             self.story.stage,
-            StoryStage::WindowTripCinematic | StoryStage::NightmareJumpscare
+            StoryStage::WindowTripCinematic
+                | StoryStage::NightmareJumpscare
+                | StoryStage::ChapalaEnterCutscene
+                | StoryStage::ChapalaScreamer
         ) {
             return None;
         }
@@ -182,7 +185,7 @@ impl GameSimulation {
                     consider(Vec3::new(-4.35, 4.25, 1.65), 2.25, 0.45, InteractTarget::EscapeWindow(1));
                 }
             }
-            StoryStage::FreeRoam | StoryStage::DreamCityRoam => {
+            StoryStage::FreeRoam | StoryStage::DreamCityRoam | StoryStage::ChapalaEscape => {
                 consider(bed_pos, 1.95, 0.0, InteractTarget::BedroomDoor);
                 consider(front_pos, 2.05, 0.05, InteractTarget::FrontDoor);
                 consider(island_pos, 1.95, 0.0, InteractTarget::InspectSpade);
@@ -340,13 +343,16 @@ impl GameSimulation {
                 None
             }
             InteractTarget::CityPoi(idx) => {
-                let dkey = self
+                let (poi_id, dkey) = self
                     .manifest
                     .as_ref()
                     .and_then(|m| m.city.as_ref())
                     .and_then(|c| c.pois.get(idx))
-                    .map(|p| p.dialogue_key.clone())
+                    .map(|p| (p.id.clone(), p.dialogue_key.clone()))
                     .unwrap_or_default();
+                if poi_id == "carniceria_chapala" && self.story.stage == StoryStage::DreamCityRoam {
+                    return self.start_chapala_cutscene();
+                }
                 if !dkey.is_empty() {
                     self.set_dialogue(Some(&dkey), 5.2);
                 }

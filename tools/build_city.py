@@ -42,6 +42,12 @@ def _register_city_materials(model: SceneModel, tex: Dict[str, str]) -> None:
         Material("city_glass_dark_mat", texture_path=tex["night_sky_window"], roughness=0.18, emissive=(0.06, 0.09, 0.16)),
         Material("city_shovel_hint_mat", base_color=(0.22, 0.24, 0.28, 1.0), metallic=0.75, roughness=0.38),
         Material("city_handle_mat", base_color=(0.55, 0.36, 0.20, 1.0), roughness=0.70),
+        Material("city_chapala_sign_mat", texture_path=tex["chapala_sign"], roughness=0.22, emissive=(0.82, 0.42, 0.28)),
+        Material("city_butcher_tile_mat", texture_path=tex["butcher_tile"], roughness=0.34),
+        Material("city_butcher_counter_mat", texture_path=tex["butcher_counter"], roughness=0.26, emissive=(0.14, 0.16, 0.18)),
+        Material("city_chapala_red_mat", base_color=(0.66, 0.12, 0.11, 1.0), roughness=0.72),
+        Material("city_chapala_cream_mat", base_color=(0.88, 0.84, 0.74, 1.0), roughness=0.80),
+        Material("city_steel_mat", base_color=(0.62, 0.65, 0.70, 1.0), metallic=0.85, roughness=0.32),
     ]
     for m in mats:
         model.ensure_material(m)
@@ -269,6 +275,69 @@ def build_city(tex: Dict[str, str]) -> Tuple[SceneModel, dict]:
     lights.append({"name": "shop_cafe_glow", "pos": [19.5, 3.20, -4.0], "color": [1.0, 0.78, 0.50], "intensity": 7.2, "base_intensity": 7.2, "switch": "always"})
     pois.append({"id": "shelf_cafe", "label": "Estante del café", "kind": "shelf", "position": [19.5, 1.2, -6.5], "radius": 2.5, "dialogue_key": "dlg_shelf_cafe"})
 
+    # Carnicería Chapala (frente a Calle Principal, lado sur, cruzando desde Tu casa)
+    ch_x0, ch_x1, ch_z0, ch_z1, ch_h = -6.0, 8.5, 24.5, 38.5, 4.3
+    ch_cx, ch_cz = (ch_x0 + ch_x1) * 0.5, (ch_z0 + ch_z1) * 0.5
+    _add_enterable_building(
+        model,
+        ch_x0, ch_x1, ch_z0, ch_z1, ch_h,
+        "north",
+        "city_chapala_cream_mat",
+        "city_butcher_tile_mat",
+        colliders,
+    )
+    # Zócalo rojo clásico en fachada y franjas de toldo rojiblanco sobre la entrada
+    model.add_box("city_chapala_red_mat", (-2.6, 0.55, ch_z0 - 0.14), (6.7, 1.10, 0.08))
+    model.add_box("city_chapala_red_mat", (5.1, 0.55, ch_z0 - 0.14), (6.7, 1.10, 0.08))
+    for i in range(9):
+        ax = ch_x0 + 0.85 + i * 1.60
+        amat = "city_chapala_red_mat" if (i % 2 == 0) else "city_chapala_cream_mat"
+        model.add_box(amat, (ax, 2.78, ch_z0 - 0.48), (1.58, 0.14, 0.96))
+        model.add_box(amat, (ax, 2.60, ch_z0 - 0.92), (1.58, 0.28, 0.08))
+    # Letrero luminoso principal "CARNICERIA CHAPALA"
+    model.add_box("city_chapala_sign_mat", (ch_cx, 3.62, ch_z0 - 0.22), (7.6, 1.32, 0.16), uv_per_face=True)
+    # Revestimiento interior de azulejo cerámico blanco con cenefa roja
+    model.add_box("city_butcher_tile_mat", (ch_cx, 1.35, ch_z1 - 0.15), (ch_x1 - ch_x0 - 0.5, 2.65, 0.05), uv_scale=0.6)
+    model.add_box("city_butcher_tile_mat", (ch_x0 + 0.15, 1.35, ch_cz), (0.05, 2.65, ch_z1 - ch_z0 - 0.5), uv_scale=0.6)
+    model.add_box("city_butcher_tile_mat", (ch_x1 - 0.15, 1.35, ch_cz), (0.05, 2.65, ch_z1 - ch_z0 - 0.5), uv_scale=0.6)
+    # Lámpara fluorescente cálida interior
+    model.add_box("city_lamp_glow_mat", (ch_cx, ch_h - 0.16, 30.5), (2.8, 0.08, 0.42))
+    model.add_box("city_lamp_glow_mat", (ch_cx, ch_h - 0.16, 35.0), (2.4, 0.08, 0.36))
+    # Vitrina refrigerada de carnicería (lado este interior, mirando al pasillo -X)
+    _add_box_col(model, "city_steel_mat", (5.8, 0.58, 31.4), (1.25, 1.16, 7.2), colliders)
+    model.add_box("city_butcher_counter_mat", (5.16, 0.62, 31.4), (0.04, 1.06, 7.0), uv_per_face=True)
+    # Barra/mesita lateral oeste donde va la radio vintage AM/FM
+    _add_box_col(model, "city_walnut_mat", (-2.6, 0.45, 29.0), (1.20, 0.90, 2.30), colliders)
+    # Estante principal de acero y madera en el fondo sur (donde reposa la solicitud Chapala)
+    _add_box_col(model, "city_steel_mat", (ch_cx, 0.96, 36.2), (5.2, 1.92, 0.72), colliders)
+    model.add_box("city_walnut_mat", (ch_cx, 1.04, 35.72), (5.0, 0.08, 0.46))
+    model.add_box("city_shelf_goods_mat", (ch_cx - 1.55, 1.48, 35.84), (1.50, 0.78, 0.06), uv_per_face=True)
+    model.add_box("city_shelf_goods_mat", (ch_cx + 1.55, 1.48, 35.84), (1.50, 0.78, 0.06), uv_per_face=True)
+    lights.append({
+        "name": "chapala_sign_glow",
+        "pos": [round(ch_cx, 2), 3.35, round(ch_z0 - 1.4, 2)],
+        "color": [1.0, 0.48, 0.32],
+        "intensity": 8.6,
+        "base_intensity": 8.6,
+        "switch": "always",
+    })
+    lights.append({
+        "name": "chapala_interior_glow",
+        "pos": [round(ch_cx, 2), 3.45, 32.2],
+        "color": [1.0, 0.90, 0.80],
+        "intensity": 7.2,
+        "base_intensity": 7.2,
+        "switch": "always",
+    })
+    pois.append({
+        "id": "carniceria_chapala",
+        "label": "Carnicería Chapala",
+        "kind": "chapala",
+        "position": [round(ch_cx, 2), 1.35, round(ch_z0 + 1.4, 2)],
+        "radius": 2.8,
+        "dialogue_key": "dlg_chapala_sign",
+    })
+
     # ==================================================================
     # 2. NEGOCIOS CERRADOS (cortina metálica bajada)
     # ==================================================================
@@ -345,5 +414,23 @@ def build_city(tex: Dict[str, str]) -> Tuple[SceneModel, dict]:
         "pois": pois,
         "lights": lights,
         "colliders": colliders,
+        "chapala": {
+            "bounds_min": [ch_x0, 0.0, ch_z0],
+            "bounds_max": [ch_x1, ch_h, ch_z1],
+            "entry_trigger_min": [-0.3, 0.0, 24.8],
+            "entry_trigger_max": [2.8, 3.0, 29.0],
+            "walk_start": [1.25, 0.0, 25.5],
+            "walk_target": [1.25, 0.0, 33.4],
+            "shelf_job_pos": [1.25, 1.50, 35.58],
+            "radio_pos": [-2.55, 0.90, 29.0],
+            "chaser_spawn": [1.25, 1.38, 34.4],
+        },
+        "patrol_spawns": [
+            {"points": [[-14.0, 1.38, 16.0], [-14.0, 1.38, 46.0], [-14.0, 1.38, -20.0]]},
+            {"points": [[18.0, 1.38, 16.0], [42.0, 1.38, 16.0], [18.0, 1.38, 48.0]]},
+            {"points": [[-28.0, 1.38, 16.0], [-48.0, 1.38, 16.0], [-28.0, 1.38, -16.0]]},
+            {"points": [[-38.0, 1.38, -2.0], [-20.0, 1.38, -21.0], [12.0, 1.38, -21.0]]},
+            {"points": [[10.0, 1.38, 49.0], [-14.0, 1.38, 49.0], [34.0, 1.38, 49.0]]},
+        ],
     }
     return model, city_manifest

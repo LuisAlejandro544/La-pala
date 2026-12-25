@@ -127,6 +127,10 @@ pub fn stage_to_lua_name(stage: StoryStage) -> &'static str {
         StoryStage::WindowTripCinematic => "WINDOW_TRIP_CINEMATIC",
         StoryStage::NightmareJumpscare => "NIGHTMARE_JUMPSCARE",
         StoryStage::DreamCityRoam => "DREAM_CITY_ROAM",
+        StoryStage::ChapalaEnterCutscene => "CHAPALA_ENTER_CUTSCENE",
+        StoryStage::ChapalaEscape => "CHAPALA_ESCAPE",
+        StoryStage::ChapalaScreamer => "CHAPALA_SCREAMER",
+        StoryStage::WorkMeterFull => "WORK_METER_FULL",
         StoryStage::CaughtByShovels => "CAUGHT_BY_SHOVELS",
         StoryStage::CaughtByJob => "CAUGHT_BY_JOB",
         StoryStage::Escaped => "ESCAPED",
@@ -217,6 +221,11 @@ impl LuaUiRuntime {
             StoryEvent::WindowEscaped => "window_escaped",
             StoryEvent::TripJumpscareTriggered => "trip_jumpscare_triggered",
             StoryEvent::JumpscareRecovered => "jumpscare_recovered",
+            StoryEvent::EnteredChapala => "entered_chapala",
+            StoryEvent::ChapalaCutsceneFinished => "chapala_cutscene_finished",
+            StoryEvent::ChapalaCaughtScreamer => "chapala_caught_screamer",
+            StoryEvent::ChapalaScreamerEnded => "chapala_screamer_ended",
+            StoryEvent::WorkMeterDepleted => "work_meter_depleted",
         };
         if let Some(lua) = &self.lua {
             let story: Table = lua.globals().get("Story")?;

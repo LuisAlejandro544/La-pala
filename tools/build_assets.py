@@ -24,7 +24,7 @@ from build_house import (
     build_wardrobe_door,
     build_window_sash,
 )
-from build_phone import build_job_app, build_phone
+from build_phone import build_job_app, build_job_app_chapala, build_phone, build_vintage_radio
 from build_spade import build_spade
 from pbr_maps import attach_pbr_maps, generate_pbr_companion_maps
 from textures import generate_all_textures
@@ -79,6 +79,18 @@ def main() -> None:
     job_app.export_glb(models_dir, "job_app")
     job_app.export_obj(models_dir, "job_app")
     print("      job_app:", job_app.stats(), "bounds:", job_app.bounds())
+
+    job_app_chapala = build_job_app_chapala(tex)
+    finalize_model(job_app_chapala, bake_ao=False)
+    job_app_chapala.export_glb(models_dir, "job_app_chapala")
+    job_app_chapala.export_obj(models_dir, "job_app_chapala")
+    print("      job_app_chapala:", job_app_chapala.stats(), "bounds:", job_app_chapala.bounds())
+
+    vintage_radio = build_vintage_radio(tex)
+    finalize_model(vintage_radio, bake_ao=False)
+    vintage_radio.export_glb(models_dir, "vintage_radio")
+    vintage_radio.export_obj(models_dir, "vintage_radio")
+    print("      vintage_radio:", vintage_radio.stats(), "bounds:", vintage_radio.bounds())
 
     print("[5/7] Generando puertas móviles (dormitorio, principal, patio y armario)...")
     door_bed = build_door(tex, "puerta_dormitorio", width=0.92, height=2.12, dark=False)

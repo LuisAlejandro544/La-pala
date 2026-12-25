@@ -2,7 +2,7 @@
 
 Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar la pala»**, desarrollado con un motor propio a medida en **Rust 1.100.1** (edición 2024), renderizador estricto **Vulkan 1.1** (sin OpenGL ES), arquitectura exclusiva de **64 bits (`arm64-v8a`)**, interfaz responsiva en **Lua 5.5.1 (anclajes + Flexbox + animaciones declarativas)**, paneles **9-slice SVG 2** con degradados y sombras suaves, tipografía anti-aliased **multi-peso** y textos editables en `.txt`.
 
-> **Estado del proyecto:** actualmente apenas estamos en la **v1.0** jugable en Android horizontal (ver pantalla **«Más del juego»**). **Más adelante se irán añadiendo más cosas y mejoras continuas** (visuales, iluminación, audio, animaciones, interacciones, optimización y contenido) siguiendo el plan en [`ROADMAP.md`](ROADMAP.md).
+> **Estado del proyecto:** actualmente trabajamos en la **v1.1 (en desarrollo)** sobre la base **v1.0** jugable en Android horizontal (ver [`CHANGELOG.md`](CHANGELOG.md) y [`ROADMAP.md`](ROADMAP.md)). Se siguen añadiendo nuevos eventos, locales, audio y mejoras continuas.
 
 ## Requisitos técnicos
 - **Sistema operativo:** Android 10 o superior (**API 29+**, `compileSdk = 35`, `targetSdk = 35`).
@@ -23,6 +23,7 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 8. Una **hoja PNG de Solicitud de Empleo** se mete por la ventana de la sala y te persigue **respetando paredes y rodeando muebles**. Usa el botón **`CORRER`** (con barra de energía) para abrir una ventana y escapar antes de que te atrape.
 9. **Al abrir una ventana de escape** se ejecuta una **animación física de apertura de doble hoja (`window_sash.glb`)** y salto al exterior, seguida de una **cinemática realista (`6,45 s`)** donde corres con balanceo/inclinación de cámara y vistazo hacia atrás, **te tropiezas y caes con gravedad, impacto y rebote al asfalto**, y la **Solicitud de Empleo** te alcanza con un **jumpscare aterrador** (flash estroboscópico, primer plano y grito). Al despertar descubres que estás atrapado en una **ciudad extensa y oscura** con **Tu casa**, **negocios cerrados** con persianas metálicas, **tiendas abiertas con estantes** (Almacén 24H, Ferretería Nocturna, Café de Madrugada), **casas vecinas en las que puedes entrar** y un parque nocturno (los diálogos del jugador mantienen el misterio sin revelar la verdad).
 10. Dentro de tu casa ahora también hay un **ático habitable** (3.er nivel, `Y = 6.00..9.35 m`) con puerta, escalera, interruptor propio, cajas, baúl y una pala polvorienta escondida.
+11. **En la v1.1 (en desarrollo):** al despertar en la ciudad recibes la misión de entrar a la **Carnicería Chapala** (cruzando frente a tu casa), donde suena una **radio vintage AM/FM** en bucle espacial (`chapala_radio.wav`). Al entrar se reproduce una cinemática hacia el estante del fondo con la **solicitud de empleo de Carnicería Chapala**, el jugador suelta un insulto, reaparece la solicitud original y se activan **5 solicitudes patrullando la ciudad** junto con la barra **«Ganas de chambear» (0% → 100%)**: mirar una solicitud sube **+1% cada 3 s**, que te atrape lanza un **screamer de pie (+5%, sin tirarte al piso)** y llegar al **100%** termina la partida (**`¡100% CHAMBEADOR!`**).
 
 ## Tecnologías y versiones objetivo
 | Componente | Versión | Rol |
@@ -33,7 +34,7 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 | Lua (`mlua`) | `5.5.1` (`mlua 0.12.3`, `vendored`) | Tema (`theme.lua`), pantallas con anclajes/Flexbox (`layout.lua`), animaciones declarativas (`animations.lua`) y máquina narrativa (`story_flow.lua`) |
 | SVG 2 (`resvg`) | `0.51.0` | Iconos, botones con degradados, **7 paneles/sombras 9-slice** (`*_9s.svg`) rasterizados a RGBA sin deformar esquinas |
 | `.txt` | UTF-8 (`clave=valor`) | Textos en español editables desde el teléfono |
-| `cpal` + `hound` | `0.18.2` + `3.5` | Audio multicapa WAV PCM (`door_knock`, `scream`, `door_creak`, `light_switch`, `footstep`, `ambient_horror`, `phone_ring`, `power_out`) |
+| `cpal` + `hound` | `0.18.2` + `3.5` | Audio multicapa WAV PCM (9 efectos base incl. `chapala_radio.wav` en bucle espacial + 24 pasos por superficie) |
 | `gltf` + `image` | `1.4` + `0.25` | Modelos 3D `.glb` (AO en `COLOR_0`, normal y MR), texturas PNG y atlas tipográfico anti-aliased multi-peso |
 | Tipografía | DejaVu Sans Bold / Book | Atlas anti-aliased **`1024×512`** con **4 pesos** (`title`, `button`, `normal`, `small`, 468 glifos; licencia permisiva Bitstream Vera / DejaVu, respaldo `5×7`) |
 | Gráficos 3D | Vulkan 1.1 estricto | **HDR lineal real** (`B10G11R11`/`RGBA16F`) antes del bloom, **PBR Cook-Torrance GGX**, **Hardware PCF** (`sampler2DShadow`), **anisotropía ≤ 8×** (solo 3D), **Specialization Constants** (`PATATA`..`MAX`), **frustum culling** en ambos pases, **pre-rotación nativa**, **`VkPipelineCache` en disco**, **`GpuMemoryPool` (slabs 16 MB)**, **ACES Filmic** post-bloom y **ASTC KTX1** con respaldo PNG |
@@ -41,7 +42,7 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 | Gradle / `gradlew` | `9.9.4` | Empaquetado Android |
 | Android Gradle Plugin | `9.5.0` | Kotlin integrado nativamente (`jvmToolchain(17)`) |
 | Android NDK | `28.0.13004108` | Compilación `aarch64-linux-android` y `glslc --target-env=vulkan1.1` |
-| Python | `3.11+` (stdlib) | Generación procedural 3D (casa de 3 niveles + ciudad), 45 albedos + 29 mapas normales + 29 mapas MR + AO horneado + atlas de fuente + compresión KTX1 (`compress_textures.py`) + previews y tests |
+| Python | `3.11+` (stdlib) | Generación procedural 3D (casa de 3 niveles + ciudad + Carnicería Chapala + radio vintage), 51 albedos + 32 mapas normales + 32 mapas MR + AO horneado + atlas de fuente + compresión KTX1 (`compress_textures.py`) + previews y tests |
 
 ## Instalación y pruebas rápidas (modelos y assets)
 ```bash
@@ -64,7 +65,7 @@ python3 -m unittest tools/test_assets.py -v
 ## Pantallas del juego
 La interfaz está separada en **7 pantallas declarativas y responsivas** definidas en `assets/ui/layout.lua` (anclajes + márgenes seguros + contenedores Flexbox + presets de `animations.lua` + paneles 9-slice SVG 2):
 - **Inicio (`title`):** logo **«LA PALA»** de cartón y acero, subtítulo, `JUGAR`, `AJUSTES`, `CONTROLES` y `MÁS DEL JUEGO` sobre el cuarto gamer a las 3:33 AM.
-- **Juego (`hud`):** objetivo con icono dinámico, barra de energía (`stamina`), botón exclusivo de linterna (`btn_flash`, bloqueado tras el susto de la pala), botón mantener para correr (`btn_run`), pausa, **retícula reactiva** (se colorea en ámbar/rojo al apuntar a un objeto interactuable y muestra su nombre debajo), joystick virtual izquierdo, cámara derecha, botón contextual `USAR` / `COLGAR`, **subtítulos con efecto máquina de escribir** (letra por letra) y panel con **3 finales** (`¡¡CONTRATADO!!` / `¡¡AGARRASTE LA PALA!!` / `¡ESCAPASTE!`) con reinicio.
+- **Juego (`hud`):** objetivo con icono dinámico, barra de energía (`stamina`), barra **«Ganas de chambear»** (`0–100%`, activa tras entrar a Carnicería Chapala), botón exclusivo de linterna (`btn_flash`, bloqueado tras el susto de la pala), botón mantener para correr (`btn_run`), pausa, **retícula reactiva** (se colorea en ámbar/rojo al apuntar a un objeto interactuable y muestra su nombre debajo), joystick virtual izquierdo, cámara derecha, botón contextual `USAR` / `COLGAR`, **subtítulos con efecto máquina de escribir** (letra por letra) y panel con **4 finales** (`¡¡CONTRATADO!!` / `¡¡AGARRASTE LA PALA!!` / `¡100% CHAMBEADOR!` / `¡ESCAPASTE!`) con reinicio.
 - **Pausa (`pause`):** continuar, ajustes, reiniciar o volver al inicio.
 - **Ajustes (`settings`):** botón silenciar audio + **barra de volumen (`0%..100%`)** conectada en tiempo real a `cpal`, sensibilidad de cámara, calidad gráfica (`PATATA`..`MAX`), acceso a filtros Vulkan y detalles técnicos.
 - **Filtros (`filters`):** filtro fijo *Terror 3:33* más extras activables (VHS, Bloom, Visión Nocturna, Contraste cine).
@@ -77,9 +78,9 @@ El código propio, arte 3D, texturas, SVGs, guión y textos de **La pala** está
 ## Documentación del proyecto
 | Archivo | Propósito |
 | --- | --- |
-| [`CHANGELOG.md`](CHANGELOG.md) | Notas de cambios de la **v1.0** usadas automáticamente por GitHub Releases. |
+| [`CHANGELOG.md`](CHANGELOG.md) | Notas de cambios de **v1.1 (en desarrollo)** y **v1.0** usadas automáticamente por GitHub Releases. |
 | [`LICENSE`](LICENSE) | Licencia de todos los derechos reservados del juego **La pala**. |
-| [`ROADMAP.md`](ROADMAP.md) | Estado actual (**v1.0**) y plan de mejoras futuras. |
+| [`ROADMAP.md`](ROADMAP.md) | Estado actual (**v1.1 en desarrollo**) y plan de mejoras futuras. |
 | [`STRUCTURE.md`](STRUCTURE.md) | Árbol completo de archivos y función de cada módulo. |
 | [`MEME_AGARRAR_LA_PALA.md`](MEME_AGARRAR_LA_PALA.md) | Investigación detallada y contexto cultural del meme. |
 | [`AI_CONTEXT.md`](AI_CONTEXT.md) | Contexto técnico profundo y bugs ya resueltos para asistentes IA. |

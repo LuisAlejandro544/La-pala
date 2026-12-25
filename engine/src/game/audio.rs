@@ -83,6 +83,7 @@ pub struct AudioBank {
     pub light_switch: Option<AudioClip>,
     pub footstep: Option<AudioClip>,
     pub ambient_horror: Option<AudioClip>,
+    pub chapala_radio: Option<AudioClip>,
     pub phone_ring: Option<AudioClip>,
     pub power_out: Option<AudioClip>,
     pub steps_wood: SurfaceSteps,
@@ -117,12 +118,20 @@ impl AudioBank {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VoiceTag {
+    OneShot,
+    Ambient,
+    Radio,
+}
+
 struct ActiveVoice {
     clip: AudioClip,
     cursor: f32,
     gain: f32,
     playback_rate: f32,
     looping: bool,
+    tag: VoiceTag,
 }
 
 pub struct AudioEngine {
@@ -237,14 +246,39 @@ impl AudioEngine {
             return;
         };
         if let Ok(mut list) = self.voices.lock() {
-            if !list.iter().any(|v| v.looping) {
+            if !list.iter().any(|v| v.tag == VoiceTag::Ambient) {
                 list.push(ActiveVoice {
                     clip,
                     cursor: 0.0,
                     gain: 0.34,
                     playback_rate: 1.0,
                     looping: true,
+                    tag: VoiceTag::Ambient,
                 });
+            }
+        }
+    }
+
+    /// Ajusta en vivo el volumen de la radio en bucle de Carnicería Chapala.
+    /// Si `gain <= 0.002` la silencia sin perder la sincronía del bucle.
+    pub fn set_radio_gain(&self, gain: f32) {
+        let clamped = gain.clamp(0.0, 0.95);
+        if let Ok(mut list) = self.voices.lock() {
+            if let Some(v) = list.iter_mut().find(|v| v.tag == VoiceTag::Radio) {
+                v.gain = clamped;
+                return;
+            }
+            if clamped > 0.002 {
+                if let Some(clip) = self.bank.chapala_radio.clone() {
+                    list.push(ActiveVoice {
+                        clip,
+                        cursor: 0.0,
+                        gain: clamped,
+                        playback_rate: 1.0,
+                        looping: true,
+                        tag: VoiceTag::Radio,
+                    });
+                }
             }
         }
     }
@@ -254,8 +288,8 @@ impl AudioEngine {
             return;
         };
         if let Ok(mut list) = self.voices.lock() {
-            if list.len() >= 12 {
-                if let Some(pos) = list.iter().position(|v| !v.looping) {
+            if list.len() >= 14 {
+                if let Some(pos) = list.iter().position(|v| v.tag == VoiceTag::OneShot) {
                     list.swap_remove(pos);
                 }
             }
@@ -265,6 +299,7 @@ impl AudioEngine {
                 gain: gain.clamp(0.0, 1.5),
                 playback_rate: playback_rate.clamp(0.7, 1.4),
                 looping: false,
+                tag: VoiceTag::OneShot,
             });
         }
     }

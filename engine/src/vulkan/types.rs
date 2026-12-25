@@ -167,6 +167,8 @@ pub struct SceneModels {
     pub spade: Option<LoadedModel>,
     pub phone: Option<LoadedModel>,
     pub job_app: Option<LoadedModel>,
+    pub job_app_chapala: Option<LoadedModel>,
+    pub vintage_radio: Option<LoadedModel>,
     pub city: Option<LoadedModel>,
     /// Texturas GPU comprimidas (KTX1 ASTC/ETC2) indexadas por nombre base (ej. `asphalt_road`).
     pub compressed_ktx: HashMap<String, Vec<u8>>,

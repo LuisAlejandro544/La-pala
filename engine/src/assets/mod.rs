@@ -304,6 +304,24 @@ fn default_poi_radius() -> f32 {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct ChapalaManifest {
+    pub bounds_min: [f32; 3],
+    pub bounds_max: [f32; 3],
+    pub entry_trigger_min: [f32; 3],
+    pub entry_trigger_max: [f32; 3],
+    pub walk_start: [f32; 3],
+    pub walk_target: [f32; 3],
+    pub shelf_job_pos: [f32; 3],
+    pub radio_pos: [f32; 3],
+    pub chaser_spawn: [f32; 3],
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PatrolSpawn {
+    pub points: Vec<[f32; 3]>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct CityManifest {
     pub bounds: CityBounds,
     pub home_pos: [f32; 3],
@@ -317,6 +335,10 @@ pub struct CityManifest {
     pub lights: Vec<LightManifest>,
     #[serde(default)]
     pub colliders: Vec<Aabb>,
+    #[serde(default)]
+    pub chapala: Option<ChapalaManifest>,
+    #[serde(default)]
+    pub patrol_spawns: Vec<PatrolSpawn>,
 }
 
 fn default_wake_yaw() -> f32 {

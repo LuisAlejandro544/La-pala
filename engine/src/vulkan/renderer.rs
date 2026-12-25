@@ -113,6 +113,8 @@ pub struct VulkanRenderer {
     spade: Option<GpuModel>,
     phone: Option<GpuModel>,
     job_app: Option<GpuModel>,
+    job_app_chapala: Option<GpuModel>,
+    vintage_radio: Option<GpuModel>,
     city: Option<GpuModel>,
     svg_textures: HashMap<String, GpuTexture>,
     text_cache: HashMap<String, (GpuTexture, usize, u64)>,
@@ -563,6 +565,8 @@ impl VulkanRenderer {
         let spade = load_gpu_model(&models.spade, sampler_repeat);
         let phone = load_gpu_model(&models.phone, sampler_clamp_3d);
         let job_app = load_gpu_model(&models.job_app, sampler_clamp_3d);
+        let job_app_chapala = load_gpu_model(&models.job_app_chapala, sampler_clamp_3d);
+        let vintage_radio = load_gpu_model(&models.vintage_radio, sampler_clamp_3d);
         let city = load_gpu_model(&models.city, sampler_repeat);
 
         // Sube texturas SVG 2 rasterizadas por resvg (UNORM sin mipmaps para máxima nitidez 2D)
@@ -685,6 +689,8 @@ impl VulkanRenderer {
             spade,
             phone,
             job_app,
+            job_app_chapala,
+            vintage_radio,
             city,
             svg_textures,
             text_cache: HashMap::new(),
@@ -1054,6 +1060,10 @@ impl VulkanRenderer {
                 StoryStage::WindowTripCinematic
                     | StoryStage::NightmareJumpscare
                     | StoryStage::DreamCityRoam
+                    | StoryStage::ChapalaEnterCutscene
+                    | StoryStage::ChapalaEscape
+                    | StoryStage::ChapalaScreamer
+                    | StoryStage::WorkMeterFull
             );
         let z_far = if in_city_view { 155.0 } else { 38.0 };
         let fog_density = if in_city_view { 0.022 } else { 0.068 };
@@ -1338,18 +1348,39 @@ impl VulkanRenderer {
                         }
                     }
                 }
-                if sim.job_active && sim.story.stage != StoryStage::NightmareJumpscare {
+                if !matches!(
+                    sim.story.stage,
+                    StoryStage::NightmareJumpscare | StoryStage::ChapalaScreamer
+                ) {
                     if let Some(job_model) = &self.job_app {
-                        let dx = eye.x - sim.job_pos.x;
-                        let dz = eye.z - sim.job_pos.z;
-                        let face_yaw = dx.atan2(dz);
-                        let bob = (sim.time_sec * 6.4).sin() * 0.08;
-                        let tilt = (sim.time_sec * 4.5).cos() * 0.06;
-                        let m = Mat4::from_translation(sim.job_pos + Vec3::Y * (1.10 + bob))
-                            * Mat4::from_rotation_y(face_yaw)
-                            * Mat4::from_rotation_z(tilt)
-                            * Mat4::from_scale(Vec3::splat(1.12));
-                        self.draw_model_shadow(cb, job_model, m, light_view_proj);
+                        if sim.job_active {
+                            let dx = eye.x - sim.job_pos.x;
+                            let dz = eye.z - sim.job_pos.z;
+                            let face_yaw = dx.atan2(dz);
+                            let bob = (sim.time_sec * 6.4).sin() * 0.08;
+                            let tilt = (sim.time_sec * 4.5).cos() * 0.06;
+                            let m = Mat4::from_translation(sim.job_pos + Vec3::Y * (1.10 + bob))
+                                * Mat4::from_rotation_y(face_yaw)
+                                * Mat4::from_rotation_z(tilt)
+                                * Mat4::from_scale(Vec3::splat(1.12));
+                            self.draw_model_shadow(cb, job_model, m, light_view_proj);
+                        }
+                        for (i, rj) in sim.roaming_jobs.iter().enumerate() {
+                            if rj.pos.distance_squared(eye) > 22.0 * 22.0 {
+                                continue;
+                            }
+                            let dx = eye.x - rj.pos.x;
+                            let dz = eye.z - rj.pos.z;
+                            let face_yaw = dx.atan2(dz);
+                            let phase = sim.time_sec * 5.8 + i as f32 * 1.7;
+                            let bob = phase.sin() * 0.07;
+                            let tilt = (phase * 0.72).cos() * 0.05;
+                            let m = Mat4::from_translation(rj.pos + Vec3::Y * (0.98 + bob))
+                                * Mat4::from_rotation_y(face_yaw)
+                                * Mat4::from_rotation_z(tilt)
+                                * Mat4::from_scale(Vec3::splat(1.04));
+                            self.draw_model_shadow(cb, job_model, m, light_view_proj);
+                        }
                     }
                 }
                 dev.cmd_end_render_pass(cb);
@@ -1411,6 +1442,29 @@ impl VulkanRenderer {
             if in_city_view || sim.story.stage == StoryStage::EscapeWindow {
                 if let Some(city) = &self.city {
                     self.draw_model(cb, city, Mat4::IDENTITY, view_proj);
+                }
+                // Radio vintage AM/FM en el mostrador/mesa de Carnicería Chapala
+                if let Some(radio) = &self.vintage_radio {
+                    let rpos = sim.chapala_radio_pos();
+                    if in_front_or_close(eye, cam_forward, rpos, 24.0) {
+                        let vib = if sim.audio_enabled && rpos.distance_squared(eye) < 12.0 * 12.0 {
+                            (sim.time_sec * 24.0).sin() * 0.0025
+                        } else {
+                            0.0
+                        };
+                        let m = Mat4::from_translation(rpos + Vec3::Y * vib)
+                            * Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2);
+                        self.draw_model(cb, radio, m, view_proj);
+                    }
+                }
+                // Solicitud de empleo de Carnicería Chapala sobre el estante del fondo
+                if let Some(ch_job) = &self.job_app_chapala {
+                    let spos = sim.chapala_shelf_pos();
+                    if in_front_or_close(eye, cam_forward, spos, 24.0) {
+                        let m = Mat4::from_translation(spos)
+                            * Mat4::from_rotation_y(std::f32::consts::PI);
+                        self.draw_model(cb, ch_job, m, view_proj);
+                    }
                 }
             }
 
@@ -1545,6 +1599,10 @@ impl VulkanRenderer {
                 | StoryStage::WindowTripCinematic
                 | StoryStage::NightmareJumpscare
                 | StoryStage::DreamCityRoam
+                | StoryStage::ChapalaEnterCutscene
+                | StoryStage::ChapalaEscape
+                | StoryStage::ChapalaScreamer
+                | StoryStage::WorkMeterFull
                 | StoryStage::CaughtByShovels
                 | StoryStage::CaughtByJob
                 | StoryStage::Escaped
@@ -1661,21 +1719,25 @@ impl VulkanRenderer {
                 }
             }
 
-            // Hoja de Solicitud de Empleo: persecución o jumpscare directo frente a cámara
-            if sim.job_active {
-                if let Some(job_model) = &self.job_app {
-                    if sim.story.stage == StoryStage::NightmareJumpscare {
-                        let jitter_x = (sim.time_sec * 82.0).sin() * 0.04;
-                        let jitter_y = (sim.time_sec * 94.0).cos() * 0.03;
-                        let js_pos = eye + cam_forward * 0.50 + Vec3::new(jitter_x, jitter_y, 0.0);
-                        let dx = eye.x - js_pos.x;
-                        let dz = eye.z - js_pos.z;
-                        let m = Mat4::from_translation(js_pos)
-                            * Mat4::from_rotation_y(dx.atan2(dz))
-                            * Mat4::from_rotation_z((sim.time_sec * 50.0).sin() * 0.14)
-                            * Mat4::from_scale(Vec3::splat(1.38));
-                        self.draw_model(cb, job_model, m, view_proj);
-                    } else {
+            // Hoja de Solicitud de Empleo: screamer de pie / jumpscare, principal y patrullas de ciudad
+            if let Some(job_model) = &self.job_app {
+                if matches!(
+                    sim.story.stage,
+                    StoryStage::NightmareJumpscare | StoryStage::ChapalaScreamer
+                ) {
+                    let jitter_x = (sim.time_sec * 82.0).sin() * 0.04;
+                    let jitter_y = (sim.time_sec * 94.0).cos() * 0.03;
+                    let right_vec = Vec3::new(-cam_yaw_rad.cos(), 0.0, cam_yaw_rad.sin());
+                    let js_pos = eye + cam_forward * 0.50 + right_vec * jitter_x + Vec3::Y * jitter_y;
+                    let dx = eye.x - js_pos.x;
+                    let dz = eye.z - js_pos.z;
+                    let m = Mat4::from_translation(js_pos)
+                        * Mat4::from_rotation_y(dx.atan2(dz))
+                        * Mat4::from_rotation_z((sim.time_sec * 50.0).sin() * 0.14)
+                        * Mat4::from_scale(Vec3::splat(1.38));
+                    self.draw_model(cb, job_model, m, view_proj);
+                } else {
+                    if sim.job_active {
                         let dx = eye.x - sim.job_pos.x;
                         let dz = eye.z - sim.job_pos.z;
                         let face_yaw = dx.atan2(dz);
@@ -1685,6 +1747,22 @@ impl VulkanRenderer {
                             * Mat4::from_rotation_y(face_yaw)
                             * Mat4::from_rotation_z(tilt)
                             * Mat4::from_scale(Vec3::splat(1.12));
+                        self.draw_model(cb, job_model, m, view_proj);
+                    }
+                    for (i, rj) in sim.roaming_jobs.iter().enumerate() {
+                        if !in_front_or_close(eye, cam_forward, rj.pos, 3.0) {
+                            continue;
+                        }
+                        let dx = eye.x - rj.pos.x;
+                        let dz = eye.z - rj.pos.z;
+                        let face_yaw = dx.atan2(dz);
+                        let phase = sim.time_sec * (if rj.chasing { 7.4 } else { 4.2 }) + i as f32 * 1.7;
+                        let bob = phase.sin() * (if rj.chasing { 0.10 } else { 0.06 });
+                        let tilt = (phase * 0.72).cos() * (if rj.chasing { 0.08 } else { 0.04 });
+                        let m = Mat4::from_translation(rj.pos + Vec3::Y * (0.98 + bob))
+                            * Mat4::from_rotation_y(face_yaw)
+                            * Mat4::from_rotation_z(tilt)
+                            * Mat4::from_scale(Vec3::splat(1.04));
                         self.draw_model(cb, job_model, m, view_proj);
                     }
                 }
@@ -1865,7 +1943,10 @@ impl VulkanRenderer {
             dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.ui_pipeline);
             dev.cmd_bind_vertex_buffers(cb, 0, &[self.ui_vb], &[0]);
             dev.cmd_bind_index_buffer(cb, self.ui_ib, 0, vk::IndexType::UINT32);
-            if sim.story.stage == StoryStage::NightmareJumpscare {
+            if matches!(
+                sim.story.stage,
+                StoryStage::NightmareJumpscare | StoryStage::ChapalaScreamer
+            ) {
                 let strobe = (sim.time_sec * 48.0).sin() > 0.0;
                 let tint = if strobe {
                     [0.95, 0.08, 0.08, 0.56]
@@ -2228,7 +2309,9 @@ impl VulkanRenderer {
                     let style_opt = if el.id == "ending_box" {
                         if matches!(
                             sim.story.stage,
-                            StoryStage::CaughtByJob | StoryStage::CaughtByShovels
+                            StoryStage::CaughtByJob
+                                | StoryStage::CaughtByShovels
+                                | StoryStage::WorkMeterFull
                         ) {
                             Some("danger")
                         } else {
@@ -2289,6 +2372,39 @@ impl VulkanRenderer {
                         };
                         unsafe {
                             self.draw_quad(cb, self.white_tex.desc_set, fcx, cy, fill_w, rh, fill_col);
+                        }
+                    } else if el.id == "work_bg" {
+                        let style = if sim.work_meter >= 75.0 { "danger" } else { "steel" };
+                        if el.shadow {
+                            unsafe {
+                                self.draw_shadow_under(cb, cx, cy, rw, rh, aspect, a);
+                            }
+                        }
+                        if let Some(tex) = nine_slice_asset_key(style).and_then(|k| self.svg_textures.get(k)) {
+                            unsafe {
+                                self.draw_nine_slice(cb, tex.desc_set, cx, cy, rw, rh, 0.012, aspect, [1.0, 1.0, 1.0, a]);
+                            }
+                        } else {
+                            unsafe {
+                                self.draw_quad(cb, self.white_tex.desc_set, cx, cy, rw, rh, [0.10, 0.06, 0.05, 0.90 * a]);
+                            }
+                        }
+                    } else if el.id == "work_fill" {
+                        let ratio = (sim.work_meter / 100.0).clamp(0.0, 1.0);
+                        if ratio > 0.002 {
+                            let fill_w = (rw * ratio).max(0.002);
+                            let fcx = item.rect.left() + anim.dx + fill_w * 0.5;
+                            let fill_col = if sim.work_meter >= 75.0 {
+                                let blink = 0.68 + 0.32 * (sim.time_sec * 11.0).sin().abs();
+                                [0.96 * blink, 0.16, 0.14, 0.98 * a]
+                            } else if sim.work_meter >= 40.0 {
+                                [0.96, 0.48, 0.16, 0.96 * a]
+                            } else {
+                                [0.95, 0.78, 0.24, 0.95 * a]
+                            };
+                            unsafe {
+                                self.draw_quad(cb, self.white_tex.desc_set, fcx, cy, fill_w, rh, fill_col);
+                            }
                         }
                     } else if matches!(el.id.as_str(), "obj_panel" | "prompt_bg" | "subtitle_box") {
                         // Textos flotantes sin cuadro de fondo (estilo juego de terror)
@@ -2652,10 +2768,18 @@ impl VulkanRenderer {
                             [1.0, 0.90, 0.54, a]
                         } else if el.id == "more_license" || el.id == "lbl_qhint" || el.id == "lbl_vulkan" {
                             [0.82, 0.76, 0.68, 0.95 * a]
+                        } else if el.id == "work_label" {
+                            if sim.work_meter >= 75.0 {
+                                [1.0, 0.38, 0.32, a]
+                            } else {
+                                [1.0, 0.86, 0.48, a]
+                            }
                         } else if el.id == "ending_title" {
                             if matches!(
                                 sim.story.stage,
-                                StoryStage::CaughtByJob | StoryStage::CaughtByShovels
+                                StoryStage::CaughtByJob
+                                    | StoryStage::CaughtByShovels
+                                    | StoryStage::WorkMeterFull
                             ) {
                                 [1.0, 0.42, 0.38, a]
                             } else {
@@ -2938,6 +3062,8 @@ impl Drop for VulkanRenderer {
                 self.spade.take(),
                 self.phone.take(),
                 self.job_app.take(),
+                self.job_app_chapala.take(),
+                self.vintage_radio.take(),
                 self.city.take(),
             ]
             .into_iter()

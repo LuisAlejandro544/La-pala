@@ -162,6 +162,10 @@ pub enum StoryStage {
     WindowTripCinematic,
     NightmareJumpscare,
     DreamCityRoam,
+    ChapalaEnterCutscene,
+    ChapalaEscape,
+    ChapalaScreamer,
+    WorkMeterFull,
     CaughtByShovels,
     CaughtByJob,
     Escaped,
@@ -185,6 +189,11 @@ pub enum StoryEvent {
     WindowEscaped,
     TripJumpscareTriggered,
     JumpscareRecovered,
+    EnteredChapala,
+    ChapalaCutsceneFinished,
+    ChapalaCaughtScreamer,
+    ChapalaScreamerEnded,
+    WorkMeterDepleted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,6 +229,11 @@ pub const PHONE_SPOT_POS: Vec3 = Vec3::new(-3.98, 3.50, 3.72);
 pub const JOB_APP_SPAWN_POS: Vec3 = Vec3::new(-4.25, 0.0, 0.55);
 pub const ATTIC_HATCH_POS: Vec3 = Vec3::new(2.35, 4.55, 3.15);
 pub const CITY_WAKE_UP_POS: Vec3 = Vec3::new(-8.2, 0.0, 2.2);
+pub const CHAPALA_WALK_START: Vec3 = Vec3::new(1.25, 0.0, 25.5);
+pub const CHAPALA_WALK_TARGET: Vec3 = Vec3::new(1.25, 0.0, 33.4);
+pub const CHAPALA_SHELF_JOB_POS: Vec3 = Vec3::new(1.25, 1.50, 35.58);
+pub const CHAPALA_RADIO_POS: Vec3 = Vec3::new(-2.55, 0.90, 29.0);
+pub const CHAPALA_CHASER_SPAWN: Vec3 = Vec3::new(1.25, 1.38, 34.4);
 
 #[derive(Debug, Clone)]
 pub struct StoryState {
@@ -296,6 +310,22 @@ impl StoryState {
             (StoryStage::NightmareJumpscare, StoryEvent::JumpscareRecovered) => {
                 self.power_out = true;
                 StoryStage::DreamCityRoam
+            }
+            (StoryStage::DreamCityRoam, StoryEvent::EnteredChapala) => {
+                StoryStage::ChapalaEnterCutscene
+            }
+            (StoryStage::ChapalaEnterCutscene, StoryEvent::ChapalaCutsceneFinished) => {
+                StoryStage::ChapalaEscape
+            }
+            (StoryStage::ChapalaEscape, StoryEvent::ChapalaCaughtScreamer) => {
+                StoryStage::ChapalaScreamer
+            }
+            (StoryStage::ChapalaEscape, StoryEvent::WorkMeterDepleted) => StoryStage::WorkMeterFull,
+            (StoryStage::ChapalaScreamer, StoryEvent::ChapalaScreamerEnded) => {
+                StoryStage::ChapalaEscape
+            }
+            (StoryStage::ChapalaScreamer, StoryEvent::WorkMeterDepleted) => {
+                StoryStage::WorkMeterFull
             }
             _ => return false,
         };
@@ -410,5 +440,40 @@ mod tests {
         assert!(s.apply_event(StoryEvent::CaughtByShovels));
         assert_eq!(s.stage, StoryStage::CaughtByShovels);
         assert!(!s.apply_event(StoryEvent::FrontDoorSlamStarted));
+    }
+
+    #[test]
+    fn secuencia_chapala_con_screamer_no_letal_y_derrota_al_100() {
+        let mut s = StoryState::new();
+        s.apply_event(StoryEvent::BedroomDoorOpened);
+        s.apply_event(StoryEvent::FrontDoorOpened);
+        s.apply_event(StoryEvent::BoxPickedUp);
+        s.apply_event(StoryEvent::BoxPlacedKitchen);
+        s.apply_event(StoryEvent::BoxOpened);
+        s.apply_event(StoryEvent::BackstepFinished);
+        s.apply_event(StoryEvent::PhonePickedUp);
+        s.apply_event(StoryEvent::CallHungUp);
+        s.apply_event(StoryEvent::FrontDoorSlamStarted);
+        s.apply_event(StoryEvent::DoorCutsceneFinished);
+        s.apply_event(StoryEvent::WindowEscaped);
+        s.apply_event(StoryEvent::TripJumpscareTriggered);
+        s.apply_event(StoryEvent::JumpscareRecovered);
+        assert_eq!(s.stage, StoryStage::DreamCityRoam);
+
+        assert!(s.apply_event(StoryEvent::EnteredChapala));
+        assert_eq!(s.stage, StoryStage::ChapalaEnterCutscene);
+        assert!(s.apply_event(StoryEvent::ChapalaCutsceneFinished));
+        assert_eq!(s.stage, StoryStage::ChapalaEscape);
+
+        // Screamer sin llegar al 100%: vuelve a ChapalaEscape para seguir corriendo
+        assert!(s.apply_event(StoryEvent::ChapalaCaughtScreamer));
+        assert_eq!(s.stage, StoryStage::ChapalaScreamer);
+        assert!(s.apply_event(StoryEvent::ChapalaScreamerEnded));
+        assert_eq!(s.stage, StoryStage::ChapalaEscape);
+
+        // Al llegar al 100% de ganas de chambear se pierde la partida
+        assert!(s.apply_event(StoryEvent::WorkMeterDepleted));
+        assert_eq!(s.stage, StoryStage::WorkMeterFull);
+        assert!(!s.apply_event(StoryEvent::ChapalaCaughtScreamer));
     }
 }

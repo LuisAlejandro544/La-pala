@@ -61,6 +61,11 @@ global Layout = {
                 { id = "stamina_bg",     kind = "panel",  anchor = "top_left",     offset_x = 0.004, offset_y = 0.136, w = 0.30, h = 0.028, nine_slice = "steel", shadow = true, visible_if = "show_stamina" },
                 { id = "stamina_fill",   kind = "panel",  anchor = "top_left",     offset_x = 0.008, offset_y = 0.142, w = 0.292, h = 0.016, visible_if = "show_stamina" },
 
+                -- Barra de Ganas de chambear (0% -> 100%, solo tras entrar a Carnicería Chapala)
+                { id = "work_label",     kind = "text",   anchor = "top_left",     offset_x = 0.006, offset_y = 0.172, w = 0.32, h = 0.036, bind = "work_label", size = 0.023, align = "left", font_weight = "small", visible_if = "show_work_meter" },
+                { id = "work_bg",        kind = "panel",  anchor = "top_left",     offset_x = 0.004, offset_y = 0.210, w = 0.30, h = 0.028, nine_slice = "steel", shadow = true, visible_if = "show_work_meter" },
+                { id = "work_fill",      kind = "panel",  anchor = "top_left",     offset_x = 0.008, offset_y = 0.216, w = 0.292, h = 0.016, visible_if = "show_work_meter" },
+
                 -- Botón de pausa (anclado arriba-derecha) e insignia de caja cargada
                 { id = "btn_pause",      kind = "button", anchor = "top_right",    offset_x = -0.006, offset_y = 0.008, w = 0.075, h = 0.102, svg = "svg/btn_pause.svg", action = "open_pause", keep_aspect = true, shadow = true, anim = "hud_action" },
                 { id = "carry_badge",    kind = "svg",    anchor = "top_right",    offset_x = -0.020, offset_y = 0.132, w = 0.068, h = 0.088, asset = "svg/icon_box.svg", visible_if = "carrying_box", keep_aspect = true, shadow = true, anim = "hud_action_pulse" },

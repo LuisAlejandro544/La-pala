@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from build_boxes import build_box_closed, build_box_open
 from build_city import build_city
 from build_house import build_attic_ladder, build_door, build_house
+from build_phone import build_job_app_chapala, build_vintage_radio
 from build_setup import add_office_monitor, add_pc_tower, add_plastic_stool, register_setup_materials
 from build_spade import build_spade
 from mesh_lib import Material, SceneModel
@@ -332,6 +333,29 @@ def main() -> None:
     c1 = render_view(full_world, os.path.join(tmp_dir, "city_overview.png"), 560, 380, (-28.0, 32.0, 46.0), (2.0, 1.5, 8.0), 54.0, city_lights, (0.04, 0.06, 0.13), (0.09, 0.11, 0.19), 0.34)
     c2 = render_view(city_model, os.path.join(tmp_dir, "city_hardware.png"), 560, 380, (-29.8, 1.70, 26.2), (-27.0, 1.35, 31.8), 68.0, city_lights, (0.03, 0.04, 0.08), (0.05, 0.06, 0.10), 0.28)
     make_grid([a1, a2, c1, c2], os.path.join(out_dir, "attic_city_sheet.png"), "2x2", "#0f121a")
+
+    # 8. Hoja 2x2 de Carnicería Chapala, interior con estante + solicitud, y radio vintage AM/FM
+    print("Renderizando hoja de Carnicería Chapala y radio vintage...")
+    radio_m = build_vintage_radio(tex)
+    chapala_app = build_job_app_chapala(tex)
+    chapala_world = SceneModel("chapala_world")
+    chapala_world.merge(city_model)
+    ch_meta = city_manifest["chapala"]
+    chapala_world.merge(radio_m, pos=tuple(ch_meta["radio_pos"]), ry=math.pi * 0.5)
+    chapala_world.merge(chapala_app, pos=tuple(ch_meta["shelf_job_pos"]), ry=math.pi)
+    chapala_lights = [
+        ((1.25, 4.2, 20.5), (1.0, 0.78, 0.62), 20.0),
+        ((1.25, 3.6, 31.5), (1.0, 0.94, 0.86), 13.0),
+        ((1.25, 2.2, 34.4), (1.0, 0.88, 0.78), 7.5),
+        ((-2.0, 2.0, 29.0), (1.0, 0.84, 0.66), 6.0),
+    ]
+    ch1 = render_view(chapala_world, os.path.join(tmp_dir, "chapala_front.png"), 560, 380, (1.25, 2.15, 14.8), (1.25, 2.25, 24.5), 62.0, chapala_lights, (0.04, 0.05, 0.11), (0.07, 0.08, 0.14), 0.34)
+    ch2 = render_view(chapala_world, os.path.join(tmp_dir, "chapala_inside.png"), 560, 380, (0.65, 1.62, 27.6), (0.95, 1.32, 35.6), 72.0, chapala_lights, (0.04, 0.04, 0.07), (0.05, 0.05, 0.08), 0.28)
+    ch3 = render_view(add_studio_floor(radio_m, size=1.4, color=(0.82, 0.78, 0.72, 1.0)), os.path.join(tmp_dir, "radio_34.png"), 560, 380, (0.42, 0.30, 0.56), (0.0, 0.16, 0.0), 42.0, studio_lights, (0.94, 0.93, 0.90), (0.82, 0.80, 0.76), 0.44)
+    chapala_app_raised = SceneModel("chapala_app_raised")
+    chapala_app_raised.merge(chapala_app, pos=(0.0, 0.42, 0.0))
+    ch4 = render_view(add_studio_floor(chapala_app_raised, size=1.8, color=(0.24, 0.22, 0.22, 1.0)), os.path.join(tmp_dir, "chapala_app.png"), 560, 380, (0.0, 0.46, 1.32), (0.0, 0.42, 0.0), 44.0, studio_lights, (0.16, 0.14, 0.16), (0.10, 0.09, 0.11), 0.40)
+    make_grid([ch1, ch2, ch3, ch4], os.path.join(out_dir, "chapala_sheet.png"), "2x2", "#1a1414")
 
     print("Capturas completadas en:", out_dir)
 

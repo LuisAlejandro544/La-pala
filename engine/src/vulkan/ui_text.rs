@@ -22,6 +22,7 @@ pub(crate) fn element_wrap_chars(id: &str) -> usize {
         "more_body" => 44,
         "more_roadmap" => 44,
         "more_license" => 42,
+        "work_label" => 32,
         _ => DEFAULT_TEXT_WRAP,
     }
 }
@@ -30,7 +31,7 @@ pub(crate) fn element_wrap_chars(id: &str) -> usize {
 pub(crate) fn element_font_role(el: &UiElement) -> FontRole {
     match el.id.as_str() {
         "logo" | "heading" | "ending_title" => FontRole::Title,
-        "btn_flash" | "btn_run" => FontRole::Small,
+        "btn_flash" | "btn_run" | "work_label" => FontRole::Small,
         _ => FontRole::from_name(&el.font_weight),
     }
 }
@@ -167,14 +168,21 @@ pub(crate) fn resolve_element_text(
             }
             "dialogue" => return resolve_dialogue_text(sim, ui),
             "prompt_name" => return resolve_prompt_name(sim, ui),
+            "work_label" => {
+                let lbl = ui.text("work_meter_label");
+                let prefix = if lbl.is_empty() { "GANAS DE CHAMBEAR" } else { lbl };
+                format!("{prefix}: {}%", sim.work_meter.round() as i32)
+            }
             "ending_title" => match sim.story.stage {
                 StoryStage::CaughtByJob => ui.text("ending_caught_title").to_string(),
                 StoryStage::CaughtByShovels => ui.text("ending_shovels_title").to_string(),
+                StoryStage::WorkMeterFull => ui.text("ending_work_title").to_string(),
                 _ => ui.text("ending_escaped_title").to_string(),
             },
             "ending_desc" => match sim.story.stage {
                 StoryStage::CaughtByJob => ui.text("ending_caught_desc").to_string(),
                 StoryStage::CaughtByShovels => ui.text("ending_shovels_desc").to_string(),
+                StoryStage::WorkMeterFull => ui.text("ending_work_desc").to_string(),
                 _ => ui.text("ending_escaped_desc").to_string(),
             },
             _ => return None,

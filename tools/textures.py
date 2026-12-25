@@ -1137,4 +1137,182 @@ def generate_all_textures(tex_dir: str) -> Dict[str, str]:
 
     paths["shelf_goods"] = write_png(os.path.join(tex_dir, "shelf_goods.png"), 256, 128, shelf_goods)
 
+    # 45. Letrero retro luminoso de la "CARNICERIA CHAPALA" (sin teléfonos ni marcas reales)
+    def make_chapala_sign() -> str:
+        w, h = 512, 128
+        buf: list = [(178, 24, 24, 255)] * (w * h)
+        for y in range(h):
+            for x in range(w):
+                # Marco dorado/crema y franjas laterales tipo carnicería clásica
+                if x < 8 or x >= w - 8 or y < 8 or y >= h - 8:
+                    buf[y * w + x] = (242, 206, 98, 255)
+                elif x < 14 or x >= w - 14 or y < 14 or y >= h - 14:
+                    buf[y * w + x] = (248, 242, 224, 255)
+                elif y >= 86:
+                    buf[y * w + x] = (242, 232, 204, 255)
+                else:
+                    # Sutil degradado cálido iluminado desde atrás
+                    cy = abs(y - 48) / 48.0
+                    glow = 1.0 - 0.18 * cy
+                    buf[y * w + x] = (clamp8(196 * glow), clamp8(28 * glow), clamp8(24 * glow), 255)
+        # Sombra y texto principal centrado (18 chars * 18 px = 324 px)
+        blit_text(buf, w, h, "CARNICERIA CHAPALA", 96, 26, (72, 12, 10, 255), scale=3)
+        blit_text(buf, w, h, "CARNICERIA CHAPALA", 94, 24, (255, 244, 198, 255), scale=3)
+        # Subtítulo inferior humorístico sin datos reales
+        blit_text(buf, w, h, "OFERTAS DE MADRUGADA - ABIERTO", 76, 98, (162, 22, 20, 255), scale=2)
+        return write_png(os.path.join(tex_dir, "chapala_sign.png"), w, h, lambda x, y: buf[y * w + x])
+
+    paths["chapala_sign"] = make_chapala_sign()
+
+    # 46. Azulejo cerámico blanco/crema de carnicería con cenefa roja
+    def butcher_tile(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 256.0
+        gx, gy = (u * 4.0) % 1.0, (v * 4.0) % 1.0
+        n = fbm(u * 12.0, v * 12.0, 2, seed=401)
+        if gx < 0.04 or gy < 0.04:
+            g = 166.0 + (n - 0.5) * 18.0
+            return (clamp8(g), clamp8(g - 4), clamp8(g - 8), 255)
+        # Cenefa decorativa roja discreta en una fila horizontal
+        if 0.44 < v < 0.50:
+            return (clamp8(168 + (n - 0.5) * 16), clamp8(38 + (n - 0.5) * 10), clamp8(36 + (n - 0.5) * 10), 255)
+        base = 228.0 + (n - 0.5) * 16.0
+        return (clamp8(base), clamp8(base - 4), clamp8(base - 10), 255)
+
+    paths["butcher_tile"] = write_png(os.path.join(tex_dir, "butcher_tile.png"), 256, 256, butcher_tile)
+
+    # 47. Vitrina refrigerada de carnicería (bandejas genéricas tras cristal frío)
+    def butcher_counter(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 128.0
+        # Base metálica y marco superior/inferior
+        if v < 0.10 or v > 0.88 or u < 0.03 or u > 0.97:
+            return (176, 182, 190, 255)
+        if v > 0.62:
+            # Zócalo esmaltado blanco/rojo
+            stripe = 1 if (0.72 < v < 0.78) else 0
+            if stripe:
+                return (178, 34, 30, 255)
+            return (222, 224, 226, 255)
+        # Interior iluminado frío con charolas genéricas
+        r, g, b = 198.0, 224.0, 232.0
+        tray_i = int(u * 4.0)
+        tu = (u * 4.0) % 1.0
+        if 0.12 < tu < 0.88 and 0.28 < v < 0.58:
+            tone = hash2(tray_i, 1, 509)
+            if v > 0.50:
+                r, g, b = 226.0, 228.0, 232.0  # borde de charola blanca
+            else:
+                r = 186.0 + tone * 34.0
+                g = 62.0 + tone * 28.0
+                b = 64.0 + tone * 22.0
+        # Reflejo diagonal del vidrio
+        glare = math.exp(-(((u * 1.1 + v * 0.8) - 0.72) / 0.09) ** 2) * 42.0
+        return (clamp8(r + glare), clamp8(g + glare), clamp8(b + glare), 255)
+
+    paths["butcher_counter"] = write_png(os.path.join(tex_dir, "butcher_counter.png"), 256, 128, butcher_counter)
+
+    # 48. Madera nogal cálida para gabinete de la radio vintage AM/FM
+    def radio_wood(x: int, y: int) -> RGBA:
+        u, v = x / 256.0, y / 256.0
+        grain = fbm(u * 5.0, v * 24.0, 3, seed=613)
+        rings = 0.5 + 0.5 * math.sin((v * 18.0 + grain * 3.8) * math.tau)
+        r = 98.0 + rings * 38.0 + (grain - 0.5) * 18.0
+        g = 52.0 + rings * 22.0 + (grain - 0.5) * 12.0
+        b = 26.0 + rings * 12.0 + (grain - 0.5) * 8.0
+        return (clamp8(r), clamp8(g), clamp8(b), 255)
+
+    paths["radio_wood"] = write_png(os.path.join(tex_dir, "radio_wood.png"), 256, 256, radio_wood)
+
+    # 49. Frente clásico de radio AM/FM: rejilla de tela (izq) + dial ámbar iluminado (der)
+    def make_radio_front() -> str:
+        w, h = 256, 128
+        buf: list = [(118, 70, 36, 255)] * (w * h)
+        for y in range(h):
+            for x in range(w):
+                # Marco exterior de madera nogal con bisel dorado
+                if x < 10 or x >= w - 10 or y < 10 or y >= h - 10:
+                    buf[y * w + x] = (92, 48, 22, 255)
+                elif x < 13 or x >= w - 13 or y < 13 or y >= h - 13:
+                    buf[y * w + x] = (214, 174, 92, 255)
+                elif 18 <= x < 132 and 20 <= y < 108:
+                    # Rejilla acústica de tela beige/marrón tejida
+                    wx = (x // 2) % 2
+                    wy = (y // 2) % 2
+                    weave = 18 if (wx ^ wy) else -14
+                    rib = 10 if (y % 6 == 0) else 0
+                    buf[y * w + x] = (clamp8(152 + weave + rib), clamp8(126 + weave + rib), clamp8(88 + weave + rib), 255)
+                elif 144 <= x < 238 and 24 <= y < 68:
+                    # Dial analógico ámbar retroiluminado
+                    dy = abs(y - 46) / 22.0
+                    glow = 1.0 - 0.25 * dy
+                    col = (clamp8(255 * glow), clamp8(192 * glow), clamp8(86 * glow), 255)
+                    # Líneas de escala AM / FM
+                    if y in (36, 56):
+                        col = (56, 36, 18, 255)
+                    elif (x - 148) % 8 == 0 and (32 <= y <= 40 or 52 <= y <= 60):
+                        col = (56, 36, 18, 255)
+                    # Aguja sintonizadora roja
+                    if 194 <= x <= 196 and 26 <= y <= 66:
+                        col = (216, 38, 26, 255)
+                    buf[y * w + x] = col
+                elif 142 <= x < 240 and 22 <= y < 70:
+                    buf[y * w + x] = (212, 172, 92, 255)
+                else:
+                    # Zona inferior oscura de los dos controles giratorios
+                    buf[y * w + x] = (54, 34, 20, 255)
+        blit_text(buf, w, h, "AM", 150, 26, (68, 36, 14, 255), scale=1)
+        blit_text(buf, w, h, "FM", 216, 26, (68, 36, 14, 255), scale=1)
+        blit_text(buf, w, h, "VOL", 156, 102, (232, 198, 128, 255), scale=1)
+        blit_text(buf, w, h, "TUN", 206, 102, (232, 198, 128, 255), scale=1)
+        return write_png(os.path.join(tex_dir, "radio_front.png"), w, h, lambda x, y: buf[y * w + x])
+
+    paths["radio_front"] = make_radio_front()
+
+    # 50. Variante de la Solicitud de Empleo: CARNICERIA CHAPALA (meme sobre el estante)
+    def make_job_app_chapala() -> str:
+        w, h = 384, 480
+        buf: list = [(250, 244, 234, 255)] * (w * h)
+        job_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "job_app_rgba.bin")
+        if os.path.exists(job_path):
+            with open(job_path, "rb") as jf:
+                raw_bin = jf.read()
+            jw, jh = struct.unpack_from("<II", raw_bin, 0)
+            rgba = zlib.decompress(raw_bin[8:])
+            for dy in range(h):
+                sy = min(jh - 1, int(dy * jh / h))
+                srow = sy * jw * 4
+                drow = dy * w
+                for dx in range(w):
+                    sx = min(jw - 1, int(dx * jw / w))
+                    si = srow + sx * 4
+                    # Mezcla cálida crema-papel para diferenciarla de la solicitud original
+                    buf[drow + dx] = (
+                        clamp8(rgba[si] * 0.94 + 14),
+                        clamp8(rgba[si + 1] * 0.89 + 12),
+                        clamp8(rgba[si + 2] * 0.84 + 8),
+                        255,
+                    )
+        # Encabezado oficial rojo de carnicería (sin datos ni teléfonos reales)
+        for y in range(h):
+            for x in range(w):
+                if x < 6 or x >= w - 6 or y < 6 or y >= h - 6:
+                    buf[y * w + x] = (176, 22, 22, 255)
+                elif 12 <= y < 96 and 12 <= x < w - 12:
+                    buf[y * w + x] = (186, 26, 24, 255)
+                elif 96 <= y < 102 and 12 <= x < w - 12:
+                    buf[y * w + x] = (242, 202, 86, 255)
+                elif 102 <= y < 126 and 12 <= x < w - 12:
+                    buf[y * w + x] = (246, 236, 210, 255)
+        blit_text(buf, w, h, "CARNICERIA", 72, 24, (255, 244, 198, 255), scale=4)
+        blit_text(buf, w, h, "CHAPALA", 108, 60, (255, 212, 86, 255), scale=4)
+        blit_text(buf, w, h, "SOLICITUD DE EMPLEO", 78, 107, (152, 20, 20, 255), scale=2)
+        # Sello rojo inferior "URGENTE"
+        for y in range(412, 456):
+            for x in range(214, 356):
+                if x < 218 or x >= 352 or y < 416 or y >= 452:
+                    buf[y * w + x] = (196, 24, 24, 255)
+        blit_text(buf, w, h, "URGENTE", 242, 426, (196, 24, 24, 255), scale=2)
+        return write_png(os.path.join(tex_dir, "job_app_chapala.png"), w, h, lambda x, y: buf[y * w + x])
+
+    paths["job_app_chapala"] = make_job_app_chapala()
+
     return paths

@@ -35,8 +35,9 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │                   └── DebugHooks.kt   # Stub vacío (cero sobrecarga en Release)
 ├── assets/
 │   ├── scene_manifest.json            # [Generado por build_assets.py / limpiable con clean_assets.py] Coordenadas 3 niveles, interruptores, escaleras, city y AABBs
-│   ├── audio/                         # 32 WAV PCM reales (8 base + 24 pasos CC0 multi-superficie) + LICENSES.txt — NO se borra con clean_assets.py
+│   ├── audio/                         # 33 WAV PCM reales (9 base incl. chapala_radio.wav + 24 pasos CC0) + LICENSES.txt — NO se borra con clean_assets.py
 │   │   ├── ambient_horror.wav
+│   │   ├── chapala_radio.wav          # Bucle AM/FM de la radio de Carnicería Chapala (convertido desde MP3 del usuario)
 │   │   ├── door_creak.wav
 │   │   ├── door_knock.wav
 │   │   ├── footstep.wav
@@ -57,9 +58,11 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   │   ├── box_open.glb / .obj / .mtl
 │   │   ├── phone.glb / .obj / .mtl    # Celular azul cobalto 3D (sin marcas comerciales)
 │   │   ├── job_app.glb / .obj / .mtl  # Hoja flotante PNG doble cara de Solicitud de Empleo
-│   │   ├── city.glb / .obj / .mtl     # Ciudad de pesadilla 124×120 m (tiendas, estantes, casas vecinas, parque)
+│   │   ├── job_app_chapala.glb / .obj / .mtl # Solicitud de empleo de Carnicería Chapala (estante del fondo)
+│   │   ├── vintage_radio.glb / .obj / .mtl # Radio de mesa AM/FM vintage (nogal, dial ámbar, perillas y antena)
+│   │   ├── city.glb / .obj / .mtl     # Ciudad de pesadilla 124×120 m (tiendas, Carnicería Chapala, casas vecinas, parque)
 │   │   └── spade.glb / .obj / .mtl
-│   ├── textures/                      # [Generado por build_assets.py / limpiable con clean_assets.py] 45 albedos + 29 *_n.png + 29 *_mr.png
+│   ├── textures/                      # [Generado por build_assets.py / limpiable con clean_assets.py] 51 albedos + 32 *_n.png + 32 *_mr.png
 │   │   ├── phone_back.png             # Espalda azul metálica sin logo
 │   │   ├── phone_screen.png           # Pantalla con notch de gota y llamada entrante de La Pala
 │   │   ├── job_app.png                # Solicitud de empleo recortada con borde carmesí
@@ -111,13 +114,14 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │       │   ├── mod.rs                 # Carga glTF 2.0 (.glb), nombres de imagen, AABB local y manifiesto extendido
 │       │   └── ktx.rs                 # Parser KTX1 sin dependencias (ASTC 4×4/6×6 y ETC2, UNORM/SRGB) + tests
 │       ├── game/
-│       │   ├── mod.rs                 # Orquestador GameState, linterna, volumen, colisiones mundo/ciudad y reset
-│       │   ├── state.rs               # Máquina de estados pura (incl. WindowTripCinematic, NightmareJumpscare, DreamCityRoam, AtticHatch, CityPoi) + tests
-│       │   ├── tick.rs                # Bucle por frame: animaciones, cinemática de tropiezo, jumpscare, persecución y límites de ciudad
-│       │   ├── interact.rs            # Interacciones contextuales (puertas, ático, silla, armarios, ventanas y POIs de ciudad)
+│       │   ├── mod.rs                 # Orquestador GameState, linterna, volumen, colisiones mundo/ciudad, estado Chapala y reset
+│       │   ├── state.rs               # Máquina de estados pura (incl. ChapalaEnterCutscene, ChapalaEscape, ChapalaScreamer, WorkMeterFull) + tests
+│       │   ├── chapala.rs             # Lógica modular de Carnicería Chapala: patrullas, radio espacial y barra de ganas de chambear (+ tests)
+│       │   ├── tick.rs                # Bucle por frame: animaciones, cinemática de tropiezo, Chapala, screamer, patrullas y límites
+│       │   ├── interact.rs            # Interacciones contextuales (puertas, ático, silla, armarios, ventanas y POIs de ciudad/Chapala)
 │       │   ├── input.rs               # Entrada multitáctil Android y arrastre de sliders (set_volume y set_sensitivity)
 │       │   ├── physics.rs             # Colisiones AABB (Copy), advance_chaser y muestreo de 3 pisos/escaleras
-│       │   └── audio.rs               # Motor WAV multicapa cpal + hound con master_volume (set_volume)
+│       │   └── audio.rs               # Motor WAV multicapa cpal + hound con VoiceTag::Radio (bucle espacial) y master_volume
 │       ├── lua_ui/
 │       │   ├── mod.rs                 # VM Lua 5.5.1 (mlua), parseo recursivo Flexbox, presets de animaciones y SVGs 9-slice
 │       │   ├── layout_solver.rs       # Solucionador responsivo compartido (anclajes + safe_area + Flexbox + tests unitarios)
@@ -138,8 +142,8 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │           └── font.rs                # Atlas tipográfico anti-aliased multi-peso (title/button/normal/small) + respaldo 5×7
 ├── tools/
 │   ├── mesh_lib.py                    # Geometría procedural + exportadores OBJ/MTL y glTF 2.0 (.glb con COLOR_0/normal/MR)
-│   ├── textures.py                    # Generador PNG sin dependencias externas (45 albedos)
-│   ├── pbr_maps.py                    # Genera 29 normal maps (*_n.png) y 29 mapas metallic-roughness (*_mr.png)
+│   ├── textures.py                    # Generador PNG sin dependencias externas (51 albedos, incl. Carnicería Chapala y radio vintage)
+│   ├── pbr_maps.py                    # Genera 32 normal maps (*_n.png) y 32 mapas metallic-roughness (*_mr.png)
 │   ├── bake_ao.py                     # Baking de AO por vértice (9 rayos + oclusión piso/techo)
 │   ├── build_font_atlas.py            # Genera font_atlas.png/.txt multi-peso (1024×512) y FONT_LICENSE.txt (DejaVu Bold/Book)
 │   ├── build_setup.py                 # Banquito plástico, torre PC panorámica RGB y monitor de oficina 60 Hz (sin marcas)
@@ -148,16 +152,16 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   ├── job_app_rgba.bin               # Hoja de solicitud de empleo sin logos comerciales
 │   ├── build_spade.py                 # Modelado 3D de la pala curva (sin marcas)
 │   ├── build_boxes.py                 # Modelado 3D de caja cerrada y caja abierta
-│   ├── build_phone.py                 # Modelado 3D del celular azul y la hoja de Solicitud de Empleo
+│   ├── build_phone.py                 # Modelado 3D del celular azul, solicitudes de empleo (original y Chapala) y radio vintage AM/FM
 │   ├── build_house.py                 # Casa de 3 niveles (incl. ático), escaleras, patio y manifiesto extendido
-│   ├── build_city.py                  # Ciudad extensa (calles, tiendas abiertas/cerradas, estantes, casas vecinas y parque)
+│   ├── build_city.py                  # Ciudad extensa (calles, Carnicería Chapala, tiendas, casas vecinas, parque y patrol_spawns)
 │   ├── build_assets.py                # Orquesta modelos (.glb/.obj/.mtl), mapas PBR, baking de AO y scene_manifest.json
 │   ├── compress_textures.py           # Comprime texturas a KTX1 ASTC/ETC2 con mipmaps (envuelve astcenc / toktx)
 │   ├── clean_assets.py                # Elimina assets/models/, textures/, textures_gpu/ y scene_manifest.json (preserva audio/ y ui/)
 │   ├── rasterizer.c                   # Rasterizador C11 con Z-buffer para capturas locales
-│   ├── render_preview.py              # Genera láminas PNG de inspección en renders/ (incl. attic_city_sheet.png)
-│   └── test_assets.py                 # Suite unittest (9 pruebas: GLB+PBR+AO, KTX1, shaders Vulkan 1.1, Debug Khronos, WAV, marcas, SVG, Lua, fuente)
-├── renders/                           # Hojas visuales generadas por consola (spade_sheet, boxes_sheet, house_*, attic_city_sheet)
+│   ├── render_preview.py              # Genera láminas PNG de inspección en renders/ (incl. attic_city_sheet.png y chapala_sheet.png)
+│   └── test_assets.py                 # Suite unittest (9 pruebas: GLB+PBR+AO, Chapala, KTX1, shaders Vulkan 1.1, Debug Khronos, WAV, marcas, SVG, Lua, fuente)
+├── renders/                           # Hojas visuales generadas por consola (spade_sheet, boxes_sheet, house_*, attic_city_sheet, chapala_sheet)
 ├── store_assets/                      # Ícono WebP sin pérdida actual y logo limpio 512/1024 px para tiendas (fuera del APK)
 ├── src/                               # Solo Hello World web para mantener activo el entorno de previsualización
 │   ├── App.tsx
@@ -166,10 +170,10 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 ├── index.html                         # Entrada web mínima
 ├── metadata.json                      # Metadatos del entorno
 ├── package.json                       # Configuración Vite/React del entorno web
-├── CHANGELOG.md                       # Notas de lanzamiento de la v1.0 usadas por GitHub Releases
+├── CHANGELOG.md                       # Notas de lanzamiento (v1.1 en desarrollo + v1.0) usadas por GitHub Releases
 ├── LICENSE                            # Licencia de todos los derechos reservados de "La pala"
-├── README.md                          # Guía general y arranque rápido (v1.0)
-├── ROADMAP.md                         # Estado actual (v1.0) y plan de mejoras futuras
+├── README.md                          # Guía general y arranque rápido (v1.1 en desarrollo)
+├── ROADMAP.md                         # Estado actual (v1.1 en desarrollo) y plan de mejoras futuras
 ├── STRUCTURE.md                       # Este documento
 ├── AI_CONTEXT.md                      # Contexto técnico para IA
 ├── AGENTS.md                          # Reglas para agentes de código

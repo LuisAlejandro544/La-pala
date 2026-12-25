@@ -3,7 +3,7 @@
 //! cinemática realista de apertura de ventana, carrera y caída al asfalto, jumpscare
 //! de la solicitud de empleo y exploración de la ciudad de pesadilla (sueño secreto).
 
-use super::{audio, physics, state, GameSimulation, ScreenId, StoryEvent, StoryStage};
+use super::{audio, chapala, physics, state, GameSimulation, ScreenId, StoryEvent, StoryStage};
 use glam::{Vec2, Vec3};
 
 pub const WINDOW_OPEN_SECS: f32 = 1.35;
@@ -73,16 +73,44 @@ impl GameSimulation {
         }
 
         if self.screen != ScreenId::Hud {
+            if let Some(a) = &self.audio {
+                a.set_radio_gain(0.0);
+            }
             return emitted;
         }
 
         if matches!(
             self.story.stage,
-            StoryStage::CaughtByJob | StoryStage::CaughtByShovels | StoryStage::Escaped
+            StoryStage::CaughtByJob
+                | StoryStage::CaughtByShovels
+                | StoryStage::WorkMeterFull
+                | StoryStage::Escaped
         ) {
+            if let Some(a) = &self.audio {
+                a.set_radio_gain(0.0);
+            }
             self.running = false;
             self.active_prompt = None;
             return emitted;
+        }
+
+        // Ganancia espacial en vivo de la radio AM vintage dentro de Carnicería Chapala
+        if let Some(a) = &self.audio {
+            let radio_on = self.audio_enabled
+                && self.city_unlocked
+                && matches!(
+                    self.story.stage,
+                    StoryStage::DreamCityRoam
+                        | StoryStage::ChapalaEnterCutscene
+                        | StoryStage::ChapalaEscape
+                        | StoryStage::ChapalaScreamer
+                );
+            if radio_on {
+                let dist = self.player_pos.distance(self.chapala_radio_pos());
+                a.set_radio_gain(chapala::radio_gain_for_distance(dist));
+            } else {
+                a.set_radio_gain(0.0);
+            }
         }
 
         if self.dialogue_timer > 0.0 {
@@ -350,6 +378,113 @@ impl GameSimulation {
             return emitted;
         }
 
+        // Cinemática al entrar a Carnicería Chapala: camina al estante -> insulto -> reaparece solicitud
+        if self.story.stage == StoryStage::ChapalaEnterCutscene {
+            self.chapala_cutscene_timer += dt;
+            self.running = false;
+            self.active_prompt = None;
+            let ch_meta = self
+                .manifest
+                .as_ref()
+                .and_then(|m| m.city.as_ref())
+                .and_then(|c| c.chapala.as_ref());
+            let walk_target = ch_meta
+                .map(|c| Vec3::from_array(c.walk_target))
+                .unwrap_or(state::CHAPALA_WALK_TARGET);
+            let shelf_pos = ch_meta
+                .map(|c| Vec3::from_array(c.shelf_job_pos))
+                .unwrap_or(state::CHAPALA_SHELF_JOB_POS);
+            let chaser_spawn = ch_meta
+                .map(|c| Vec3::from_array(c.chaser_spawn))
+                .unwrap_or(state::CHAPALA_CHASER_SPAWN);
+
+            // Camina suave hacia el estante durante los primeros 2.2 segundos
+            let walk_k = (self.chapala_cutscene_timer / 2.2).clamp(0.0, 1.0);
+            let smooth = walk_k * walk_k * (3.0 - 2.0 * walk_k);
+            self.player_pos = self.chapala_walk_start_pos.lerp(walk_target, smooth);
+            if walk_k < 1.0 {
+                self.run_bob_phase += dt * 7.2;
+            }
+            let look_dir = (shelf_pos - (self.player_pos + Vec3::Y * self.eye_height)).normalize_or_zero();
+            self.player_yaw_deg = look_dir.x.atan2(look_dir.z).to_degrees();
+            self.player_pitch_deg = look_dir.y.clamp(-0.9, 0.9).asin().to_degrees();
+
+            if self.chapala_cutscene_timer >= chapala::CHAPALA_INSULT_AT_SECS
+                && !self.chapala_insult_shown
+            {
+                self.chapala_insult_shown = true;
+                self.job_pos = chaser_spawn;
+                self.job_active = true;
+                self.scare_flash = 0.65;
+                self.camera_fov_boost = 6.0;
+                if self.audio_enabled {
+                    if let Some(a) = &self.audio {
+                        a.play_spade_scream();
+                    }
+                }
+                self.set_dialogue(Some("dlg_chapala_insult"), 3.2);
+            }
+
+            if self.chapala_cutscene_timer >= chapala::CHAPALA_CUTSCENE_SECS {
+                self.chapala_active = true;
+                self.work_meter = 0.0;
+                self.chapala_screamer_cooldown = 1.6;
+                let spawns = self
+                    .manifest
+                    .as_ref()
+                    .and_then(|m| m.city.as_ref())
+                    .filter(|c| !c.patrol_spawns.is_empty())
+                    .map(|c| c.patrol_spawns.clone())
+                    .unwrap_or_else(chapala::default_patrol_spawns);
+                self.roaming_jobs = chapala::RoamingJob::from_spawns(&spawns);
+                let ev = StoryEvent::ChapalaCutsceneFinished;
+                self.story.apply_event(ev);
+                self.set_dialogue(Some("dlg_chapala_run"), 5.5);
+                emitted.push(ev);
+            }
+            return emitted;
+        }
+
+        // Screamer de pie en toda la cara (NO tira al suelo; suma +5% ganas de chambear)
+        if self.story.stage == StoryStage::ChapalaScreamer {
+            self.chapala_screamer_timer = (self.chapala_screamer_timer - dt).max(0.0);
+            self.running = false;
+            self.active_prompt = None;
+            self.scare_flash = (0.55 + (self.time_sec * 44.0).sin().abs() * 0.45).clamp(0.0, 1.0);
+            if self.chapala_screamer_timer == 0.0 {
+                // Empuja un poco al atacante para evitar bucles instantáneos
+                if let Some(idx) = self.chapala_screamer_idx.take() {
+                    if let Some(job) = self.roaming_jobs.get_mut(idx) {
+                        job.pos = chapala::push_away_after_screamer(
+                            job.pos,
+                            self.player_pos,
+                            &self.colliders,
+                        );
+                    }
+                } else {
+                    self.job_pos = chapala::push_away_after_screamer(
+                        self.job_pos,
+                        self.player_pos,
+                        &self.colliders,
+                    );
+                }
+                self.chapala_screamer_cooldown = chapala::CHAPALA_SCREAMER_COOLDOWN;
+                let ev = if self.work_meter >= chapala::WORK_METER_MAX {
+                    StoryEvent::WorkMeterDepleted
+                } else {
+                    StoryEvent::ChapalaScreamerEnded
+                };
+                self.story.apply_event(ev);
+                if ev == StoryEvent::WorkMeterDepleted {
+                    self.set_dialogue(Some("dlg_work_full"), 7.0);
+                } else {
+                    self.set_dialogue(Some("dlg_chapala_after_scream"), 3.2);
+                }
+                emitted.push(ev);
+            }
+            return emitted;
+        }
+
         // Avance siniestro de las palas afuera
         if self.story.stage == StoryStage::CloseFrontDoor {
             let door_pos = self
@@ -522,6 +657,161 @@ impl GameSimulation {
                 emitted.push(ev);
                 self.active_prompt = None;
                 return emitted;
+            }
+        }
+
+        // Entrada automática al cruzar la puerta de Carnicería Chapala durante DreamCityRoam
+        if self.story.stage == StoryStage::DreamCityRoam {
+            let ch_meta = self
+                .manifest
+                .as_ref()
+                .and_then(|m| m.city.as_ref())
+                .and_then(|c| c.chapala.as_ref());
+            if chapala::is_inside_trigger(self.player_pos, ch_meta) {
+                if let Some(ev) = self.start_chapala_cutscene() {
+                    emitted.push(ev);
+                    return emitted;
+                }
+            }
+        }
+
+        // Persecución en ciudad tras Carnicería Chapala + barra "Ganas de chambear" (0..100%)
+        if self.story.stage == StoryStage::ChapalaEscape {
+            self.chapala_screamer_cooldown = (self.chapala_screamer_cooldown - dt).max(0.0);
+
+            if self.job_active {
+                self.job_pos = physics::advance_chaser(
+                    self.job_pos,
+                    self.player_pos,
+                    chapala::CHASE_SPEED,
+                    dt,
+                    0.28,
+                    &self.colliders,
+                    &self.walk_surfaces,
+                );
+            }
+            for job in &mut self.roaming_jobs {
+                chapala::advance_roaming_job(
+                    job,
+                    self.player_pos,
+                    dt,
+                    &self.colliders,
+                    &self.walk_surfaces,
+                );
+            }
+
+            // Mirar cualquier solicitud visible sube +1% cada 3 segundos
+            let eye = self.player_pos + Vec3::Y * self.eye_height;
+            let yaw = self.player_yaw_deg.to_radians();
+            let pitch = self.player_pitch_deg.to_radians();
+            let fwd = Vec3::new(
+                yaw.sin() * pitch.cos(),
+                pitch.sin(),
+                yaw.cos() * pitch.cos(),
+            )
+            .normalize_or_zero();
+            let mut looking_at_any = false;
+            if self.job_active
+                && chapala::is_looking_at_job(
+                    eye,
+                    fwd,
+                    self.job_pos + Vec3::Y * 1.1,
+                    &self.colliders,
+                )
+            {
+                looking_at_any = true;
+            }
+            if !looking_at_any
+                && chapala::is_looking_at_job(eye, fwd, self.chapala_shelf_pos(), &self.colliders)
+            {
+                looking_at_any = true;
+            }
+            if !looking_at_any {
+                for job in &self.roaming_jobs {
+                    if chapala::is_looking_at_job(
+                        eye,
+                        fwd,
+                        job.pos + Vec3::Y * 1.1,
+                        &self.colliders,
+                    ) {
+                        looking_at_any = true;
+                        break;
+                    }
+                }
+            }
+            if looking_at_any {
+                let (next_val, full) =
+                    chapala::add_work_meter(self.work_meter, dt * chapala::WORK_GAIN_PER_SEC);
+                self.work_meter = next_val;
+                if full {
+                    self.running = false;
+                    self.run_held = false;
+                    self.run_pointer = None;
+                    self.active_prompt = None;
+                    let ev = StoryEvent::WorkMeterDepleted;
+                    self.story.apply_event(ev);
+                    self.set_dialogue(Some("dlg_work_full"), 7.0);
+                    emitted.push(ev);
+                    return emitted;
+                }
+            }
+
+            // Captura -> screamer de pie en la cara (+5% ganas de chambear, sin caer al suelo)
+            if self.chapala_screamer_cooldown <= 0.0 {
+                let mut caught: Option<Option<usize>> = None;
+                if self.job_active {
+                    let d = Vec2::new(
+                        self.player_pos.x - self.job_pos.x,
+                        self.player_pos.z - self.job_pos.z,
+                    )
+                    .length();
+                    if d < chapala::CATCH_RADIUS {
+                        caught = Some(None);
+                    }
+                }
+                if caught.is_none() {
+                    for (i, job) in self.roaming_jobs.iter().enumerate() {
+                        let d = Vec2::new(
+                            self.player_pos.x - job.pos.x,
+                            self.player_pos.z - job.pos.z,
+                        )
+                        .length();
+                        if d < chapala::CATCH_RADIUS {
+                            caught = Some(Some(i));
+                            break;
+                        }
+                    }
+                }
+                if let Some(which) = caught {
+                    let (next_val, full) =
+                        chapala::add_work_meter(self.work_meter, chapala::SCREAMER_WORK_PENALTY);
+                    self.work_meter = next_val;
+                    self.chapala_screamer_idx = which;
+                    self.chapala_screamer_timer = chapala::CHAPALA_SCREAMER_SECS;
+                    self.running = false;
+                    self.run_held = false;
+                    self.run_pointer = None;
+                    self.scare_flash = 1.0;
+                    self.active_prompt = None;
+                    if self.audio_enabled {
+                        if let Some(a) = &self.audio {
+                            a.play_spade_scream();
+                        }
+                    }
+                    let ev = if full {
+                        StoryEvent::WorkMeterDepleted
+                    } else {
+                        StoryEvent::ChapalaCaughtScreamer
+                    };
+                    self.story.apply_event(ev);
+                    if full {
+                        self.set_dialogue(Some("dlg_work_full"), 7.0);
+                    } else {
+                        self.set_dialogue(Some("dlg_jumpscare"), 1.5);
+                    }
+                    emitted.push(ev);
+                    return emitted;
+                }
             }
         }
 
