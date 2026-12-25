@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 1280px;
+    height: 720px;
+    overflow: hidden;
+    background: #08080a;
+    color: #f4efe6;
+    font-family: "DejaVu Sans", "Liberation Sans", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .frame {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    overflow: hidden;
+  }
+  .bg-img {
+    position: absolute;
+    inset: -20px;
+    width: 1320px;
+    height: 760px;
+    object-fit: cover;
+    object-position: center;
+  }
+  .vignette {
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(ellipse at center, rgba(8,8,10,0.22) 0%, rgba(5,5,7,0.82) 72%, rgba(2,2,4,0.97) 100%);
+  }
+  .scanlines {
+    position: absolute;
+    inset: 0;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(255,255,255,0.025) 0px,
+      rgba(255,255,255,0.025) 1px,
+      transparent 1px,
+      transparent 4px
+    );
+    pointer-events: none;
+  }
+  .corner {
+    position: absolute;
+    width: 44px;
+    height: 44px;
+    border-color: rgba(216,156,78,0.55);
+    border-style: solid;
+    pointer-events: none;
+  }
+  .tl { top: 24px; left: 24px; border-width: 3px 0 0 3px; }
+  .tr { top: 24px; right: 24px; border-width: 3px 3px 0 0; }
+  .bl { bottom: 24px; left: 24px; border-width: 0 0 3px 3px; }
+  .br { bottom: 24px; right: 24px; border-width: 0 3px 3px 0; }
+
+  .bg-img { filter: blur(5px) brightness(0.32) saturate(1.1); }
+  .red-wash {
+    position: absolute; inset: 0;
+    background: radial-gradient(circle at 50% 42%, rgba(190,26,26,0.36) 0%, transparent 62%);
+  }
+  .center {
+    position: relative; z-index: 2;
+    width: 100%; height: 100%;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    text-align: center;
+    padding: 48px;
+  }
+  .clock {
+    font-family: "DejaVu Sans Mono", "Liberation Mono", monospace;
+    font-size: 138px;
+    font-weight: 900;
+    letter-spacing: 12px;
+    color: #ff3b30;
+    text-shadow:
+      0 0 28px rgba(255,59,48,0.85),
+      0 0 70px rgba(180,0,0,0.65),
+      0 6px 0 rgba(50,0,0,0.9);
+    margin-bottom: 18px;
+  }
+  .line {
+    width: 360px; height: 3px;
+    background: linear-gradient(90deg, transparent, #e85b48, #f2b45a, #e85b48, transparent);
+    margin: 6px auto 26px;
+  }
+  h1 {
+    font-size: 62px;
+    font-weight: 900;
+    letter-spacing: 5px;
+    color: #fff6ea;
+    text-shadow: 0 6px 24px rgba(0,0,0,0.95);
+    margin-bottom: 22px;
+  }
+  .sub {
+    font-size: 26px;
+    font-weight: 600;
+    letter-spacing: 2px;
+    color: #f0c27b;
+    background: rgba(12,10,9,0.78);
+    border: 1px solid rgba(240,194,123,0.45);
+    padding: 12px 30px;
+    border-radius: 6px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.6);
+  }
+  .top-tag {
+    position: absolute; top: 36px; left: 50%; transform: translateX(-50%);
+    font-family: "DejaVu Sans Mono", monospace;
+    font-size: 15px; letter-spacing: 4px; color: rgba(255,220,180,0.78);
+  }
+</style></head><body>
+<div class="frame">
+  <img class="bg-img" src="/video_edit/assets_overlays/stills/still_bedroom_dark.png">
+  <div class="red-wash"></div>
+  <div class="vignette"></div>
+  <div class="scanlines"></div>
+  <div class="corner tl"></div><div class="corner tr"></div>
+  <div class="corner bl"></div><div class="corner br"></div>
+  <div class="top-tag">● REC · MADRUGADA · 03:33</div>
+  <div class="center">
+    <div class="clock">3:33 AM</div>
+    <div class="line"></div>
+    <h1>TOCAN A TU PUERTA...</h1>
+    <div class="sub">No abras sin saber qué dejaron afuera</div>
+  </div>
+</div></body></html>

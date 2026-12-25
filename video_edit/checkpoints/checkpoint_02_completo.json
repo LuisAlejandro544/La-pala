@@ -1,0 +1,74 @@
+{
+  "checkpoint": "02_completo",
+  "file": "video_edit/checkpoints/checkpoint_02_completo.mp4",
+  "includes_checkpoint_01": true,
+  "width": 1280,
+  "height": 720,
+  "fps": 30,
+  "duration_s": 191.5,
+  "segments": [
+    {
+      "id": "checkpoint_01_intro",
+      "duration_s": 37.7
+    },
+    {
+      "id": "act_01_caja",
+      "raw_range_s": [
+        12.6,
+        61.5
+      ],
+      "duration_s": 48.9
+    },
+    {
+      "id": "act_02_pala_llamada",
+      "raw_range_s": [
+        78.8,
+        108.5
+      ],
+      "duration_s": 29.7
+    },
+    {
+      "id": "act_03_apagon_jumpscare",
+      "raw_range_s": [
+        108.5,
+        125.0
+      ],
+      "duration_s": 16.5
+    },
+    {
+      "id": "act_04_ciudad_atico",
+      "raw_range_s": [
+        125.0,
+        170.8
+      ],
+      "duration_s": 45.8
+    },
+    {
+      "id": "outro",
+      "duration_s": 12.616
+    }
+  ],
+  "cut_sections_raw_s": [
+    {
+      "range": [
+        0.0,
+        12.6
+      ],
+      "reason": "Menú inicio/ajustes/filtros (reemplazado por Intro Checkpoint 1)"
+    },
+    {
+      "range": [
+        61.5,
+        78.8
+      ],
+      "reason": "Desvío vacío al patio trasero antes de abrir la caja"
+    },
+    {
+      "range": [
+        170.8,
+        176.59
+      ],
+      "reason": "Barra Android y notificaciones personales"
+    }
+  ]
+}

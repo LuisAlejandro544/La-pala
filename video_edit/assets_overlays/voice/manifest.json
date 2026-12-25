@@ -1,0 +1,32 @@
+[
+  {
+    "id": "v01_hook",
+    "file": "/app/applet/video_edit/assets_overlays/voice/v01_hook.mp3",
+    "duration": 4.752,
+    "text": "Son las tres y treinta y tres de la mañana... y alguien toca la puerta."
+  },
+  {
+    "id": "v02_title",
+    "file": "/app/applet/video_edit/assets_overlays/voice/v02_title.mp3",
+    "duration": 6.312,
+    "text": "Esto es La Pala: el juego tres D de terror y comedia basado en el meme viral de... agarrar la pala."
+  },
+  {
+    "id": "v03_story",
+    "file": "/app/applet/video_edit/assets_overlays/voice/v03_story.mp3",
+    "duration": 9.216,
+    "text": "Sos un streamer en su banquito gamer. Una caja misteriosa, una llamada imposible... y una solicitud de empleo dispuesta a contratarte a la fuerza."
+  },
+  {
+    "id": "v04_phase",
+    "file": "/app/applet/video_edit/assets_overlays/voice/v04_phase.mp3",
+    "duration": 7.68,
+    "text": "Actualmente estamos en la versión uno punto cero: motor propio para Android, hecho totalmente desde un teléfono... y se sigue mejorando."
+  },
+  {
+    "id": "v05_start",
+    "file": "/app/applet/video_edit/assets_overlays/voice/v05_start.mp3",
+    "duration": 4.56,
+    "text": "Apagá las luces... subí el volumen... y que empiece la partida."
+  }
+]

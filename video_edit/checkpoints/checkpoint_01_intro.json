@@ -1,0 +1,46 @@
+{
+  "checkpoint": "01_intro",
+  "file": "video_edit/checkpoints/checkpoint_01_intro.mp4",
+  "width": 1280,
+  "height": 720,
+  "fps": 30,
+  "duration_s": 37.67,
+  "raw_video_used": null,
+  "scenes": [
+    {
+      "slide": "slide_01_hook",
+      "voice": "v01_hook",
+      "scene_start_s": 0.0,
+      "voice_start_s": 0.85,
+      "duration_s": 6.502
+    },
+    {
+      "slide": "slide_02_title",
+      "voice": "v02_title",
+      "scene_start_s": 6.002,
+      "voice_start_s": 6.352,
+      "duration_s": 7.512
+    },
+    {
+      "slide": "slide_03_story",
+      "voice": "v03_story",
+      "scene_start_s": 13.014,
+      "voice_start_s": 13.364,
+      "duration_s": 10.416
+    },
+    {
+      "slide": "slide_04_phase",
+      "voice": "v04_phase",
+      "scene_start_s": 22.93,
+      "voice_start_s": 23.28,
+      "duration_s": 8.88
+    },
+    {
+      "slide": "slide_05_start",
+      "voice": "v05_start",
+      "scene_start_s": 31.31,
+      "voice_start_s": 31.76,
+      "duration_s": 6.36
+    }
+  ]
+}
