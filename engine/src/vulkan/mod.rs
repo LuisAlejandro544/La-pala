@@ -60,6 +60,10 @@ impl VulkanEngine {
         self.inner.viewport_size()
     }
 
+    pub fn save_pipeline_cache(&self) {
+        self.inner.save_pipeline_cache();
+    }
+
     pub fn render_frame(
         &mut self,
         sim: &GameSimulation,

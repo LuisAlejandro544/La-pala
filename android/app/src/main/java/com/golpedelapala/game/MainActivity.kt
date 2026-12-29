@@ -3,6 +3,7 @@ package com.golpedelapala.game
 import android.app.NativeActivity
 import android.media.AudioManager
 import android.os.Bundle
+import android.system.Os
 import android.view.View
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +22,12 @@ class MainActivity : NativeActivity() {
     private lateinit var debugHooks: DebugHooks
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Expone el directorio real `cacheDir` de Android ("Memoria caché") al motor Rust
+        // antes de que `NativeActivity` lance `android_main`.
+        try {
+            Os.setenv("LA_PALA_CACHE_DIR", cacheDir.absolutePath, true)
+        } catch (_: Exception) {
+        }
         super.onCreate(savedInstanceState)
         // Vincula los botones físicos de volumen al canal multimedia para abrir la barra
         // de volumen de Android y subir o bajar el sonido del juego directamente.

@@ -468,6 +468,14 @@ impl VulkanRenderer {
         let ui_pipeline =
             create_ui_pipeline(dev, ctx.render_pass, ui_pipeline_layout, pipeline_cache)?;
 
+        // Persistimos la caché de pipelines apenas terminan de compilarse para no perderla
+        // si el usuario fuerza el cierre o Android mata el proceso antes de `Drop`.
+        if pipeline_cache != vk::PipelineCache::null() {
+            if let Some(ref path) = pipeline_cache_path {
+                persist_pipeline_cache(dev, pipeline_cache, path);
+            }
+        }
+
         // Scene UBOs (592 bytes cada uno)
         let ubo_size = std::mem::size_of::<SceneUniform>() as vk::DeviceSize;
         let (sb0, sm0) = ctx.create_buffer(
@@ -3235,14 +3243,7 @@ impl Drop for VulkanRenderer {
             dev.destroy_pipeline_layout(self.ui_pipeline_layout, None);
             if self.pipeline_cache != vk::PipelineCache::null() {
                 if let Some(ref path) = self.pipeline_cache_path {
-                    if let Ok(data) = dev.get_pipeline_cache_data(self.pipeline_cache) {
-                        if !data.is_empty() {
-                            if let Some(parent) = path.parent() {
-                                let _ = std::fs::create_dir_all(parent);
-                            }
-                            let _ = std::fs::write(path, &data);
-                        }
-                    }
+                    persist_pipeline_cache(dev, self.pipeline_cache, path);
                 }
                 dev.destroy_pipeline_cache(self.pipeline_cache, None);
             }
@@ -3254,3 +3255,28 @@ impl Drop for VulkanRenderer {
     }
 }
 
+#[cfg(target_os = "android")]
+fn persist_pipeline_cache(
+    dev: &ash::Device,
+    cache: vk::PipelineCache,
+    path: &std::path::Path,
+) {
+    if cache == vk::PipelineCache::null() {
+        return;
+    }
+    if let Ok(data) = unsafe { dev.get_pipeline_cache_data(cache) } {
+        if !data.is_empty() {
+            let _ = crate::assets::cache::write_atomic(path, &data);
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+impl VulkanRenderer {
+    /// Persiste de forma atómica la caché de pipelines Vulkan 1.1 en `cacheDir`.
+    pub fn save_pipeline_cache(&self) {
+        if let Some(ref path) = self.pipeline_cache_path {
+            persist_pipeline_cache(&self.ctx.device, self.pipeline_cache, path);
+        }
+    }
+}

@@ -265,6 +265,14 @@ impl LuaUiRuntime {
 
     #[cfg(target_os = "android")]
     pub fn from_android_assets(app: &android_activity::AndroidApp) -> Result<Self, String> {
+        Self::from_android_assets_cached(app, None)
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn from_android_assets_cached(
+        app: &android_activity::AndroidApp,
+        cache_dir: Option<&std::path::Path>,
+    ) -> Result<Self, String> {
         use std::ffi::CString;
         let am = app.asset_manager();
         let read_str = |path: &str| -> Result<String, String> {
@@ -303,6 +311,9 @@ impl LuaUiRuntime {
         )
         .map_err(|e| e.to_string())?;
 
+        let mut cache_hits = 0usize;
+        let mut cache_misses = 0usize;
+
         for (svg, w, h) in [
             ("ui/svg/logo_pala.svg", 512, 256),
             ("ui/svg/btn_play.svg", 240, 84),
@@ -337,11 +348,44 @@ impl LuaUiRuntime {
             let cpath = CString::new(svg).map_err(|e| e.to_string())?;
             if let Some(mut asset) = am.open(&cpath) {
                 if let Ok(buf) = asset.buffer() {
-                    if let Err(err) = rt.load_svg(svg, buf, w, h) {
-                        log::warn!("No se pudo rasterizar SVG {svg}: {err}");
+                    let hash = crate::assets::cache::fnv1a_64(buf);
+                    if let Some(pixels) =
+                        cache_dir.and_then(|d| crate::assets::cache::load_svg_cache(d, svg, w, h, hash))
+                    {
+                        rt.svg_textures.insert(
+                            svg.to_string(),
+                            svg_atlas::RgbaImage {
+                                width: w,
+                                height: h,
+                                pixels,
+                            },
+                        );
+                        cache_hits += 1;
+                        continue;
+                    }
+                    match rt.load_svg(svg, buf, w, h) {
+                        Ok(()) => {
+                            cache_misses += 1;
+                            if let (Some(d), Some(img)) = (cache_dir, rt.svg_textures.get(svg)) {
+                                let _ = crate::assets::cache::save_svg_cache(
+                                    d,
+                                    svg,
+                                    w,
+                                    h,
+                                    hash,
+                                    &img.pixels,
+                                );
+                            }
+                        }
+                        Err(err) => {
+                            log::warn!("No se pudo rasterizar SVG {svg}: {err}");
+                        }
                     }
                 }
             }
+        }
+        if cache_dir.is_some() {
+            log::info!("Caché SVG: {cache_hits} aciertos, {cache_misses} rasterizados.");
         }
         Ok(rt)
     }

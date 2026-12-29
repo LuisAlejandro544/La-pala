@@ -1,6 +1,7 @@
 //! Cargador de modelos 3D glTF 2.0 binarios (`.glb`), texturas PNG embebidas
 //! y manifiesto `scene_manifest.json` generados por `tools/build_assets.py`.
 
+pub mod cache;
 pub mod ktx;
 pub mod pack;
 

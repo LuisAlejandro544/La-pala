@@ -168,6 +168,7 @@ fn load_audio_bank_with_progress(
     app: &AndroidApp,
     pack: Option<&assets::pack::AssetPack>,
     dialogue_keys: &[String],
+    cache_dir: Option<&std::path::Path>,
     tx: &std::sync::mpsc::Sender<StartupMsg>,
 ) -> game::audio::AudioBank {
     use std::collections::HashMap;
@@ -189,61 +190,49 @@ fn load_audio_bank_with_progress(
         }
     };
 
-    let mut dialogue_voices: HashMap<String, game::audio::AudioClip> = HashMap::new();
+    // Guardamos los bytes `.ogg` crudos (657.6 KB total) en lugar de decodificar las 44 voces
+    // en secuencia durante la pantalla de carga; `AudioEngine` las lee/guarda en `cacheDir/audio_pcm/`
+    // en segundo plano o bajo demanda.
+    let mut dialogue_opus: HashMap<String, Vec<u8>> = HashMap::new();
     if let Some(p) = pack {
-        let voice_keys: Vec<String> = p
-            .keys_with_prefix("audio/voices/")
-            .into_iter()
-            .map(|s| s.to_string())
-            .collect();
-        let total = voice_keys.len().max(1);
-        for (idx, rel) in voice_keys.into_iter().enumerate() {
+        for rel in p.keys_with_prefix("audio/voices/") {
             if let Some(stem) = rel
                 .strip_prefix("audio/voices/")
                 .and_then(|s| s.strip_suffix(".ogg"))
             {
-                if let Some(bytes) = p.get(&rel) {
-                    match game::audio::AudioClip::from_ogg_opus_bytes(bytes) {
-                        Ok(clip) => {
-                            dialogue_voices.insert(stem.to_string(), clip);
-                        }
-                        Err(err) => {
-                            log::warn!("No se pudo decodificar voz Opus {rel}: {err}");
-                        }
-                    }
+                if let Some(bytes) = p.get(rel) {
+                    dialogue_opus.insert(stem.to_string(), bytes.to_vec());
                 }
-            }
-            if idx % 3 == 0 || idx + 1 == total {
-                let progress = 0.30 + ((idx + 1) as f32 / total as f32) * 0.24;
-                let _ = tx.send(StartupMsg::Progress(progress, "loading_step_voices"));
             }
         }
     }
-    if dialogue_voices.is_empty() {
-        let total = dialogue_keys.len().max(1);
-        for (idx, key) in dialogue_keys.iter().enumerate() {
-            if key.is_empty() || dialogue_voices.contains_key(key) {
+    if dialogue_opus.is_empty() {
+        for key in dialogue_keys {
+            if key.is_empty() || dialogue_opus.contains_key(key) {
                 continue;
             }
             let rel = format!("audio/voices/{key}.ogg");
             if let Ok(bytes) = read_asset_bytes(app, &rel) {
-                match game::audio::AudioClip::from_ogg_opus_bytes(&bytes) {
-                    Ok(clip) => {
-                        dialogue_voices.insert(key.clone(), clip);
-                    }
-                    Err(err) => {
-                        log::warn!("No se pudo decodificar voz Opus {rel}: {err}");
-                    }
-                }
-            }
-            if idx % 3 == 0 || idx + 1 == total {
-                let progress = 0.30 + ((idx + 1) as f32 / total as f32) * 0.24;
-                let _ = tx.send(StartupMsg::Progress(progress, "loading_step_voices"));
+                dialogue_opus.insert(key.clone(), bytes);
             }
         }
     }
+
+    // Pre-decodificamos únicamente la primera línea (`dlg_wake_up`) para arranque instantáneo.
+    let mut dialogue_voices: HashMap<String, game::audio::AudioClip> = HashMap::new();
+    if let Some(bytes) = dialogue_opus.get("dlg_wake_up") {
+        let mut hits = 0usize;
+        let mut decs = 0usize;
+        if let Some(clip) =
+            game::audio::load_or_decode_voice("dlg_wake_up", bytes, cache_dir, &mut hits, &mut decs)
+        {
+            dialogue_voices.insert("dlg_wake_up".to_string(), clip);
+        }
+    }
+    let _ = tx.send(StartupMsg::Progress(0.50, "loading_step_voices"));
     log::info!(
-        "Voces de diálogo Opus (.ogg) cargadas: {} clips.",
+        "Voces de diálogo Opus indexadas: {} clips ({} precalentada).",
+        dialogue_opus.len(),
         dialogue_voices.len()
     );
 
@@ -278,6 +267,8 @@ fn load_audio_bank_with_progress(
         steps_concrete: load_surface_steps("concrete"),
         steps_grass: load_surface_steps("grass"),
         dialogue_voices,
+        dialogue_opus,
+        cache_dir: cache_dir.map(|p| p.to_path_buf()),
     }
 }
 
@@ -303,7 +294,16 @@ pub fn android_main(app: AndroidApp) {
         _ => log::warn!("No se encontró ui/font_atlas.png / ui/font_atlas.txt; usando respaldo 5×7."),
     }
 
-    let mut ui_runtime = match lua_ui::LuaUiRuntime::from_android_assets(&app) {
+    let cache_dir = assets::cache::resolve_cache_dir(app.internal_data_path().as_deref());
+    if let Some(ref cd) = cache_dir {
+        assets::cache::ensure_cache_version(cd, "v1.1-cache-1");
+        log::info!("Directorio real de caché activo: {}", cd.display());
+    }
+
+    let mut ui_runtime = match lua_ui::LuaUiRuntime::from_android_assets_cached(
+        &app,
+        cache_dir.as_deref(),
+    ) {
         Ok(rt) => rt,
         Err(err) => {
             log::error!("Error cargando Lua/SVG/TXT desde assets (usando respaldo): {err}");
@@ -340,6 +340,7 @@ pub fn android_main(app: AndroidApp) {
     sim.begin_startup_loading();
     let (tx, rx) = std::sync::mpsc::channel::<StartupMsg>();
     let bg_app = app.clone();
+    let bg_cache_dir = cache_dir.clone();
     std::thread::Builder::new()
         .name("la-pala-loader".to_string())
         .spawn(move || {
@@ -347,8 +348,13 @@ pub fn android_main(app: AndroidApp) {
             let asset_pack = load_asset_pack(&bg_app);
 
             let _ = tx.send(StartupMsg::Progress(0.28, "loading_step_voices"));
-            let audio_bank =
-                load_audio_bank_with_progress(&bg_app, asset_pack.as_ref(), &dialogue_keys, &tx);
+            let audio_bank = load_audio_bank_with_progress(
+                &bg_app,
+                asset_pack.as_ref(),
+                &dialogue_keys,
+                bg_cache_dir.as_deref(),
+                &tx,
+            );
             let _ = tx.send(StartupMsg::AudioReady(Box::new(audio_bank)));
 
             let _ = tx.send(StartupMsg::Progress(0.62, "loading_step_models"));
@@ -377,7 +383,6 @@ pub fn android_main(app: AndroidApp) {
         app.poll_events(Some(poll_wait), |event| match event {
             PollEvent::Main(MainEvent::InitWindow { .. }) => {
                 if let Some(window) = app.native_window() {
-                    let cache_dir = app.internal_data_path();
                     // Si ya terminamos la carga inicial (reapertura desde segundo plano), subimos todo;
                     // en el primer arranque usamos `empty_models` para presentar la pantalla de carga al instante.
                     let init_models = if sim.loading_ready {
@@ -408,7 +413,15 @@ pub fn android_main(app: AndroidApp) {
                     eng.notify_resized(window.width().max(1) as u32, window.height().max(1) as u32);
                 }
             }
+            PollEvent::Main(MainEvent::Pause) => {
+                if let Some(eng) = renderer.as_ref() {
+                    eng.save_pipeline_cache();
+                }
+            }
             PollEvent::Main(MainEvent::TerminateWindow { .. }) => {
+                if let Some(eng) = renderer.as_ref() {
+                    eng.save_pipeline_cache();
+                }
                 renderer = None;
             }
             PollEvent::Main(MainEvent::Destroy) => {
