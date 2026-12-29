@@ -133,7 +133,81 @@ pub struct VulkanRenderer {
 }
 
 #[cfg(target_os = "android")]
+pub(crate) const TOTAL_SCENE_MODELS: usize = 15;
+
+#[cfg(target_os = "android")]
 impl VulkanRenderer {
+    /// Sube un modelo 3D pendiente por índice (0..15) sin congelar la barra de carga.
+    pub fn upload_next_model(&mut self, models: &SceneModels, index: usize) {
+        let ktx_map = &models.compressed_ktx;
+        let upload_one = |opt: &Option<crate::assets::LoadedModel>,
+                          samp: vk::Sampler,
+                          pool: &mut GpuMemoryPool| {
+            opt.as_ref().and_then(|m| {
+                upload_model(
+                    &self.ctx,
+                    pool,
+                    self.descriptor_pool,
+                    self.material_set_layout,
+                    samp,
+                    self.white_tex.view,
+                    self.flat_normal_tex.view,
+                    m,
+                    ktx_map,
+                )
+                .ok()
+            })
+        };
+        match index {
+            0 if self.house.is_none() => {
+                self.house = upload_one(&models.house, self.sampler_repeat, &mut self.mem_pool);
+            }
+            1 if self.city.is_none() => {
+                self.city = upload_one(&models.city, self.sampler_repeat, &mut self.mem_pool);
+            }
+            2 if self.door_bedroom.is_none() => {
+                self.door_bedroom = upload_one(&models.door_bedroom, self.sampler_repeat, &mut self.mem_pool);
+            }
+            3 if self.door_front.is_none() => {
+                self.door_front = upload_one(&models.door_front, self.sampler_repeat, &mut self.mem_pool);
+            }
+            4 if self.door_patio.is_none() => {
+                self.door_patio = upload_one(&models.door_patio, self.sampler_repeat, &mut self.mem_pool);
+            }
+            5 if self.door_wardrobe.is_none() => {
+                self.door_wardrobe = upload_one(&models.door_wardrobe, self.sampler_repeat, &mut self.mem_pool);
+            }
+            6 if self.window_sash.is_none() => {
+                self.window_sash = upload_one(&models.window_sash, self.sampler_repeat, &mut self.mem_pool);
+            }
+            7 if self.attic_ladder.is_none() => {
+                self.attic_ladder = upload_one(&models.attic_ladder, self.sampler_repeat, &mut self.mem_pool);
+            }
+            8 if self.box_closed.is_none() => {
+                self.box_closed = upload_one(&models.box_closed, self.sampler_repeat, &mut self.mem_pool);
+            }
+            9 if self.box_open.is_none() => {
+                self.box_open = upload_one(&models.box_open, self.sampler_repeat, &mut self.mem_pool);
+            }
+            10 if self.spade.is_none() => {
+                self.spade = upload_one(&models.spade, self.sampler_repeat, &mut self.mem_pool);
+            }
+            11 if self.phone.is_none() => {
+                self.phone = upload_one(&models.phone, self.sampler_clamp_3d, &mut self.mem_pool);
+            }
+            12 if self.job_app.is_none() => {
+                self.job_app = upload_one(&models.job_app, self.sampler_clamp_3d, &mut self.mem_pool);
+            }
+            13 if self.job_app_chapala.is_none() => {
+                self.job_app_chapala = upload_one(&models.job_app_chapala, self.sampler_clamp_3d, &mut self.mem_pool);
+            }
+            14 if self.vintage_radio.is_none() => {
+                self.vintage_radio = upload_one(&models.vintage_radio, self.sampler_clamp_3d, &mut self.mem_pool);
+            }
+            _ => {}
+        }
+    }
+
     pub fn new(
         ctx: VulkanContext,
         models: &SceneModels,
@@ -1152,8 +1226,12 @@ impl VulkanRenderer {
             dev.begin_command_buffer(cb, &vk::CommandBufferBeginInfo::default())
                 .map_err(|e| format!("Error iniciando command buffer: {e}"))?;
 
+            let skip_3d = sim.screen == ScreenId::Loading
+                && sim.loading_mode == crate::game::LoadingMode::Startup;
+            let use_bloom = !skip_3d && sim.filters.bloom && q_level >= 1.0;
+
             // === PASE 0: SHADOW MAP DE LA LINTERNA (solo en MEDIO..MAX con linterna encendida) ===
-            if shadow_enabled {
+            if !skip_3d && shadow_enabled {
                 let clear_shadow = [vk::ClearValue {
                     depth_stencil: vk::ClearDepthStencilValue {
                         depth: 1.0,
@@ -1400,7 +1478,8 @@ impl VulkanRenderer {
                 },
             ];
 
-            // === PASE 1: ESCENA 3D PBR OFFSCREEN (escalada por PATATA..MAX) ===
+            // === PASE 1: ESCENA 3D PBR OFFSCREEN (omitida durante la carga inicial para ir a 60 FPS) ===
+            if !skip_3d {
             let rp_off = vk::RenderPassBeginInfo::default()
                 .render_pass(self.offscreen_render_pass)
                 .framebuffer(self.offscreen.framebuffer)
@@ -1769,9 +1848,9 @@ impl VulkanRenderer {
             }
 
             dev.cmd_end_render_pass(cb);
+            }
 
             // === PASE 1.5 (OPCIONAL): BLOOM GAUSSIANO SEPARABLE EN 2 PASADAS (1/4 res) ===
-            let use_bloom = sim.filters.bloom && q_level >= 1.0;
             if use_bloom {
                 let bloom_ext = self.bloom_target.extent;
                 let vp_bloom = vk::Viewport {
@@ -1864,7 +1943,11 @@ impl VulkanRenderer {
             let clear_swap = [
                 vk::ClearValue {
                     color: vk::ClearColorValue {
-                        float32: [0.0, 0.0, 0.0, 1.0],
+                        float32: if skip_3d {
+                            [0.018, 0.022, 0.044, 1.0]
+                        } else {
+                            [0.0, 0.0, 0.0, 1.0]
+                        },
                     },
                 },
                 vk::ClearValue {
@@ -1899,45 +1982,47 @@ impl VulkanRenderer {
             dev.cmd_set_viewport(cb, 0, &[vp_swap]);
             dev.cmd_set_scissor(cb, 0, &[sc_swap]);
 
-            // Post-procesado HDR -> ACES Filmic (Terror 3:33 fijo + bloom 1/4 res + pre-rotación)
-            dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.post_pipelines[q_idx]);
-            let bloom_desc = if use_bloom {
-                self.bloom_color_set
-            } else {
-                self.white_tex.desc_set
-            };
-            dev.cmd_bind_descriptor_sets(
-                cb,
-                vk::PipelineBindPoint::GRAPHICS,
-                self.post_pipeline_layout,
-                0,
-                &[self.offscreen_color_set, bloom_desc],
-                &[],
-            );
-            let post_push = PostPush {
-                params0: [sim.time_sec, sim.scare_flash, q_level, aspect],
-                flags: [
-                    if sim.filters.vhs { 1.0 } else { 0.0 },
-                    if sim.filters.bloom { 1.0 } else { 0.0 },
-                    if sim.filters.night_vision { 1.0 } else { 0.0 },
-                    if sim.filters.cinematic { 1.0 } else { 0.0 },
-                ],
-                screen_size: [
-                    1.0 / (off_extent.width.max(1) as f32),
-                    1.0 / (off_extent.height.max(1) as f32),
-                    off_extent.width.max(1) as f32,
-                    off_extent.height.max(1) as f32,
-                ],
-                pre_rot: self.pre_rot_vec,
-            };
-            dev.cmd_push_constants(
-                cb,
-                self.post_pipeline_layout,
-                vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
-                0,
-                as_bytes(&[post_push]),
-            );
-            dev.cmd_draw(cb, 3, 1, 0, 0);
+            // Post-procesado HDR -> ACES Filmic (omitido en la pantalla de carga inicial)
+            if !skip_3d {
+                dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.post_pipelines[q_idx]);
+                let bloom_desc = if use_bloom {
+                    self.bloom_color_set
+                } else {
+                    self.white_tex.desc_set
+                };
+                dev.cmd_bind_descriptor_sets(
+                    cb,
+                    vk::PipelineBindPoint::GRAPHICS,
+                    self.post_pipeline_layout,
+                    0,
+                    &[self.offscreen_color_set, bloom_desc],
+                    &[],
+                );
+                let post_push = PostPush {
+                    params0: [sim.time_sec, sim.scare_flash, q_level, aspect],
+                    flags: [
+                        if sim.filters.vhs { 1.0 } else { 0.0 },
+                        if sim.filters.bloom { 1.0 } else { 0.0 },
+                        if sim.filters.night_vision { 1.0 } else { 0.0 },
+                        if sim.filters.cinematic { 1.0 } else { 0.0 },
+                    ],
+                    screen_size: [
+                        1.0 / (off_extent.width.max(1) as f32),
+                        1.0 / (off_extent.height.max(1) as f32),
+                        off_extent.width.max(1) as f32,
+                        off_extent.height.max(1) as f32,
+                    ],
+                    pre_rot: self.pre_rot_vec,
+                };
+                dev.cmd_push_constants(
+                    cb,
+                    self.post_pipeline_layout,
+                    vk::ShaderStageFlags::VERTEX | vk::ShaderStageFlags::FRAGMENT,
+                    0,
+                    as_bytes(&[post_push]),
+                );
+                dev.cmd_draw(cb, 3, 1, 0, 0);
+            }
 
             // Interfaz 2D nítida (sin deformar en pantallas anchas)
             dev.cmd_bind_pipeline(cb, vk::PipelineBindPoint::GRAPHICS, self.ui_pipeline);
@@ -2405,6 +2490,30 @@ impl VulkanRenderer {
                             unsafe {
                                 self.draw_quad(cb, self.white_tex.desc_set, fcx, cy, fill_w, rh, fill_col);
                             }
+                        }
+                    } else if el.id == "loading_bg" {
+                        if el.shadow {
+                            unsafe {
+                                self.draw_shadow_under(cb, cx, cy, rw, rh, aspect, a);
+                            }
+                        }
+                        if let Some(tex) = nine_slice_asset_key("steel").and_then(|k| self.svg_textures.get(k)) {
+                            unsafe {
+                                self.draw_nine_slice(cb, tex.desc_set, cx, cy, rw, rh, 0.014, aspect, [1.0, 1.0, 1.0, a]);
+                            }
+                        } else {
+                            unsafe {
+                                self.draw_quad(cb, self.white_tex.desc_set, cx, cy, rw, rh, [0.07, 0.08, 0.12, 0.92 * a]);
+                            }
+                        }
+                    } else if el.id == "loading_fill" {
+                        let ratio = sim.loading_progress.clamp(0.0, 1.0);
+                        let fill_w = (rw * ratio).max(0.004);
+                        let fcx = item.rect.left() + anim.dx + fill_w * 0.5;
+                        let pulse = 0.88 + 0.12 * (sim.time_sec * 5.2).sin();
+                        let fill_col = [0.95 * pulse, 0.62 * pulse, 0.18, 0.96 * a];
+                        unsafe {
+                            self.draw_quad(cb, self.white_tex.desc_set, fcx, cy, fill_w, rh, fill_col);
                         }
                     } else if matches!(el.id.as_str(), "obj_panel" | "prompt_bg" | "subtitle_box") {
                         // Textos flotantes sin cuadro de fondo (estilo juego de terror)

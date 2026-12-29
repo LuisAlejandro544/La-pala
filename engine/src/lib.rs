@@ -105,15 +105,28 @@ fn load_asset_pack(app: &AndroidApp) -> Option<assets::pack::AssetPack> {
 }
 
 #[cfg(target_os = "android")]
-fn load_scene_models(
+enum StartupMsg {
+    Progress(f32, &'static str),
+    AudioReady(Box<game::audio::AudioBank>),
+    ModelsReady(Box<vulkan::renderer::SceneModels>),
+}
+
+#[cfg(target_os = "android")]
+fn load_scene_models_with_progress(
     app: &AndroidApp,
     pack: Option<&assets::pack::AssetPack>,
+    tx: &std::sync::mpsc::Sender<StartupMsg>,
 ) -> vulkan::renderer::SceneModels {
-    let load = |path: &str| -> Option<assets::LoadedModel> {
+    let mut done = 0usize;
+    let total = 15usize;
+    let mut load = |path: &str| -> Option<assets::LoadedModel> {
         let model_res = match pack.and_then(|p| p.get(path)) {
             Some(bytes) => assets::load_glb_model(bytes),
             None => read_asset_bytes(app, path).and_then(|b| assets::load_glb_model(&b)),
         };
+        done += 1;
+        let p = 0.62 + (done as f32 / total as f32) * 0.22;
+        let _ = tx.send(StartupMsg::Progress(p, "loading_step_models"));
         match model_res {
             Ok(model) => {
                 log::info!(
@@ -151,10 +164,11 @@ fn load_scene_models(
 }
 
 #[cfg(target_os = "android")]
-fn load_audio_bank(
+fn load_audio_bank_with_progress(
     app: &AndroidApp,
     pack: Option<&assets::pack::AssetPack>,
     dialogue_keys: &[String],
+    tx: &std::sync::mpsc::Sender<StartupMsg>,
 ) -> game::audio::AudioBank {
     use std::collections::HashMap;
     let load_clip = |path: &str| -> Option<game::audio::AudioClip> {
@@ -177,12 +191,18 @@ fn load_audio_bank(
 
     let mut dialogue_voices: HashMap<String, game::audio::AudioClip> = HashMap::new();
     if let Some(p) = pack {
-        for rel in p.keys_with_prefix("audio/voices/") {
+        let voice_keys: Vec<String> = p
+            .keys_with_prefix("audio/voices/")
+            .into_iter()
+            .map(|s| s.to_string())
+            .collect();
+        let total = voice_keys.len().max(1);
+        for (idx, rel) in voice_keys.into_iter().enumerate() {
             if let Some(stem) = rel
                 .strip_prefix("audio/voices/")
                 .and_then(|s| s.strip_suffix(".ogg"))
             {
-                if let Some(bytes) = p.get(rel) {
+                if let Some(bytes) = p.get(&rel) {
                     match game::audio::AudioClip::from_ogg_opus_bytes(bytes) {
                         Ok(clip) => {
                             dialogue_voices.insert(stem.to_string(), clip);
@@ -193,10 +213,15 @@ fn load_audio_bank(
                     }
                 }
             }
+            if idx % 3 == 0 || idx + 1 == total {
+                let progress = 0.30 + ((idx + 1) as f32 / total as f32) * 0.24;
+                let _ = tx.send(StartupMsg::Progress(progress, "loading_step_voices"));
+            }
         }
     }
     if dialogue_voices.is_empty() {
-        for key in dialogue_keys {
+        let total = dialogue_keys.len().max(1);
+        for (idx, key) in dialogue_keys.iter().enumerate() {
             if key.is_empty() || dialogue_voices.contains_key(key) {
                 continue;
             }
@@ -211,6 +236,10 @@ fn load_audio_bank(
                     }
                 }
             }
+            if idx % 3 == 0 || idx + 1 == total {
+                let progress = 0.30 + ((idx + 1) as f32 / total as f32) * 0.24;
+                let _ = tx.send(StartupMsg::Progress(progress, "loading_step_voices"));
+            }
         }
     }
     log::info!(
@@ -218,6 +247,7 @@ fn load_audio_bank(
         dialogue_voices.len()
     );
 
+    let _ = tx.send(StartupMsg::Progress(0.56, "loading_step_audio"));
     let load_surface_steps = |surface: &str| -> game::audio::SurfaceSteps {
         game::audio::SurfaceSteps {
             walk: [
@@ -252,14 +282,15 @@ fn load_audio_bank(
 }
 
 /// Punto de entrada nativo para Android 64 bits (`arm64-v8a`).
-/// Ejecuta exclusivamente el bucle Vulkan 1.1 + Lua 5.5.1 sin ninguna llamada a OpenGL.
+/// Abre la pantalla de carga Vulkan 1.1 al instante y delega el trabajo pesado a un hilo secundario
+/// para evitar bloqueos en el splash screen de Android.
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
     debug_log::init(app.internal_data_path().as_deref());
     log::info!("Iniciando motor Rust + Vulkan 1.1 + Lua 5.5.1 + SVG 2 (64 bits)...");
 
-    // Carga atlas tipográfico anti-aliased (si falta, font.rs cae al respaldo 5×7 sin error fatal).
+    // Carga ligera inicial: atlas tipográfico, scripts Lua/SVG y manifiesto JSON (~decenas de ms).
     match (
         read_asset_bytes(&app, "ui/font_atlas.png"),
         read_asset_bytes(&app, "ui/font_atlas.txt")
@@ -304,12 +335,33 @@ pub fn android_main(app: AndroidApp) {
             }
         }
     }
-    let asset_pack = load_asset_pack(&app);
-    sim.set_audio_bank(load_audio_bank(&app, asset_pack.as_ref(), &dialogue_keys));
 
-    let models = load_scene_models(&app, asset_pack.as_ref());
-    // Liberamos el buffer descomprimido de .glb/.wav antes de abrir el renderer.
-    drop(asset_pack);
+    // Arrancamos inmediatamente en pantalla de carga para quitar el splash screen de Android.
+    sim.begin_startup_loading();
+    let (tx, rx) = std::sync::mpsc::channel::<StartupMsg>();
+    let bg_app = app.clone();
+    std::thread::Builder::new()
+        .name("la-pala-loader".to_string())
+        .spawn(move || {
+            let _ = tx.send(StartupMsg::Progress(0.10, "loading_step_pack"));
+            let asset_pack = load_asset_pack(&bg_app);
+
+            let _ = tx.send(StartupMsg::Progress(0.28, "loading_step_voices"));
+            let audio_bank =
+                load_audio_bank_with_progress(&bg_app, asset_pack.as_ref(), &dialogue_keys, &tx);
+            let _ = tx.send(StartupMsg::AudioReady(Box::new(audio_bank)));
+
+            let _ = tx.send(StartupMsg::Progress(0.62, "loading_step_models"));
+            let models = load_scene_models_with_progress(&bg_app, asset_pack.as_ref(), &tx);
+            // Liberamos el buffer descomprimido de .glb/.wav/.ogg antes de subir a GPU.
+            drop(asset_pack);
+            let _ = tx.send(StartupMsg::ModelsReady(Box::new(models)));
+        })
+        .expect("No se pudo crear el hilo secundario de carga");
+
+    let empty_models = vulkan::renderer::SceneModels::default();
+    let mut loaded_models: Option<vulkan::renderer::SceneModels> = None;
+    let mut gpu_upload_cursor: usize = 0;
     let mut renderer: Option<vulkan::VulkanEngine> = None;
     let mut last_tick = Instant::now();
     let mut last_voiced_seq: u64 = 0;
@@ -326,9 +378,16 @@ pub fn android_main(app: AndroidApp) {
             PollEvent::Main(MainEvent::InitWindow { .. }) => {
                 if let Some(window) = app.native_window() {
                     let cache_dir = app.internal_data_path();
+                    // Si ya terminamos la carga inicial (reapertura desde segundo plano), subimos todo;
+                    // en el primer arranque usamos `empty_models` para presentar la pantalla de carga al instante.
+                    let init_models = if sim.loading_ready {
+                        loaded_models.as_ref().unwrap_or(&empty_models)
+                    } else {
+                        &empty_models
+                    };
                     match vulkan::VulkanEngine::new_strict_vulkan_11(
                         &window,
-                        &models,
+                        init_models,
                         &ui_runtime,
                         cache_dir.as_deref(),
                     ) {
@@ -357,6 +416,40 @@ pub fn android_main(app: AndroidApp) {
             }
             _ => {}
         });
+
+        // Recibe progreso real y recursos ya decodificados desde el hilo secundario.
+        while let Ok(msg) = rx.try_recv() {
+            match msg {
+                StartupMsg::Progress(p, key) => {
+                    if !sim.loading_ready {
+                        sim.set_loading_progress(p, key);
+                    }
+                }
+                StartupMsg::AudioReady(bank) => {
+                    sim.set_audio_bank(*bank);
+                }
+                StartupMsg::ModelsReady(models) => {
+                    loaded_models = Some(*models);
+                    gpu_upload_cursor = 0;
+                    sim.set_loading_progress(0.85, "loading_step_gpu");
+                }
+            }
+        }
+
+        // Subida incremental a VRAM: 1 modelo por frame para que la barra de carga siga fluida.
+        if !sim.loading_ready {
+            if let (Some(eng), Some(models)) = (renderer.as_mut(), loaded_models.as_ref()) {
+                if gpu_upload_cursor < vulkan::VulkanEngine::TOTAL_SCENE_MODELS {
+                    eng.upload_next_model(models, gpu_upload_cursor);
+                    gpu_upload_cursor += 1;
+                    let frac = gpu_upload_cursor as f32
+                        / vulkan::VulkanEngine::TOTAL_SCENE_MODELS as f32;
+                    sim.set_loading_progress(0.85 + frac * 0.14, "loading_step_gpu");
+                } else {
+                    sim.finish_startup_loading();
+                }
+            }
+        }
 
         let now = Instant::now();
         let dt = now.duration_since(last_tick).as_secs_f32().min(0.05);

@@ -9,6 +9,21 @@
 
 global Layout = {
     screens = {
+        -- Pantalla 0: Carga inicial y transición previa a cada partida (evita congelar el splash screen)
+        loading = {
+            id = "loading",
+            backdrop = "dim_dark",
+            elements = {
+                { id = "logo",           kind = "svg",   anchor = "center", offset_x = 0.0, offset_y = -0.21, w = 0.34, h = 0.24, asset = "svg/logo_pala.svg", keep_aspect = true, shadow = true, anim = "hero_logo", font_weight = "title" },
+                { id = "loading_title",  kind = "text",  anchor = "center", offset_x = 0.0, offset_y = -0.02, w = 0.72, h = 0.068, bind = "loading_title", size = 0.042, font_weight = "title" },
+                { id = "loading_status", kind = "text",  anchor = "center", offset_x = 0.0, offset_y =  0.06, w = 0.74, h = 0.048, bind = "loading_status", size = 0.028, font_weight = "normal" },
+                { id = "loading_bg",     kind = "panel", anchor = "center", offset_x = 0.0, offset_y =  0.14, w = 0.58, h = 0.040, nine_slice = "steel", shadow = true },
+                { id = "loading_fill",   kind = "panel", anchor = "center", offset_x = 0.0, offset_y =  0.14, w = 0.564, h = 0.022 },
+                { id = "loading_pct",    kind = "text",  anchor = "center", offset_x = 0.0, offset_y =  0.21, w = 0.28, h = 0.046, bind = "loading_pct", size = 0.032, font_weight = "button" },
+                { id = "loading_tip",    kind = "text",  anchor = "center", offset_x = 0.0, offset_y =  0.30, w = 0.78, h = 0.064, bind = "loading_tip", size = 0.025, font_weight = "small" },
+            },
+        },
+
         -- Pantalla 1: Inicio principal sobre el cuarto gamer a las 3:33 AM
         title = {
             id = "title",

@@ -18,11 +18,13 @@ pub mod tick;
 use crate::assets::{SceneManifest, WalkSurface};
 use glam::{Vec2, Vec3};
 pub use state::{
-    GraphicsQuality, InteractTarget, PostFilters, ScreenId, StoryEvent, StoryStage, TargetFps,
+    GraphicsQuality, InteractTarget, LoadingMode, PostFilters, ScreenId, StoryEvent, StoryStage,
+    TargetFps,
 };
 
 pub fn screen_lua_name(screen: ScreenId) -> &'static str {
     match screen {
+        ScreenId::Loading => "loading",
         ScreenId::Title => "title",
         ScreenId::Hud => "hud",
         ScreenId::Pause => "pause",
@@ -130,6 +132,13 @@ pub struct GameSimulation {
     pub(crate) active_slider_action: Option<String>,
     pub screen_elapsed: f32,
     pub pressed_element_id: Option<String>,
+    // Estado de pantalla de carga (arranque asíncrono + transición antes de cada partida)
+    pub loading_mode: LoadingMode,
+    pub loading_progress: f32,
+    pub loading_status_key: String,
+    pub loading_ready: bool,
+    pub(crate) loading_elapsed: f32,
+    pub(crate) match_reset_applied: bool,
 }
 
 impl Default for GameSimulation {
@@ -241,6 +250,12 @@ impl GameSimulation {
             active_slider_action: None,
             screen_elapsed: 0.0,
             pressed_element_id: None,
+            loading_mode: LoadingMode::Startup,
+            loading_progress: 0.0,
+            loading_status_key: "loading_step_init".to_string(),
+            loading_ready: true,
+            loading_elapsed: 0.0,
+            match_reset_applied: false,
         }
     }
 
@@ -368,7 +383,74 @@ impl GameSimulation {
         }
     }
 
-    pub fn restart(&mut self) {
+    /// Activa la pantalla de carga inicial mientras el hilo secundario descomprime assets y audios.
+    pub fn begin_startup_loading(&mut self) {
+        self.loading_mode = LoadingMode::Startup;
+        self.loading_progress = 0.04;
+        self.loading_status_key = "loading_step_init".to_string();
+        self.loading_ready = false;
+        self.loading_elapsed = 0.0;
+        self.match_reset_applied = false;
+        self.set_screen(ScreenId::Loading);
+    }
+
+    /// Actualiza el progreso real reportado por el cargador asíncrono o subida incremental a GPU.
+    pub fn set_loading_progress(&mut self, progress: f32, status_key: &str) {
+        self.loading_progress = progress.clamp(0.0, 1.0);
+        if !status_key.is_empty() {
+            self.loading_status_key = status_key.to_string();
+        }
+    }
+
+    /// Marca los assets iniciales como listos y pasa al menú principal si seguía en carga inicial.
+    pub fn finish_startup_loading(&mut self) {
+        self.loading_ready = true;
+        self.loading_progress = 1.0;
+        self.loading_status_key = "loading_step_ready".to_string();
+        if self.screen == ScreenId::Loading && self.loading_mode == LoadingMode::Startup {
+            self.set_screen(ScreenId::Title);
+        }
+    }
+
+    /// Abre la pantalla de carga previa a entrar o reiniciar una partida.
+    pub fn begin_match_loading(&mut self, mode: LoadingMode) {
+        self.stop_dialogue_voice();
+        self.move_input = Vec2::ZERO;
+        self.joystick_offset = Vec2::ZERO;
+        self.joy_pointer = None;
+        self.look_pointer = None;
+        self.run_pointer = None;
+        self.run_held = false;
+        self.running = false;
+        self.loading_mode = mode;
+        self.loading_progress = 0.08;
+        self.loading_status_key = "loading_step_scene".to_string();
+        self.loading_elapsed = 0.0;
+        self.match_reset_applied = false;
+        self.set_screen(ScreenId::Loading);
+    }
+
+    /// Prepara el estado del mundo durante la pantalla de carga previa a la partida.
+    pub(crate) fn apply_match_start_prep(&mut self) {
+        if self.match_reset_applied {
+            return;
+        }
+        self.match_reset_applied = true;
+        match self.loading_mode {
+            LoadingMode::MatchRestart => self.reset_match_state(),
+            LoadingMode::MatchStart => {
+                if self.story.stage == StoryStage::WakeUpKnock && !self.bedroom_door_open {
+                    self.set_dialogue(None, 7.0);
+                    self.knock_timer = 0.20;
+                }
+                self.rebuild_world_collision();
+            }
+            LoadingMode::Startup => {}
+        }
+    }
+
+    /// Reinicia todas las variables narrativas y físicas de la partida sin cambiar de pantalla.
+    pub(crate) fn reset_match_state(&mut self) {
         self.story = state::StoryState::new();
         if let Some(m) = &self.manifest {
             self.player_pos = Vec3::from_array(m.player.spawn);
@@ -464,6 +546,10 @@ impl GameSimulation {
         self.active_prompt = None;
         self.pending_events.clear();
         self.rebuild_world_collision();
+    }
+
+    pub fn restart(&mut self) {
+        self.reset_match_state();
         self.set_screen(ScreenId::Hud);
     }
 
@@ -587,13 +673,14 @@ impl GameSimulation {
     pub fn execute_action(&mut self, action: &str) {
         match action {
             "start_game" => {
-                if self.story.stage == StoryStage::WakeUpKnock && !self.bedroom_door_open {
-                    self.set_dialogue(None, 7.0);
-                    self.knock_timer = 0.20;
+                if self.loading_ready {
+                    self.begin_match_loading(LoadingMode::MatchStart);
                 }
-                self.set_screen(ScreenId::Hud);
             }
             "open_pause" => {
+                if self.screen == ScreenId::Loading {
+                    return;
+                }
                 self.prev_screen = self.screen;
                 self.set_screen(ScreenId::Pause);
                 self.move_input = Vec2::ZERO;
@@ -633,7 +720,11 @@ impl GameSimulation {
                     };
                 self.set_screen(target);
             }
-            "restart_game" => self.restart(),
+            "restart_game" => {
+                if self.loading_ready {
+                    self.begin_match_loading(LoadingMode::MatchRestart);
+                }
+            }
             "go_title" => {
                 self.set_screen(ScreenId::Title);
                 self.move_input = Vec2::ZERO;
@@ -686,5 +777,38 @@ impl GameSimulation {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pantalla_de_carga_arranque_y_pre_partida() {
+        let mut sim = GameSimulation::new();
+        sim.begin_startup_loading();
+        assert_eq!(sim.screen, ScreenId::Loading);
+        assert_eq!(sim.loading_mode, LoadingMode::Startup);
+        assert!(!sim.loading_ready);
+        sim.execute_action("start_game");
+        assert_eq!(sim.screen, ScreenId::Loading);
+
+        sim.set_loading_progress(0.55, "loading_step_audio");
+        assert!((sim.loading_progress - 0.55).abs() < 1e-4);
+        assert_eq!(sim.loading_status_key, "loading_step_audio");
+
+        sim.finish_startup_loading();
+        assert!(sim.loading_ready);
+        assert_eq!(sim.screen, ScreenId::Title);
+
+        sim.execute_action("start_game");
+        assert_eq!(sim.screen, ScreenId::Loading);
+        assert_eq!(sim.loading_mode, LoadingMode::MatchStart);
+        for _ in 0..20 {
+            sim.tick(0.05);
+        }
+        assert_eq!(sim.screen, ScreenId::Hud);
+        assert_eq!(screen_lua_name(ScreenId::Loading), "loading");
     }
 }

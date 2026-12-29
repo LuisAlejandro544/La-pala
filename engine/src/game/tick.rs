@@ -76,6 +76,24 @@ impl GameSimulation {
             if let Some(a) = &self.audio {
                 a.set_radio_gain(0.0);
             }
+            if self.screen == ScreenId::Loading {
+                self.loading_elapsed += dt;
+                if self.loading_mode != state::LoadingMode::Startup {
+                    const MATCH_LOAD_SECS: f32 = 0.62;
+                    let ratio = (self.loading_elapsed / MATCH_LOAD_SECS).clamp(0.0, 1.0);
+                    self.loading_progress = self.loading_progress.max(0.08 + ratio * 0.92);
+                    if self.loading_elapsed >= 0.20 && !self.match_reset_applied {
+                        self.apply_match_start_prep();
+                        self.loading_status_key = "loading_step_world".to_string();
+                    } else if self.loading_elapsed >= 0.42 {
+                        self.loading_status_key = "loading_step_ready".to_string();
+                    }
+                    if self.loading_elapsed >= MATCH_LOAD_SECS && self.match_reset_applied {
+                        self.loading_progress = 1.0;
+                        self.set_screen(ScreenId::Hud);
+                    }
+                }
+            }
             return emitted;
         }
 

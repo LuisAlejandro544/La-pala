@@ -65,7 +65,8 @@ python3 -m unittest tools/test_assets.py -v
 - `ANDROID_KEY_PASSWORD` — contraseña de la llave.
 
 ## Pantallas del juego
-La interfaz está separada en **7 pantallas declarativas y responsivas** definidas en `assets/ui/layout.lua` (anclajes + márgenes seguros + contenedores Flexbox + presets de `animations.lua` + paneles 9-slice SVG 2):
+La interfaz está separada en **8 pantallas declarativas y responsivas** definidas en `assets/ui/layout.lua` (anclajes + márgenes seguros + contenedores Flexbox + presets de `animations.lua` + paneles 9-slice SVG 2):
+- **Carga (`loading`):** pantalla inicial asíncrona (quita al instante el splash screen de Android mientras un hilo secundario descomprime `game_pack.tar.zst`, decodifica audios `.wav`/`.ogg` Opus y parsea los `.glb`, subiendo 1 modelo por frame a GPU) y transición breve antes de iniciar o reiniciar partida, con barra de progreso real, porcentaje, estado y consejos rotativos.
 - **Inicio (`title`):** logo **«LA PALA»** de cartón y acero, subtítulo, `JUGAR`, `AJUSTES`, `CONTROLES` y `MÁS DEL JUEGO` sobre el cuarto gamer a las 3:33 AM.
 - **Juego (`hud`):** objetivo con icono dinámico, barra de energía (`stamina`), barra **«Ganas de chambear»** (`0–100%`, activa tras entrar a Carnicería Chapala), botón exclusivo de linterna (`btn_flash`, bloqueado tras el susto de la pala), botón mantener para correr (`btn_run`), pausa, **retícula reactiva** (se colorea en ámbar/rojo al apuntar a un objeto interactuable y muestra su nombre debajo), joystick virtual izquierdo, cámara derecha, botón contextual `USAR` / `COLGAR`, **subtítulos con efecto máquina de escribir** (letra por letra) y panel con **4 finales** (`¡¡CONTRATADO!!` / `¡¡AGARRASTE LA PALA!!` / `¡100% CHAMBEADOR!` / `¡ESCAPASTE!`) con reinicio.
 - **Pausa (`pause`):** continuar, ajustes, reiniciar o volver al inicio.

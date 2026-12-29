@@ -23,6 +23,8 @@ pub(crate) fn element_wrap_chars(id: &str) -> usize {
         "more_roadmap" => 44,
         "more_license" => 42,
         "work_label" => 32,
+        "loading_status" => 40,
+        "loading_tip" => 48,
         _ => DEFAULT_TEXT_WRAP,
     }
 }
@@ -172,6 +174,37 @@ pub(crate) fn resolve_element_text(
                 let lbl = ui.text("work_meter_label");
                 let prefix = if lbl.is_empty() { "GANAS DE CHAMBEAR" } else { lbl };
                 format!("{prefix}: {}%", sim.work_meter.round() as i32)
+            }
+            "loading_title" => {
+                let key = if sim.loading_mode == crate::game::LoadingMode::Startup {
+                    "loading_title_startup"
+                } else {
+                    "loading_title_match"
+                };
+                let t = ui.text(key);
+                if t.is_empty() { "CARGANDO...".to_string() } else { t.to_string() }
+            }
+            "loading_status" => {
+                let t = ui.text(&sim.loading_status_key);
+                if t.is_empty() { "Preparando motor Vulkan 1.1...".to_string() } else { t.to_string() }
+            }
+            "loading_pct" => {
+                format!("{}%", (sim.loading_progress.clamp(0.0, 1.0) * 100.0).round() as i32)
+            }
+            "loading_tip" => {
+                let tips = [
+                    "loading_tip_1",
+                    "loading_tip_2",
+                    "loading_tip_3",
+                    "loading_tip_4",
+                ];
+                let idx = ((sim.time_sec / 3.2) as usize) % tips.len();
+                let t = ui.text(tips[idx]);
+                if t.is_empty() {
+                    "Usa audífonos para escuchar lo que se acerca.".to_string()
+                } else {
+                    t.to_string()
+                }
             }
             "ending_title" => match sim.story.stage {
                 StoryStage::CaughtByJob => ui.text("ending_caught_title").to_string(),

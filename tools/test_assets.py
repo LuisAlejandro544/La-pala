@@ -209,6 +209,10 @@ class TestGeneratedAssets(unittest.TestCase):
             "work_fill",
             "work_label",
             "show_work_meter",
+            "loading",
+            "loading_bg",
+            "loading_fill",
+            "loading_status",
         ):
             self.assertIn(key, layout, f"Falta clave '{key}' en layout.lua")
 
@@ -231,6 +235,8 @@ class TestGeneratedAssets(unittest.TestCase):
         self.assertIn("v1.0", es_ui)
         self.assertIn("work_meter_label=GANAS DE CHAMBEAR", es_ui)
         self.assertIn("ending_work_title=", es_ui)
+        self.assertIn("loading_title_startup=", es_ui)
+        self.assertIn("loading_step_voices=", es_ui)
 
         # Verifica que los diálogos visibles no revelen que es un sueño
         with open(os.path.join(ui_dir, "texts", "es_dialogues.txt"), "r", encoding="utf-8") as f:

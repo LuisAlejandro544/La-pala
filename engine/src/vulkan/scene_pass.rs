@@ -244,7 +244,12 @@ pub(crate) fn pack_scene_lights(sim: &GameSimulation, eye: Vec3) -> ([[f32; 4]; 
 pub(crate) fn compute_camera(sim: &GameSimulation) -> (Vec3, Vec3, f32, f32, f32) {
     if matches!(
         sim.screen,
-        ScreenId::Title | ScreenId::Settings | ScreenId::Filters | ScreenId::Controls | ScreenId::More
+        ScreenId::Loading
+            | ScreenId::Title
+            | ScreenId::Settings
+            | ScreenId::Filters
+            | ScreenId::Controls
+            | ScreenId::More
     ) {
         // Encuadre cinematográfico dentro del cuarto gamer a las 3:33 AM
         let sway = (sim.time_sec * 0.28).sin() * 0.22;

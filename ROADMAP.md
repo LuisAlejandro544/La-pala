@@ -25,6 +25,7 @@ Todo lo implementado hasta el lanzamiento inicial jugable en Android (`arm64-v8a
 - **Motor CSS Flexbox/Grid real (`taffy 0.17`, MIT):** conectado a `engine/src/lua_ui/layout_solver.rs` manteniendo intacto el diseño visual actual de `assets/ui/layout.lua` (listo para `Display::Grid` en futuros rediseños).
 - **Voces de diálogo en español en Opus (44 clips, 657.6 KB):** `assets/audio/voices/dlg_*.ogg` generados con **MsEdgeTTS** (`es-MX-JorgeNeural`, script guardado en `tools/generate_voices.cjs`) y decodificados en Rust puro con `ogg 0.9.2` (BSD-3-Clause) + `opus-decoder 0.1.1` (MIT/Apache-2.0), sin solapamientos (`VoiceTag::Dialogue`).
 - **Empaquetado sólido `.tar.zst`:** `assets/game_pack.tar.zst` (`ruzstd 0.9` + `tar 0.4`) agrupa `.glb`, `.wav` y `.ogg` (incluyendo `chapala_radio.wav` y `audio/voices/*.ogg`) y excluye los archivos sueltos del APK.
+- **Pantalla de carga asíncrona (`ScreenId::Loading`, pantalla `loading`):** abre al instante sobre Vulkan 1.1 quitando el splash screen de Android; descomprime `game_pack.tar.zst`, decodifica `.wav`/`.ogg` Opus y parsea los 15 `.glb` en un hilo secundario (`la-pala-loader`), sube **1 modelo por frame** a GPU y también se muestra al iniciar/reiniciar cada partida para precalentar escena y colisiones.
 - **Lámina de preview y pruebas:** `renders/chapala_sheet.png` en `render_preview.py` y nuevas validaciones en `tools/test_assets.py`.
 
 ### Pendiente dentro de v1.1

@@ -5,6 +5,7 @@ use glam::Vec3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenId {
+    Loading,
     Title,
     Hud,
     Pause,
@@ -12,6 +13,14 @@ pub enum ScreenId {
     Filters,
     Controls,
     More,
+}
+
+/// Modo de la pantalla de carga (arranque inicial, nueva partida o reinicio).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadingMode {
+    Startup,
+    MatchStart,
+    MatchRestart,
 }
 
 /// Presets de calidad gráfica seleccionables en Ajustes.

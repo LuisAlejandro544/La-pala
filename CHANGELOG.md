@@ -24,6 +24,7 @@ Actualización narrativa, sonora y técnica que amplía el capítulo de la ciuda
 
 ### Empaquetado y optimización
 - **Paquete sólido `assets/game_pack.tar.zst` (`ruzstd 0.9` MIT + `tar 0.4` MIT/Apache-2.0):** empaqueta todos los modelos `.glb` (incluidos `job_app_chapala.glb` y `vintage_radio.glb`) y audios `.wav`/`.ogg` (incluidos `chapala_radio.wav` y las 44 voces Opus de `audio/voices/`) en un solo frame Zstandard nivel 19 descomprimido en memoria al iniciar y liberado antes de abrir el renderizador; Gradle excluye los `.glb`/`.wav`/`.ogg` sueltos y evita recomprimir `.zst`.
+- **Pantalla de carga asíncrona (arranque y pre-partida, `ScreenId::Loading`):** corrige el bloqueo en el splash screen de Android. Al abrir la app, Vulkan 1.1 presenta inmediatamente la pantalla `loading` (saltando los pases 3D para correr a 60 FPS) mientras un hilo secundario (`la-pala-loader`) descomprime `game_pack.tar.zst`, decodifica los audios `.wav` y las 44 voces Opus `.ogg`, y parsea los 15 modelos `.glb`; luego el hilo principal sube **1 modelo por frame** a VRAM con barra de progreso real, porcentaje y consejos rotativos. También aparece brevemente al pulsar **`JUGAR`** o **`REINICIAR`** precalentando la escena 3D y las colisiones antes de entrar al HUD.
 
 ---
 

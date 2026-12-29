@@ -79,7 +79,7 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │       ├── FONT_LICENSE.txt           # Licencia permisiva Bitstream Vera / DejaVu (DejaVu Sans Bold / Book)
 │       ├── theme.lua                  # Paleta, márgenes seguros (safe_area), 9-slice, jerarquía y tiempos (Lua 5.5.1)
 │       ├── animations.lua             # 11 presets declarativos de entrada, easing, idle y pulsación táctil (Lua 5.5.1)
-│       ├── layout.lua                 # 7 pantallas responsivas (anclajes + contenedores Flexbox + 9-slice + font_weight + anim)
+│       ├── layout.lua                 # 8 pantallas responsivas (loading + 7 existentes: anclajes + Flexbox + 9-slice + font_weight + anim)
 │       ├── story_flow.lua             # Flujo completo hasta llamada, apagón, persecución y finales
 │       ├── svg/                       # 28 archivos SVG 2 (iconos, botones con degradados y 7 paneles/sombras 9-slice)
 │       │   ├── logo_pala.svg
@@ -109,7 +109,7 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 │   │   ├── post.frag                  # 4 Specialization Constants, ACES Filmic post-bloom, Terror 3:33 y dithering
 │   │   └── ui.vert / ui.frag          # Pipeline 2D con alfa premultiplicado y pre-rotación nativa (UiPush 48 B)
 │   └── src/
-│       ├── lib.rs                     # Entrada android_main, debug_log::init, carga GLB/KTX1/WAV y bucle Vulkan 1.1
+│       ├── lib.rs                     # Entrada android_main, pantalla de carga inmediata, hilo la-pala-loader, subida 1 modelo/frame y bucle Vulkan 1.1
 │       ├── debug_log.rs               # Buffer circular + deduplicación + archivo debug_logs.txt (solo feature debug-validation)
 │       ├── assets/
 │       │   ├── mod.rs                 # Carga glTF 2.0 (.glb), nombres de imagen, AABB local y manifiesto extendido
@@ -188,6 +188,6 @@ Mapa real de carpetas y archivos del repositorio **La pala**, explicando la resp
 
 ## Separación de responsabilidades
 - **Rust (`engine/`):** lógica pesada, física, cámara con roll 3D, Vulkan 1.1, entrada multitáctil y audio.
-- **Lua + SVG + `.txt` (`assets/ui/`):** diseño visual, estructura de 7 pantallas (`title`, `hud`, `pause`, `settings`, `filters`, `controls`, `more`), colores, diálogos y flujo narrativo.
+- **Lua + SVG + `.txt` (`assets/ui/`):** diseño visual, estructura de 8 pantallas (`loading`, `title`, `hud`, `pause`, `settings`, `filters`, `controls`, `more`), colores, diálogos y flujo narrativo.
 - **Python + C11 (`tools/`):** creación y validación visual de los modelos 3D antes de subir a compilación Android.
 - **Kotlin mínimo (`android/`):** contenedor `NativeActivity` con corrutinas para barras inmersivas y recorte de cámara.
