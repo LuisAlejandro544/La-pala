@@ -141,21 +141,21 @@ fn resolve_anchored_rect(
 
 fn map_justify_content(raw: Option<&str>) -> JustifyContent {
     match raw.unwrap_or("center") {
-        "start" | "flex_start" => JustifyContent::FlexStart,
-        "end" | "flex_end" => JustifyContent::FlexEnd,
-        "space_between" => JustifyContent::SpaceBetween,
-        "space_around" => JustifyContent::SpaceAround,
-        "space_evenly" => JustifyContent::SpaceEvenly,
-        _ => JustifyContent::Center,
+        "start" | "flex_start" => JustifyContent::FLEX_START,
+        "end" | "flex_end" => JustifyContent::FLEX_END,
+        "space_between" => JustifyContent::SPACE_BETWEEN,
+        "space_around" => JustifyContent::SPACE_AROUND,
+        "space_evenly" => JustifyContent::SPACE_EVENLY,
+        _ => JustifyContent::CENTER,
     }
 }
 
 fn map_align_items(raw: Option<&str>) -> AlignItems {
     match raw.unwrap_or("center") {
-        "start" | "flex_start" => AlignItems::FlexStart,
-        "end" | "flex_end" => AlignItems::FlexEnd,
-        "stretch" => AlignItems::Stretch,
-        _ => AlignItems::Center,
+        "start" | "flex_start" => AlignItems::FLEX_START,
+        "end" | "flex_end" => AlignItems::FLEX_END,
+        "stretch" => AlignItems::STRETCH,
+        _ => AlignItems::CENTER,
     }
 }
 
@@ -193,7 +193,7 @@ fn layout_node<'a>(
     let is_row = el.flex_direction.as_deref() == Some("row");
     let justify = map_justify_content(el.justify.as_deref());
     let align = map_align_items(el.align_items.as_deref());
-    let stretch_cross = align == AlignItems::Stretch;
+    let stretch_cross = align == AlignItems::STRETCH;
     let gap = el.gap.max(0.0);
 
     let pad_l = el.padding[0].max(0.0);
@@ -232,7 +232,7 @@ fn layout_node<'a>(
                 height: length(inner_h),
             };
             let a_self = if stretch_cross && child.keep_aspect {
-                Some(AlignSelf::Center)
+                Some(AlignSelf::CENTER)
             } else {
                 None
             };
@@ -252,7 +252,7 @@ fn layout_node<'a>(
                 height: auto(),
             };
             let a_self = if stretch_cross && child.keep_aspect {
-                Some(AlignSelf::Center)
+                Some(AlignSelf::CENTER)
             } else {
                 None
             };
@@ -285,8 +285,8 @@ fn layout_node<'a>(
         } else {
             FlexDirection::Column
         },
-        justify_content: Some(justify),
-        align_items: Some(align),
+        justify_content: justify,
+        align_items: align,
         gap: Size {
             width: if is_row { length(gap) } else { zero() },
             height: if is_row { zero() } else { length(gap) },
