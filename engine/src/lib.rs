@@ -78,9 +78,43 @@ fn load_compressed_textures(app: &AndroidApp) -> std::collections::HashMap<Strin
 }
 
 #[cfg(target_os = "android")]
-fn load_scene_models(app: &AndroidApp) -> vulkan::renderer::SceneModels {
+fn load_asset_pack(app: &AndroidApp) -> Option<assets::pack::AssetPack> {
+    let raw = match read_asset_bytes(app, "game_pack.tar.zst") {
+        Ok(b) => b,
+        Err(_) => {
+            log::info!("Sin game_pack.tar.zst; usando archivos .glb/.wav sueltos.");
+            return None;
+        }
+    };
+    let compressed_kb = raw.len() as f32 / 1024.0;
+    match assets::pack::AssetPack::from_tar_zst_bytes(&raw) {
+        Ok(pack) => {
+            log::info!(
+                "Paquete game_pack.tar.zst descomprimido: {} archivos ({:.1} KB -> {:.1} KB).",
+                pack.len(),
+                compressed_kb,
+                pack.total_bytes() as f32 / 1024.0
+            );
+            Some(pack)
+        }
+        Err(err) => {
+            log::warn!("No se pudo descomprimir game_pack.tar.zst (usando respaldo suelto): {err}");
+            None
+        }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn load_scene_models(
+    app: &AndroidApp,
+    pack: Option<&assets::pack::AssetPack>,
+) -> vulkan::renderer::SceneModels {
     let load = |path: &str| -> Option<assets::LoadedModel> {
-        match read_asset_bytes(app, path).and_then(|b| assets::load_glb_model(&b)) {
+        let model_res = match pack.and_then(|p| p.get(path)) {
+            Some(bytes) => assets::load_glb_model(bytes),
+            None => read_asset_bytes(app, path).and_then(|b| assets::load_glb_model(&b)),
+        };
+        match model_res {
             Ok(model) => {
                 log::info!(
                     "Modelo cargado: {path} ({} primitivas, {} texturas)",
@@ -117,9 +151,19 @@ fn load_scene_models(app: &AndroidApp) -> vulkan::renderer::SceneModels {
 }
 
 #[cfg(target_os = "android")]
-fn load_audio_bank(app: &AndroidApp) -> game::audio::AudioBank {
+fn load_audio_bank(
+    app: &AndroidApp,
+    pack: Option<&assets::pack::AssetPack>,
+    dialogue_keys: &[String],
+) -> game::audio::AudioBank {
+    use std::collections::HashMap;
     let load_clip = |path: &str| -> Option<game::audio::AudioClip> {
-        match read_asset_bytes(app, path).and_then(|b| game::audio::AudioClip::from_wav_bytes(&b)) {
+        let clip_res = match pack.and_then(|p| p.get(path)) {
+            Some(bytes) => game::audio::AudioClip::from_wav_bytes(bytes),
+            None => read_asset_bytes(app, path)
+                .and_then(|b| game::audio::AudioClip::from_wav_bytes(&b)),
+        };
+        match clip_res {
             Ok(clip) => {
                 log::info!("Audio real cargado: {path} ({} muestras)", clip.samples.len());
                 Some(clip)
@@ -130,6 +174,49 @@ fn load_audio_bank(app: &AndroidApp) -> game::audio::AudioBank {
             }
         }
     };
+
+    let mut dialogue_voices: HashMap<String, game::audio::AudioClip> = HashMap::new();
+    if let Some(p) = pack {
+        for rel in p.keys_with_prefix("audio/voices/") {
+            if let Some(stem) = rel
+                .strip_prefix("audio/voices/")
+                .and_then(|s| s.strip_suffix(".ogg"))
+            {
+                if let Some(bytes) = p.get(rel) {
+                    match game::audio::AudioClip::from_ogg_opus_bytes(bytes) {
+                        Ok(clip) => {
+                            dialogue_voices.insert(stem.to_string(), clip);
+                        }
+                        Err(err) => {
+                            log::warn!("No se pudo decodificar voz Opus {rel}: {err}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if dialogue_voices.is_empty() {
+        for key in dialogue_keys {
+            if key.is_empty() || dialogue_voices.contains_key(key) {
+                continue;
+            }
+            let rel = format!("audio/voices/{key}.ogg");
+            if let Ok(bytes) = read_asset_bytes(app, &rel) {
+                match game::audio::AudioClip::from_ogg_opus_bytes(&bytes) {
+                    Ok(clip) => {
+                        dialogue_voices.insert(key.clone(), clip);
+                    }
+                    Err(err) => {
+                        log::warn!("No se pudo decodificar voz Opus {rel}: {err}");
+                    }
+                }
+            }
+        }
+    }
+    log::info!(
+        "Voces de diálogo Opus (.ogg) cargadas: {} clips.",
+        dialogue_voices.len()
+    );
 
     let load_surface_steps = |surface: &str| -> game::audio::SurfaceSteps {
         game::audio::SurfaceSteps {
@@ -160,6 +247,7 @@ fn load_audio_bank(app: &AndroidApp) -> game::audio::AudioBank {
         steps_stairs: load_surface_steps("stairs"),
         steps_concrete: load_surface_steps("concrete"),
         steps_grass: load_surface_steps("grass"),
+        dialogue_voices,
     }
 }
 
@@ -202,11 +290,29 @@ pub fn android_main(app: AndroidApp) {
         }
         Err(err) => log::warn!("No se pudo cargar scene_manifest.json: {err}"),
     }
-    sim.set_audio_bank(load_audio_bank(&app));
+    let mut dialogue_keys: Vec<String> = ui_runtime
+        .stages
+        .values()
+        .map(|s| s.dialogue_key.clone())
+        .collect();
+    if let Some(m) = &sim.manifest {
+        if let Some(city) = &m.city {
+            for poi in &city.pois {
+                if !poi.dialogue_key.is_empty() {
+                    dialogue_keys.push(poi.dialogue_key.clone());
+                }
+            }
+        }
+    }
+    let asset_pack = load_asset_pack(&app);
+    sim.set_audio_bank(load_audio_bank(&app, asset_pack.as_ref(), &dialogue_keys));
 
-    let models = load_scene_models(&app);
+    let models = load_scene_models(&app, asset_pack.as_ref());
+    // Liberamos el buffer descomprimido de .glb/.wav antes de abrir el renderer.
+    drop(asset_pack);
     let mut renderer: Option<vulkan::VulkanEngine> = None;
     let mut last_tick = Instant::now();
+    let mut last_voiced_seq: u64 = 0;
     let mut running = true;
 
     while running {
@@ -277,6 +383,24 @@ pub fn android_main(app: AndroidApp) {
         let events = sim.tick(dt);
         for ev in events {
             let _ = ui_runtime.dispatch_story_event(ev);
+        }
+        // Dispara la voz exacta cuando comienza un nuevo diálogo visible en el HUD
+        if sim.screen == game::ScreenId::Hud
+            && sim.dialogue_timer > 0.0
+            && sim.dialogue_seq != last_voiced_seq
+        {
+            last_voiced_seq = sim.dialogue_seq;
+            let voice_key = sim
+                .custom_dialogue_key
+                .as_deref()
+                .or_else(|| {
+                    ui_runtime
+                        .stage_meta(sim.story.stage)
+                        .map(|m| m.dialogue_key.as_str())
+                });
+            if let Some(key) = voice_key {
+                sim.play_dialogue_voice(key);
+            }
         }
 
         if let Some(eng) = renderer.as_mut() {

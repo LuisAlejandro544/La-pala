@@ -30,6 +30,7 @@ TARGET_DIRS = (
 )
 TARGET_FILES = (
     os.path.join("assets", "scene_manifest.json"),
+    os.path.join("assets", "game_pack.tar.zst"),
 )
 
 

@@ -41,6 +41,16 @@ serde_json = "1.0"
 cpal = "0.18.2"
 # Decodificador de archivos de audio reales WAV PCM (Apache-2.0)
 hound = "3.5"
+# Contenedor Ogg en Rust puro para voces de diálogo Opus (.ogg) (BSD-3-Clause)
+ogg = "0.9.2"
+# Decodificador Opus RFC 8251 en Rust puro sin unsafe ni FFI (MIT OR Apache-2.0)
+opus-decoder = "0.1.1"
+# Descompresión Zstandard en Rust puro para game_pack.tar.zst (MIT)
+ruzstd = "0.9"
+# Lectura de archivos TAR en memoria para game_pack.tar.zst (MIT OR Apache-2.0)
+tar = "0.4"
+# Motor CSS Flexbox y Grid real en Rust puro para layout responsivo (MIT)
+taffy = "0.17"
 # Logging (MIT OR Apache-2.0)
 log = "0.4"
 

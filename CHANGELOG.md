@@ -3,9 +3,9 @@
 Todos los cambios relevantes del juego **La pala** se documentan en este archivo.
 Las notas de cada lanzamiento en GitHub Release se toman automáticamente desde la sección correspondiente.
 
-## [v1.1] — En desarrollo (Carnicería Chapala y Ganas de chambear)
+## [v1.1] — En desarrollo (Carnicería Chapala, voces y Ganas de chambear)
 
-Actualización narrativa y jugable que amplía el capítulo de la ciudad nocturna en **Android 64 bits (`arm64-v8a`)** con **Vulkan 1.1** estricto.
+Actualización narrativa, sonora y técnica que amplía el capítulo de la ciudad nocturna en **Android 64 bits (`arm64-v8a`)** con **Vulkan 1.1** estricto.
 
 ### Historia y jugabilidad
 - **Nuevo local transitable — Carnicería Chapala:** ubicado frente a tu casa cruzando la Calle Principal (`X: -6.0..8.5, Z: 24.5..38.5`), con fachada y zócalo rojo, toldo rojiblanco con faldón frontal, letrero luminoso (`CARNICERIA CHAPALA — OFERTAS DE MADRUGADA - ABIERTO`), interior de azulejo cerámico blanco con cenefa roja, vitrina refrigerada, mesa lateral de madera y estante de acero en el fondo.
@@ -14,11 +14,16 @@ Actualización narrativa y jugable que amplía el capítulo de la ciudad nocturn
 - **Barra de «Ganas de chambear» (`0% → 100%`):** aparece en el HUD únicamente **después** de entrar a la carnicería (no durante el inicio en casa). Mirar cualquier solicitud visible con línea de visión despejada sube **+1% cada 3 segundos** (`1.0 / 3.0` por segundo); al llegar al **100%** pierdes la partida con el nuevo final **`¡100% CHAMBEADOR!`** (`WorkMeterFull`, sin animación de muerte por ahora).
 - **Solicitudes patrullando la ciudad y screamer de pie (`ChapalaScreamer`):** tras la cinemática, **5 solicitudes de empleo** patrullan las avenidas y persiguen al jugador cuando se acerca (`14.5 m`). Si una te atrapa, aparece de golpe frente a tu cara **sin tirarte al suelo**, suma **+5%**, activa un flash estroboscópico y retrocede con un tiempo de gracia (`2.6 s`) para evitar bucles instantáneos.
 
-### Gráficos, audio e interfaz
+### Gráficos, audio, interfaz y layout
 - **Nuevos modelos y texturas PBR procedurales (`tools/`):** `job_app_chapala.glb`, `vintage_radio.glb`, 6 texturas nuevas (`chapala_sign`, `butcher_tile`, `butcher_counter`, `radio_wood`, `radio_front`, `job_app_chapala`) y mapas PBR asociados (total: **51 albedos, 32 normal maps y 32 mapas MR**).
 - **Audio de radio real (`assets/audio/chapala_radio.wav`):** convertido desde `carniceria-chapala-avi.mp3` a **WAV PCM 22050 Hz mono 16 bits** (`7.03 s`) con filtro suave de radio AM, compresión, nivel balanceado y fundidos de entrada/salida para bucle limpio.
-- **UI Lua y textos actualizados:** 4 nuevas etapas en `story_flow.lua` (`CHAPALA_ENTER_CUTSCENE`, `CHAPALA_ESCAPE`, `CHAPALA_SCREAMER`, `WORK_METER_FULL`), barra `work_label`/`work_bg`/`work_fill` en `layout.lua` con cambio de color (ámbar → naranja → rojo parpadeante al `≥ 75%`), diálogos sin spoilers en `es_dialogues.txt` y pruebas ampliadas en `tools/test_assets.py`.
-- **Vista previa 3D local:** nueva lámina `renders/chapala_sheet.png` generada por `tools/render_preview.py` (fachada exterior, interior con estante, radio vintage 3/4 y hoja de solicitud).
+- **44 voces reales en español en formato Opus (`.ogg`, `assets/audio/voices/dlg_*.ogg`):** incluidas las 6 líneas de Carnicería Chapala, generadas con **MsEdgeTTS** usando la voz neuronal **`es-MX-JorgeNeural`** (distinta a `es-AR-TomasNeural` del video), con entonación por emoción (`rate`/`pitch`), normalización exacta de pico (`-1.5 dB`) y codificación **Ogg Opus mono 32 kbps VBR** (**657.6 KB** en total frente a 4.90 MB en WAV, ~87% menos peso). El generador reutilizable queda guardado en **`tools/generate_voices.cjs`** (`tools/voices_tts/README.md`).
+- **Decodificación Ogg Opus en Rust puro:** el motor incorpora `ogg 0.9.2` (BSD-3-Clause) y `opus-decoder 0.1.1` (MIT/Apache-2.0, sin `unsafe` ni FFI) con recorte RFC 7845 (`pre_skip`/`granule`) a 24 kHz mono. `AudioEngine` (`VoiceTag::Dialogue`) reproduce exactamente el clip de cada subtítulo sin solapamientos y lo detiene al reiniciar o volver al inicio.
+- **Motor CSS Flexbox / Grid real (`taffy 0.17`, licencia MIT):** integrado en `engine/src/lua_ui/layout_solver.rs` en reemplazo del cálculo manual de Flexbox, manteniendo sin cambios el diseño visual actual de las 7 pantallas (`assets/ui/layout.lua`) y dejando listo soporte para CSS Grid cuando se solicite rediseñar vistas.
+- **UI Lua y textos actualizados:** 4 nuevas etapas en `story_flow.lua` (`CHAPALA_ENTER_CUTSCENE`, `CHAPALA_ESCAPE`, `CHAPALA_SCREAMER`, `WORK_METER_FULL`), barra `work_label`/`work_bg`/`work_fill` en `layout.lua` con cambio de color (ámbar → naranja → rojo parpadeante al `≥ 75%`), diálogos sin spoilers en `es_dialogues.txt`, lámina `renders/chapala_sheet.png` y pruebas ampliadas en `tools/test_assets.py`.
+
+### Empaquetado y optimización
+- **Paquete sólido `assets/game_pack.tar.zst` (`ruzstd 0.9` MIT + `tar 0.4` MIT/Apache-2.0):** empaqueta todos los modelos `.glb` (incluidos `job_app_chapala.glb` y `vintage_radio.glb`) y audios `.wav`/`.ogg` (incluidos `chapala_radio.wav` y las 44 voces Opus de `audio/voices/`) en un solo frame Zstandard nivel 19 descomprimido en memoria al iniciar y liberado antes de abrir el renderizador; Gradle excluye los `.glb`/`.wav`/`.ogg` sueltos y evita recomprimir `.zst`.
 
 ---
 

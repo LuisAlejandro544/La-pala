@@ -2,6 +2,7 @@
 //! y manifiesto `scene_manifest.json` generados por `tools/build_assets.py`.
 
 pub mod ktx;
+pub mod pack;
 
 use crate::game::physics::Aabb;
 use glam::{Vec2, Vec3};

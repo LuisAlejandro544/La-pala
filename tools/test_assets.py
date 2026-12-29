@@ -433,6 +433,112 @@ class TestGeneratedAssets(unittest.TestCase):
         self.assertNotIn("debug-validation", release_wf)
         self.assertNotIn("libVkLayer_khronos_validation.so", release_wf)
 
+    def test_empaquetado_tar_zst_glb_y_wav(self):
+        import io
+        import sys
+        import tarfile
+
+        tools_dir = os.path.join(ROOT, "tools")
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        import pack_assets as pa
+
+        entries = pa.collect_pack_entries(os.path.join(ROOT, "assets"))
+        arcnames = [name for name, _ in entries]
+        self.assertTrue(all(n.endswith((".glb", ".wav", ".ogg")) for n in arcnames))
+        self.assertIn("audio/door_knock.wav", arcnames)
+        self.assertIn("audio/chapala_radio.wav", arcnames)
+        self.assertIn("audio/voices/dlg_wake_up.ogg", arcnames)
+        self.assertIn("audio/voices/dlg_chapala_sign.ogg", arcnames)
+        self.assertNotIn("audio/LICENSES.txt", arcnames)
+        self.assertIn("models/house.glb", arcnames)
+        self.assertIn("models/vintage_radio.glb", arcnames)
+        self.assertIn("models/job_app_chapala.glb", arcnames)
+
+        tar_bytes, raw_bytes = pa.build_tar_bytes(entries)
+        self.assertGreater(raw_bytes, 0)
+        with tarfile.open(fileobj=io.BytesIO(tar_bytes), mode="r:") as tf:
+            names_in_tar = tf.getnames()
+        self.assertEqual(names_in_tar, arcnames)
+
+        # Verifica Gradle: excluye .glb/.wav/.ogg sueltos y evita recomprimir .zst
+        with open(os.path.join(ROOT, "android", "app", "build.gradle.kts"), "r", encoding="utf-8") as f:
+            gradle = f.read()
+        self.assertIn("!*.glb", gradle)
+        self.assertIn("!*.wav", gradle)
+        self.assertIn("!*.ogg", gradle)
+        self.assertIn('noCompress += "zst"', gradle)
+
+        # Verifica dependencias Rust puras y permisivas en Cargo.toml
+        with open(os.path.join(ROOT, "engine", "Cargo.toml"), "r", encoding="utf-8") as f:
+            cargo_toml = f.read()
+        self.assertIn('ruzstd = "0.9"', cargo_toml)
+        self.assertIn('tar = "0.4"', cargo_toml)
+        self.assertIn('ogg = "0.9.2"', cargo_toml)
+        self.assertIn('opus-decoder = "0.1.1"', cargo_toml)
+
+        # Verifica módulo desempaquetador y ambos workflows de GitHub Actions
+        self.assertTrue(os.path.exists(os.path.join(ROOT, "engine", "src", "assets", "pack.rs")))
+        for wf in ("android-build.yml", "android-release.yml"):
+            with open(os.path.join(ROOT, ".github", "workflows", wf), "r", encoding="utf-8") as f:
+                txt = f.read()
+            self.assertIn("tools/pack_assets.py", txt, f"Falta pack_assets.py en {wf}")
+            self.assertIn("assets/game_pack.tar.zst", txt, f"Falta verificación game_pack.tar.zst en {wf}")
+
+    def test_taffy_y_voces_de_dialogo(self):
+        # Verifica taffy (MIT) en Cargo.toml y layout_solver.rs
+        with open(os.path.join(ROOT, "engine", "Cargo.toml"), "r", encoding="utf-8") as f:
+            cargo_toml = f.read()
+        self.assertIn('taffy = "0.17"', cargo_toml)
+
+        with open(os.path.join(ROOT, "engine", "src", "lua_ui", "layout_solver.rs"), "r", encoding="utf-8") as f:
+            solver = f.read()
+        self.assertIn("TaffyTree", solver)
+        self.assertIn("disable_rounding", solver)
+
+        # Verifica script reutilizable de MsEdgeTTS guardado en tools/
+        tts_script = os.path.join(ROOT, "tools", "generate_voices.cjs")
+        self.assertTrue(os.path.exists(tts_script), "Falta tools/generate_voices.cjs")
+        with open(tts_script, "r", encoding="utf-8") as f:
+            tts_src = f.read()
+        self.assertIn('voice: "es-MX-JorgeNeural"', tts_src)
+        self.assertNotIn('voice: "es-AR-TomasNeural"', tts_src)
+
+        # Verifica que cada clave de es_dialogues.txt tenga su archivo de voz Opus (.ogg) válido
+        dlg_path = os.path.join(ROOT, "assets", "ui", "texts", "es_dialogues.txt")
+        voices_dir = os.path.join(ROOT, "assets", "audio", "voices")
+        keys = []
+        with open(dlg_path, "r", encoding="utf-8") as f:
+            for line in f:
+                s = line.strip()
+                if s and not s.startswith("#") and "=" in s:
+                    keys.append(s.split("=", 1)[0].strip())
+        self.assertGreaterEqual(len(keys), 44)
+        for key in keys:
+            ogg_path = os.path.join(voices_dir, f"{key}.ogg")
+            self.assertTrue(os.path.exists(ogg_path), f"Falta voz Opus para diálogo {key}: {ogg_path}")
+            self.assertGreater(os.path.getsize(ogg_path), 1500, f"Voz Opus demasiado pequeña: {key}.ogg")
+            with open(ogg_path, "rb") as vf:
+                hdr = vf.read(64)
+            self.assertEqual(hdr[:4], b"OggS", f"{key}.ogg no es contenedor Ogg válido")
+            self.assertIn(b"OpusHead", hdr, f"{key}.ogg no contiene cabecera OpusHead")
+        # Verifica que no queden .wav antiguos de voces duplicados
+        leftover_wavs = [fn for fn in os.listdir(voices_dir) if fn.endswith(".wav")]
+        self.assertEqual(leftover_wavs, [], f"Quedan archivos .wav duplicados en voices/: {leftover_wavs}")
+
+        # Verifica decodificador Opus en Rust
+        with open(os.path.join(ROOT, "engine", "src", "game", "audio.rs"), "r", encoding="utf-8") as f:
+            audio_rs = f.read()
+        self.assertIn("from_ogg_opus_bytes", audio_rs)
+        self.assertIn("OpusDecoder", audio_rs)
+
+        # Verifica registro de v1.1 en CHANGELOG.md
+        with open(os.path.join(ROOT, "CHANGELOG.md"), "r", encoding="utf-8") as f:
+            changelog = f.read()
+        self.assertIn("## [v1.1]", changelog)
+        self.assertIn("taffy", changelog.lower())
+        self.assertIn("opus", changelog.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

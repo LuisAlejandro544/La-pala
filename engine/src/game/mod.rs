@@ -111,6 +111,7 @@ pub struct GameSimulation {
     pub dialogue_timer: f32,
     pub dialogue_elapsed: f32,
     pub(crate) dialogue_track_key: String,
+    pub dialogue_seq: u64,
     pub custom_dialogue_key: Option<String>,
     pub colliders: Vec<physics::Aabb>,
     pub walk_surfaces: Vec<WalkSurface>,
@@ -221,6 +222,7 @@ impl GameSimulation {
             dialogue_timer: 7.0,
             dialogue_elapsed: 0.0,
             dialogue_track_key: String::new(),
+            dialogue_seq: 0,
             custom_dialogue_key: None,
             colliders: Vec::new(),
             walk_surfaces: Vec::new(),
@@ -352,6 +354,20 @@ impl GameSimulation {
         self.dialogue_track_key.clear();
     }
 
+    /// Reproduce el clip de voz exacto para una clave de diálogo (ej. `dlg_wake_up`).
+    pub fn play_dialogue_voice(&self, key: &str) {
+        if let Some(a) = &self.audio {
+            a.play_dialogue_voice(key);
+        }
+    }
+
+    /// Detiene la voz de diálogo activa (al reiniciar o volver al menú principal).
+    pub fn stop_dialogue_voice(&self) {
+        if let Some(a) = &self.audio {
+            a.stop_dialogue_voice();
+        }
+    }
+
     pub fn restart(&mut self) {
         self.story = state::StoryState::new();
         if let Some(m) = &self.manifest {
@@ -436,6 +452,7 @@ impl GameSimulation {
         self.camera_fov_boost = 0.0;
         self.backstep_timer = 0.0;
         self.knock_timer = 0.35;
+        self.stop_dialogue_voice();
         self.set_dialogue(None, 7.0);
         self.move_input = Vec2::ZERO;
         self.joystick_offset = Vec2::ZERO;
@@ -452,6 +469,9 @@ impl GameSimulation {
 
     pub fn set_screen(&mut self, next: ScreenId) {
         if self.screen != next {
+            if next == ScreenId::Title {
+                self.stop_dialogue_voice();
+            }
             self.screen = next;
             self.screen_elapsed = 0.0;
             self.pressed_element_id = None;

@@ -14,7 +14,7 @@ Todo lo implementado hasta el lanzamiento inicial jugable en Android (`arm64-v8a
 
 ---
 
-## v1.1 — Carnicería Chapala, mecánica de chamba y pulido (En desarrollo)
+## v1.1 — Carnicería Chapala, mecánica de chamba, voces y pulido (En desarrollo)
 
 ### Implementado en esta versión
 - **Nuevo edificio transitable — Carnicería Chapala:** fachada/zócalo rojo, toldo rojiblanco con faldón frontal, letrero luminoso, interior en azulejo cerámico, vitrina refrigerada, mesa lateral y estante trasero con **`job_app_chapala.glb`**.
@@ -22,6 +22,9 @@ Todo lo implementado hasta el lanzamiento inicial jugable en Android (`arm64-v8a
 - **Misión, cinemática e insulto:** `ChapalaEnterCutscene` camina hacia el estante del fondo, el protagonista insulta la solicitud y reaparece la solicitud original iniciando `ChapalaEscape`.
 - **Solicitudes patrullando la ciudad y screamer de pie:** **5 solicitudes** patrullan las avenidas y persiguen al jugador (`14.5 m`). Al atraparte lanzan `ChapalaScreamer` (sin tirarte al piso, **+5%**, cooldown `2.6 s`).
 - **Barra de «Ganas de chambear» (`0% → 100%`):** se activa solo al entrar a Carnicería Chapala, sube **+1% cada 3 s** mirando solicitudes con línea de visión despejada y termina la partida al llegar al **100%** (`WorkMeterFull` / `¡100% CHAMBEADOR!`, sin animación de muerte aún).
+- **Motor CSS Flexbox/Grid real (`taffy 0.17`, MIT):** conectado a `engine/src/lua_ui/layout_solver.rs` manteniendo intacto el diseño visual actual de `assets/ui/layout.lua` (listo para `Display::Grid` en futuros rediseños).
+- **Voces de diálogo en español en Opus (44 clips, 657.6 KB):** `assets/audio/voices/dlg_*.ogg` generados con **MsEdgeTTS** (`es-MX-JorgeNeural`, script guardado en `tools/generate_voices.cjs`) y decodificados en Rust puro con `ogg 0.9.2` (BSD-3-Clause) + `opus-decoder 0.1.1` (MIT/Apache-2.0), sin solapamientos (`VoiceTag::Dialogue`).
+- **Empaquetado sólido `.tar.zst`:** `assets/game_pack.tar.zst` (`ruzstd 0.9` + `tar 0.4`) agrupa `.glb`, `.wav` y `.ogg` (incluyendo `chapala_radio.wav` y `audio/voices/*.ogg`) y excluye los archivos sueltos del APK.
 - **Lámina de preview y pruebas:** `renders/chapala_sheet.png` en `render_preview.py` y nuevas validaciones en `tools/test_assets.py`.
 
 ### Pendiente dentro de v1.1
@@ -33,7 +36,6 @@ Todo lo implementado hasta el lanzamiento inicial jugable en Android (`arm64-v8a
 - **Localización extra:** variantes regionales de `.txt` (rioplatense, neutro, etc.).
 - **Completar `assets/audio/LICENSES.txt`** documentando `phone_ring.wav` y `power_out.wav`.
 - **Detalles urbanos:** eliminar el solapamiento de líneas amarillas discontinuas en los cruces de `build_city.py`, añadir más interiores interactivos en las tiendas y eventos inquietantes en la ciudad.
-- **Evaluación opcional de `taffy` (MIT):** si en el futuro se requieren layouts complejos con CSS Grid o wrapping automático, sustituir `layout_solver.rs` manteniendo `layout.lua` intacto.
 - **Instancing / batching avanzado** para reducir aún más los draw calls en la ciudad extensa y sus interiores.
 - **Guía de publicación en Uptodown** (metadatos, capturas y política de privacidad offline).
 

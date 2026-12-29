@@ -109,11 +109,17 @@ jobs:
           python3 tools/compress_textures.py --format astc --quality medium
           ls -lh assets/textures_gpu | head -n 20
 
-      - name: Instalar dependencias de sistema para audio Linux (alsa-sys)
+      - name: Instalar dependencias de sistema para audio Linux (alsa-sys) y zstd
         if: steps.check_tag.outputs.valid == 'true'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config zstd
+
+      - name: Empaquetar modelos .glb y audios .wav en game_pack.tar.zst
+        if: steps.check_tag.outputs.valid == 'true'
+        run: |
+          python3 tools/pack_assets.py --level 19
+          ls -lh assets/game_pack.tar.zst
 
       - name: Instalar Java 17 y Android SDK/NDK
         if: steps.check_tag.outputs.valid == 'true'
@@ -181,8 +187,12 @@ jobs:
           OUT_APK="LaPala-${RELEASE_TAG}-arm64-vulkan11-release.apk"
           cp "$RAW_APK" "$OUT_APK"
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$OUT_APK"
-          if unzip -l "$OUT_APK" | grep -E 'assets/(textures/|models/.*\.(obj|mtl)$)'; then
-            echo "::error::El APK aún incluye archivos excluidos (textures/ o .obj/.mtl)."
+          if unzip -l "$OUT_APK" | grep -E 'assets/(textures/|models/.*\.(obj|mtl|glb)$|audio/.*\.(wav|ogg)$)'; then
+            echo "::error::El APK aún incluye archivos excluidos (textures/, .obj/.mtl o .glb/.wav/.ogg sueltos)."
+            exit 1
+          fi
+          if ! unzip -l "$OUT_APK" | grep -q 'assets/game_pack.tar.zst'; then
+            echo "::error::El APK release no contiene assets/game_pack.tar.zst."
             exit 1
           fi
           KTX_COUNT=$(unzip -l "$OUT_APK" | grep -c 'assets/textures_gpu/.*\.ktx$' || true)

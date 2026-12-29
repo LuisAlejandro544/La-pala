@@ -5,6 +5,7 @@
 //! y correr ubicados en `assets/audio/`.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::collections::HashMap;
 use std::io::Cursor;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -73,6 +74,81 @@ impl AudioClip {
             sample_rate,
         })
     }
+
+    /// Decodifica bytes Ogg Opus (`.ogg`, RFC 7845 / RFC 6716) a mono `f32` a 24 kHz
+    /// usando `ogg` (BSD-3-Clause) y `opus-decoder` (MIT/Apache-2.0) en Rust puro.
+    /// Respeta `pre_skip` de `OpusHead` y la duración exacta de `granule` al final del stream.
+    pub fn from_ogg_opus_bytes(bytes: &[u8]) -> Result<Self, String> {
+        let mut reader = ogg::reading::PacketReader::new(Cursor::new(bytes));
+
+        let head_pkt = reader
+            .read_packet()
+            .map_err(|e| format!("Error leyendo cabecera Ogg: {e}"))?
+            .ok_or_else(|| "Archivo Ogg vacío (sin OpusHead)".to_string())?;
+        let head = &head_pkt.data;
+        if head.len() < 19 || &head[0..8] != b"OpusHead" {
+            return Err("Cabecera OpusHead inválida en archivo .ogg".to_string());
+        }
+        let channels = head[9] as usize;
+        if channels != 1 && channels != 2 {
+            return Err(format!("Canales Opus no soportados: {channels}"));
+        }
+        let pre_skip_48k = u16::from_le_bytes([head[10], head[11]]) as u64;
+
+        // 24 kHz conserva toda la nitidez de la voz con la mitad de RAM que 48 kHz.
+        const TARGET_SR: u32 = 24_000;
+        let mut decoder = opus_decoder::OpusDecoder::new(TARGET_SR, channels)
+            .map_err(|e| format!("Error creando OpusDecoder: {e}"))?;
+
+        // Máximo de un paquete Opus: 120 ms = 2880 muestras por canal a 24 kHz.
+        let mut scratch = vec![0.0_f32; 2880 * channels];
+        let mut mono = Vec::with_capacity(TARGET_SR as usize * 3);
+        let mut last_granule_48k: u64 = 0;
+
+        while let Some(pkt) = reader
+            .read_packet()
+            .map_err(|e| format!("Error leyendo paquete Ogg Opus: {e}"))?
+        {
+            if pkt.data.starts_with(b"OpusTags") || pkt.data.starts_with(b"OpusHead") {
+                continue;
+            }
+            if pkt.data.is_empty() {
+                continue;
+            }
+            let decoded_per_ch = decoder
+                .decode_float(&pkt.data, &mut scratch, false)
+                .map_err(|e| format!("Error decodificando paquete Opus: {e}"))?;
+            if channels == 1 {
+                mono.extend_from_slice(&scratch[..decoded_per_ch]);
+            } else {
+                for frame in scratch[..decoded_per_ch * 2].chunks_exact(2) {
+                    mono.push((frame[0] + frame[1]) * 0.5);
+                }
+            }
+            let g = pkt.absgp_page();
+            if g != 0 && g != u64::MAX {
+                last_granule_48k = g;
+            }
+        }
+
+        // Recorta el retardo inicial del codificador (pre_skip) y el relleno final (granule).
+        let skip_samples = ((pre_skip_48k * TARGET_SR as u64) / 48_000) as usize;
+        if skip_samples > 0 && skip_samples < mono.len() {
+            mono.drain(0..skip_samples);
+        }
+        if last_granule_48k > pre_skip_48k {
+            let valid_samples =
+                (((last_granule_48k - pre_skip_48k) * TARGET_SR as u64) / 48_000) as usize;
+            if valid_samples > 0 && valid_samples < mono.len() {
+                mono.truncate(valid_samples);
+            }
+        }
+
+        Ok(Self {
+            samples: Arc::new(mono),
+            sample_rate: TARGET_SR as f32,
+        })
+    }
 }
 
 #[derive(Default)]
@@ -92,6 +168,8 @@ pub struct AudioBank {
     pub steps_stairs: SurfaceSteps,
     pub steps_concrete: SurfaceSteps,
     pub steps_grass: SurfaceSteps,
+    /// Voces exactas de cada línea de diálogo (`clave -> AudioClip`), cargadas desde `assets/audio/voices/`.
+    pub dialogue_voices: HashMap<String, AudioClip>,
 }
 
 impl AudioBank {
@@ -123,6 +201,7 @@ enum VoiceTag {
     OneShot,
     Ambient,
     Radio,
+    Dialogue,
 }
 
 struct ActiveVoice {
@@ -356,5 +435,31 @@ impl AudioEngine {
 
     pub fn play_power_out(&self) {
         self.spawn(self.bank.power_out.as_ref(), 0.95);
+    }
+
+    /// Reproduce la voz exacta de una clave de diálogo (ej. `dlg_wake_up`),
+    /// cortando cualquier voz anterior para evitar superposiciones.
+    pub fn play_dialogue_voice(&self, dialogue_key: &str) {
+        let Some(clip) = self.bank.dialogue_voices.get(dialogue_key).cloned() else {
+            return;
+        };
+        if let Ok(mut list) = self.voices.lock() {
+            list.retain(|v| v.tag != VoiceTag::Dialogue);
+            list.push(ActiveVoice {
+                clip,
+                cursor: 0.0,
+                gain: 1.08,
+                playback_rate: 1.0,
+                looping: false,
+                tag: VoiceTag::Dialogue,
+            });
+        }
+    }
+
+    /// Detiene la línea de voz activa (al reiniciar o volver al menú principal).
+    pub fn stop_dialogue_voice(&self) {
+        if let Ok(mut list) = self.voices.lock() {
+            list.retain(|v| v.tag != VoiceTag::Dialogue);
+        }
     }
 }

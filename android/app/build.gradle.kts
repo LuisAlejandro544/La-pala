@@ -45,12 +45,14 @@ android {
     }
 
     // Excluye activos que solo usan las herramientas de desarrollo en `tools/`
-    // (carpeta `textures/` PNG sin comprimir y modelos de inspección `.obj`/`.mtl`).
-    // La carpeta `textures_gpu/` (ASTC/ETC2 KTX1 generada en CI) SÍ se incluye en el APK.
-    // Aplica por igual a APKs debug y release sin borrar archivos del repositorio.
+    // (carpeta `textures/` PNG sin comprimir y modelos de inspección `.obj`/`.mtl`)
+    // y los `.glb`/`.wav` sueltos que ahora viajan comprimidos en `assets/game_pack.tar.zst`.
+    // La carpeta `textures_gpu/` (ASTC/ETC2 KTX1 generada en CI) y `game_pack.tar.zst`
+    // SÍ se incluyen en el APK sin recomprimir el `.zst`.
     androidResources {
         ignoreAssetsPattern =
-            "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!<dir>textures:!*.obj:!*.mtl"
+            "!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~:!<dir>textures:!*.obj:!*.mtl:!*.glb:!*.wav:!*.ogg"
+        noCompress += "zst"
     }
 
     signingConfigs {

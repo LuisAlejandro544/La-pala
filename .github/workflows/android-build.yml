@@ -43,10 +43,15 @@ jobs:
           python3 tools/compress_textures.py --format astc --quality medium
           ls -lh assets/textures_gpu | head -n 20
 
-      - name: Instalar dependencias de sistema para audio Linux (alsa-sys)
+      - name: Instalar dependencias de sistema para audio Linux (alsa-sys) y zstd
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config
+          sudo apt-get install -y --no-install-recommends libasound2-dev pkg-config zstd
+
+      - name: Empaquetar modelos .glb y audios .wav en game_pack.tar.zst
+        run: |
+          python3 tools/pack_assets.py --level 19
+          ls -lh assets/game_pack.tar.zst
 
       - name: Instalar Java 17 y Android SDK/NDK
         uses: actions/setup-java@v5
@@ -197,7 +202,7 @@ jobs:
           chmod +x ./gradlew
           ./gradlew assembleDebug
 
-      - name: Verificar capa Khronos y arquitectura exclusiva 64 bits en APK Debug
+      - name: Verificar capa Khronos, paquete .tar.zst y arquitectura exclusiva 64 bits en APK Debug
         run: |
           DBG_APK=$(ls android/app/build/outputs/apk/debug/*.apk | head -n 1)
           if ! unzip -l "$DBG_APK" | grep -q 'lib/arm64-v8a/libVkLayer_khronos_validation.so'; then
@@ -206,6 +211,14 @@ jobs:
           fi
           if unzip -l "$DBG_APK" | grep -E 'lib/(armeabi-v7a|x86|x86_64)/'; then
             echo "::error::El APK Debug contiene librerías de arquitectura no permitida."
+            exit 1
+          fi
+          if ! unzip -l "$DBG_APK" | grep -q 'assets/game_pack.tar.zst'; then
+            echo "::error::El APK Debug no contiene assets/game_pack.tar.zst."
+            exit 1
+          fi
+          if unzip -l "$DBG_APK" | grep -E 'assets/(models/.*\.glb|audio/.*\.(wav|ogg))$'; then
+            echo "::error::El APK Debug aún incluye archivos .glb, .wav o .ogg sueltos."
             exit 1
           fi
           ls -lh "$DBG_APK"

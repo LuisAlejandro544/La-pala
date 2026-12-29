@@ -2,7 +2,7 @@
 
 Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar la pala»**, desarrollado con un motor propio a medida en **Rust 1.100.1** (edición 2024), renderizador estricto **Vulkan 1.1** (sin OpenGL ES), arquitectura exclusiva de **64 bits (`arm64-v8a`)**, interfaz responsiva en **Lua 5.5.1 (anclajes + Flexbox + animaciones declarativas)**, paneles **9-slice SVG 2** con degradados y sombras suaves, tipografía anti-aliased **multi-peso** y textos editables en `.txt`.
 
-> **Estado del proyecto:** actualmente trabajamos en la **v1.1 (en desarrollo)** sobre la base **v1.0** jugable en Android horizontal (ver [`CHANGELOG.md`](CHANGELOG.md) y [`ROADMAP.md`](ROADMAP.md)). Se siguen añadiendo nuevos eventos, locales, audio y mejoras continuas.
+> **Estado del proyecto:** trabajamos actualmente en la **v1.1 (en desarrollo)** sobre la base **v1.0** jugable en Android horizontal (ver [`CHANGELOG.md`](CHANGELOG.md) y [`ROADMAP.md`](ROADMAP.md)). Se siguen añadiendo nuevos eventos, locales, audio y mejoras continuas.
 
 ## Requisitos técnicos
 - **Sistema operativo:** Android 10 o superior (**API 29+**, `compileSdk = 35`, `targetSdk = 35`).
@@ -32,9 +32,11 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 | `ash` | `0.38.0` | Bindings Vulkan 1.1 de bajo nivel |
 | `glam` | `0.33` | Álgebra lineal 3D |
 | Lua (`mlua`) | `5.5.1` (`mlua 0.12.3`, `vendored`) | Tema (`theme.lua`), pantallas con anclajes/Flexbox (`layout.lua`), animaciones declarativas (`animations.lua`) y máquina narrativa (`story_flow.lua`) |
+| `taffy` | `0.17` (MIT) | Motor CSS Flexbox y Grid real en Rust puro dentro de `layout_solver.rs` (preservando el diseño actual hasta futuros cambios) |
 | SVG 2 (`resvg`) | `0.51.0` | Iconos, botones con degradados, **7 paneles/sombras 9-slice** (`*_9s.svg`) rasterizados a RGBA sin deformar esquinas |
 | `.txt` | UTF-8 (`clave=valor`) | Textos en español editables desde el teléfono |
-| `cpal` + `hound` | `0.18.2` + `3.5` | Audio multicapa WAV PCM (9 efectos base incl. `chapala_radio.wav` en bucle espacial + 24 pasos por superficie) |
+| `cpal` + `hound` + `ogg` + `opus-decoder` | `0.18.2` + `3.5` + `0.9.2` + `0.1.1` | Audio multicapa WAV PCM (9 SFX incl. `chapala_radio.wav` + 24 pasos CC0) + **44 voces Opus `.ogg`** en Rust puro (BSD/MIT/Apache-2.0, `657.6 KB`, `es-MX-JorgeNeural`) |
+| `ruzstd` + `tar` | `0.9` + `0.4` (MIT / Apache-2.0) | Descompresión en memoria de `assets/game_pack.tar.zst` (modelos `.glb` y audios `.wav`/`.ogg`) |
 | `gltf` + `image` | `1.4` + `0.25` | Modelos 3D `.glb` (AO en `COLOR_0`, normal y MR), texturas PNG y atlas tipográfico anti-aliased multi-peso |
 | Tipografía | DejaVu Sans Bold / Book | Atlas anti-aliased **`1024×512`** con **4 pesos** (`title`, `button`, `normal`, `small`, 468 glifos; licencia permisiva Bitstream Vera / DejaVu, respaldo `5×7`) |
 | Gráficos 3D | Vulkan 1.1 estricto | **HDR lineal real** (`B10G11R11`/`RGBA16F`) antes del bloom, **PBR Cook-Torrance GGX**, **Hardware PCF** (`sampler2DShadow`), **anisotropía ≤ 8×** (solo 3D), **Specialization Constants** (`PATATA`..`MAX`), **frustum culling** en ambos pases, **pre-rotación nativa**, **`VkPipelineCache` en disco**, **`GpuMemoryPool` (slabs 16 MB)**, **ACES Filmic** post-bloom y **ASTC KTX1** con respaldo PNG |
@@ -42,7 +44,7 @@ Juego móvil 3D basado en el meme viral argentino/latinoamericano de **«agarrar
 | Gradle / `gradlew` | `9.9.4` | Empaquetado Android |
 | Android Gradle Plugin | `9.5.0` | Kotlin integrado nativamente (`jvmToolchain(17)`) |
 | Android NDK | `28.0.13004108` | Compilación `aarch64-linux-android` y `glslc --target-env=vulkan1.1` |
-| Python | `3.11+` (stdlib) | Generación procedural 3D (casa de 3 niveles + ciudad + Carnicería Chapala + radio vintage), 51 albedos + 32 mapas normales + 32 mapas MR + AO horneado + atlas de fuente + compresión KTX1 (`compress_textures.py`) + previews y tests |
+| Python | `3.11+` (stdlib) | Generación procedural 3D (casa de 3 niveles + ciudad + Carnicería Chapala + radio vintage), 51 albedos + 32 mapas normales + 32 mapas MR + AO horneado + atlas de fuente + compresión KTX1 (`compress_textures.py`) + empaquetado `.tar.zst` (`pack_assets.py`) + previews y tests |
 
 ## Instalación y pruebas rápidas (modelos y assets)
 ```bash

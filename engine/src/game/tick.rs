@@ -121,6 +121,7 @@ impl GameSimulation {
             if key != self.dialogue_track_key {
                 self.dialogue_elapsed = 0.0;
                 self.dialogue_track_key = key;
+                self.dialogue_seq = self.dialogue_seq.wrapping_add(1);
             } else {
                 self.dialogue_elapsed += dt;
             }

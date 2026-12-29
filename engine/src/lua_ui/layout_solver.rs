@@ -1,9 +1,11 @@
-//! Solucionador responsivo de layout con **anclajes + márgenes seguros + Flexbox**.
-//! Compartido exactamente entre el renderizador Vulkan 1.1 (`renderer.rs`) y el
-//! hit-testing táctil Android (`game/input.rs`) para que botones, sliders y HUD
-//! nunca se desfasen en pantallas 16:9, 19.5:9, 20:9 o 21:9.
+//! Solucionador responsivo de layout con **anclajes + márgenes seguros + taffy (MIT)**.
+//! Usa `taffy` (CSS Flexbox / Grid real en Rust puro) para distribuir los hijos
+//! de cada contenedor, manteniendo intacto el diseño actual de las 7 pantallas
+//! de `assets/ui/layout.lua`. Compartido exactamente entre el renderizador
+//! Vulkan 1.1 (`renderer.rs`) y el hit-testing táctil (`game/input.rs`).
 
 use super::{UiElement, UiKind, UiScreen};
+use taffy::prelude::*;
 
 /// Rectángulo resuelto en coordenadas normalizadas de pantalla `[0..1]`,
 /// donde `(x, y)` es el **centro** y `(w, h)` el tamaño total.
@@ -137,7 +139,31 @@ fn resolve_anchored_rect(
     }
 }
 
-/// Resuelve recursivamente un nodo y sus hijos Flexbox (`row` / `column`).
+fn map_justify_content(raw: Option<&str>) -> JustifyContent {
+    match raw.unwrap_or("center") {
+        "start" | "flex_start" => JustifyContent::FlexStart,
+        "end" | "flex_end" => JustifyContent::FlexEnd,
+        "space_between" => JustifyContent::SpaceBetween,
+        "space_around" => JustifyContent::SpaceAround,
+        "space_evenly" => JustifyContent::SpaceEvenly,
+        _ => JustifyContent::Center,
+    }
+}
+
+fn map_align_items(raw: Option<&str>) -> AlignItems {
+    match raw.unwrap_or("center") {
+        "start" | "flex_start" => AlignItems::FlexStart,
+        "end" | "flex_end" => AlignItems::FlexEnd,
+        "stretch" => AlignItems::Stretch,
+        _ => AlignItems::Center,
+    }
+}
+
+/// Resuelve recursivamente un nodo y sus hijos Flexbox (`row` / `column`) usando `taffy`.
+///
+/// Nota: `taffy` soporta también `Display::Grid` para futuras pantallas cuando se
+/// decida rediseñar `assets/ui/layout.lua`; por ahora replica exactamente la
+/// distribución visual actual sin alterar el diseño.
 fn layout_node<'a>(
     el: &'a UiElement,
     rect: LayoutRect,
@@ -164,27 +190,24 @@ fn layout_node<'a>(
         return;
     }
 
-    let pad_l = el.padding[0];
-    let pad_t = el.padding[1];
-    let pad_r = el.padding[2];
-    let pad_b = el.padding[3];
-    let inner_l = rect.left() + pad_l;
-    let inner_t = rect.top() + pad_t;
+    let is_row = el.flex_direction.as_deref() == Some("row");
+    let justify = map_justify_content(el.justify.as_deref());
+    let align = map_align_items(el.align_items.as_deref());
+    let stretch_cross = align == AlignItems::Stretch;
+    let gap = el.gap.max(0.0);
+
+    let pad_l = el.padding[0].max(0.0);
+    let pad_t = el.padding[1].max(0.0);
+    let pad_r = el.padding[2].max(0.0);
+    let pad_b = el.padding[3].max(0.0);
     let inner_w = (rect.w - pad_l - pad_r).max(0.01);
     let inner_h = (rect.h - pad_t - pad_b).max(0.01);
 
-    let is_row = el.flex_direction.as_deref() == Some("row");
-    let justify = el.justify.as_deref().unwrap_or("center");
-    let align = el.align_items.as_deref().unwrap_or("center");
-    let n = visible_children.len();
-    let gap = el.gap.max(0.0);
-    let total_gap = gap * (n.saturating_sub(1) as f32);
+    let mut tree: TaffyTree<()> = TaffyTree::new();
+    // Desactiva el redondeo a enteros para preservar precisión exacta en coords [0..1].
+    tree.disable_rounding();
 
-    // Tamaños base respetando keep_aspect cuando un SVG declara relación fija
-    let mut main_sizes: Vec<f32> = Vec::with_capacity(n);
-    let mut cross_sizes: Vec<f32> = Vec::with_capacity(n);
-    let mut total_grow = 0.0_f32;
-
+    let mut child_nodes = Vec::with_capacity(visible_children.len());
     for child in &visible_children {
         let mut cw = child.w.max(0.01);
         let ch = child.h.max(0.01);
@@ -193,76 +216,122 @@ fn layout_node<'a>(
                 cw = (ch * tex_ar / aspect.max(0.5)).min(child.w.max(0.01));
             }
         }
-        total_grow += child.flex_grow.max(0.0);
-        if is_row {
-            main_sizes.push(cw);
-            cross_sizes.push(ch);
+
+        let (width_dim, height_dim, min_size, max_size, align_self) = if is_row {
+            let h_dim = if stretch_cross && !child.keep_aspect {
+                auto()
+            } else {
+                length(ch)
+            };
+            let min_s = Size {
+                width: length(cw * 0.35),
+                height: zero(),
+            };
+            let max_s = Size {
+                width: auto(),
+                height: length(inner_h),
+            };
+            let a_self = if stretch_cross && child.keep_aspect {
+                Some(AlignSelf::Center)
+            } else {
+                None
+            };
+            (length(cw), h_dim, min_s, max_s, a_self)
         } else {
-            main_sizes.push(ch);
-            cross_sizes.push(cw);
+            let w_dim = if stretch_cross && !child.keep_aspect {
+                auto()
+            } else {
+                length(cw)
+            };
+            let min_s = Size {
+                width: zero(),
+                height: length(ch * 0.35),
+            };
+            let max_s = Size {
+                width: length(inner_w),
+                height: auto(),
+            };
+            let a_self = if stretch_cross && child.keep_aspect {
+                Some(AlignSelf::Center)
+            } else {
+                None
+            };
+            (w_dim, length(ch), min_s, max_s, a_self)
+        };
+
+        let style = Style {
+            display: Display::Flex,
+            size: Size {
+                width: width_dim,
+                height: height_dim,
+            },
+            min_size,
+            max_size,
+            flex_grow: child.flex_grow.max(0.0),
+            flex_shrink: 1.0,
+            align_self,
+            ..Default::default()
+        };
+        if let Ok(node_id) = tree.new_leaf(style) {
+            child_nodes.push((node_id, *child));
         }
     }
 
-    let avail_main = if is_row { inner_w } else { inner_h };
-    let avail_cross = if is_row { inner_h } else { inner_w };
-    let sum_main: f32 = main_sizes.iter().sum();
-    let free = avail_main - sum_main - total_gap;
-
-    if free > 0.0 && total_grow > 0.0 {
-        for (i, child) in visible_children.iter().enumerate() {
-            if child.flex_grow > 0.0 {
-                main_sizes[i] += free * (child.flex_grow / total_grow);
-            }
-        }
-    } else if free < 0.0 && sum_main > 0.001 {
-        // Encogimiento proporcional suave para pantallas ultracompactas sin desbordar el contenedor
-        let usable = (avail_main - total_gap).max(0.01);
-        let shrink = (usable / sum_main).clamp(0.35, 1.0);
-        for ms in &mut main_sizes {
-            *ms *= shrink;
-        }
-    }
-
-    let final_sum: f32 = main_sizes.iter().sum();
-    let leftover = (avail_main - final_sum - total_gap).max(0.0);
-    let (start_off, extra_gap) = match justify {
-        "start" | "flex_start" => (0.0, 0.0),
-        "end" | "flex_end" => (leftover, 0.0),
-        "space_between" if n > 1 => (0.0, leftover / (n as f32 - 1.0)),
-        "space_around" => {
-            let slot = leftover / (n as f32);
-            (slot * 0.5, slot)
-        }
-        "space_evenly" => {
-            let slot = leftover / (n as f32 + 1.0);
-            (slot, slot)
-        }
-        _ => (leftover * 0.5, 0.0),
+    let node_ids: Vec<NodeId> = child_nodes.iter().map(|(id, _)| *id).collect();
+    let container_style = Style {
+        display: Display::Flex,
+        flex_direction: if is_row {
+            FlexDirection::Row
+        } else {
+            FlexDirection::Column
+        },
+        justify_content: Some(justify),
+        align_items: Some(align),
+        gap: Size {
+            width: if is_row { length(gap) } else { zero() },
+            height: if is_row { zero() } else { length(gap) },
+        },
+        padding: Rect {
+            left: length(pad_l),
+            top: length(pad_t),
+            right: length(pad_r),
+            bottom: length(pad_b),
+        },
+        size: Size {
+            width: length(rect.w.max(0.01)),
+            height: length(rect.h.max(0.01)),
+        },
+        ..Default::default()
     };
 
-    let mut cursor = start_off;
-    for (i, child) in visible_children.iter().enumerate() {
-        let m_size = main_sizes[i];
-        let mut c_size = cross_sizes[i];
-        if align == "stretch" && !child.keep_aspect {
-            c_size = avail_cross;
-        } else {
-            c_size = c_size.min(avail_cross);
-        }
-        let cross_off = match align {
-            "start" | "flex_start" => 0.0,
-            "end" | "flex_end" => (avail_cross - c_size).max(0.0),
-            "stretch" => (avail_cross - c_size).max(0.0) * 0.5,
-            _ => (avail_cross - c_size).max(0.0) * 0.5,
-        };
+    let Ok(container_id) = tree.new_with_children(container_style, &node_ids) else {
+        return;
+    };
+    if tree
+        .compute_layout(
+            container_id,
+            Size {
+                width: AvailableSpace::Definite(rect.w.max(0.01)),
+                height: AvailableSpace::Definite(rect.h.max(0.01)),
+            },
+        )
+        .is_err()
+    {
+        return;
+    }
 
-        let child_rect = if is_row {
-            LayoutRect::from_top_left(inner_l + cursor, inner_t + cross_off, m_size, c_size)
-        } else {
-            LayoutRect::from_top_left(inner_l + cross_off, inner_t + cursor, c_size, m_size)
-        };
-        layout_node(child, child_rect, aspect, is_visible, svg_aspect, out);
-        cursor += m_size + gap + extra_gap;
+    let base_l = rect.left();
+    let base_t = rect.top();
+    for (node_id, child) in child_nodes {
+        if let Ok(computed) = tree.layout(node_id) {
+            let child_rect = LayoutRect::from_top_left(
+                base_l + computed.location.x,
+                base_t + computed.location.y,
+                computed.size.width.max(0.002),
+                computed.size.height.max(0.002),
+            );
+            layout_node(child, child_rect, aspect, is_visible, svg_aspect, out);
+        }
     }
 }
 
